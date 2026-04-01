@@ -7,7 +7,7 @@ def main():
 
     # Ingest command
     ingest_parser = subparsers.add_parser("ingest", help="Ingest and process Voyager images")
-    ingest_parser.add_argument("--source", type=str, required=True, help="Path to source directory or file (e.g. source_files/)")
+    ingest_parser.add_argument("--source", type=str, required=False, default="source_files", help="Path to source directory or file (e.g. source_files/)")
 
     args = parser.parse_args()
 
