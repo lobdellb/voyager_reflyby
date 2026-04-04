@@ -7,6 +7,7 @@ import numpy as np
 from pathlib import Path
 from tqdm import tqdm
 from vicar import VicarImage
+from PIL import Image
 from voyager_flyby import cache
 
 def find_archives(source_dir: str):
@@ -14,15 +15,33 @@ def find_archives(source_dir: str):
     source_path = Path(source_dir)
     return [p for p in source_path.iterdir() if p.name.endswith(".tar.gz")]
 
-def extract_flat_fields(lbl_data) -> dict:
-    """Extract primitive values that can be cleanly flattened to SQLite."""
+def extract_flat_fields(lbl_data, prefix="") -> dict:
+    """Recursively flatten PVL dicts to SQLite. Deep maps get prefixed (e.g. IMAGE_LINES). Lists are JSON-stringified."""
     flat = {}
     if not hasattr(lbl_data, 'items'):
         return flat
         
     for k, v in lbl_data.items():
-        if isinstance(v, (str, int, float, bool)):
-            flat[k] = v
+        key = f"{prefix}{k}" if prefix else k
+        
+        # 1. Recurse if it's a nested dictionary-like object
+        if hasattr(v, 'items') and callable(getattr(v, 'items')):
+            flat.update(extract_flat_fields(v, prefix=f"{key}_"))
+            
+        # 2. If it's a list/set/tuple, SQLite prefers JSON strings (Native SQLite has no pure Array type)
+        elif isinstance(v, (list, tuple, set)):
+            import json
+            from voyager_flyby.cache import PVLJSONEncoder
+            flat[key] = json.dumps(v, cls=PVLJSONEncoder)
+            
+        # 3. If primitive
+        elif isinstance(v, (str, int, float, bool)):
+            flat[key] = v
+            
+        # 4. Fallback for custom PVL types (datetimes, explicitly cast to string)
+        else:
+            flat[key] = str(v)
+            
     return flat
 
 def get_field_any_case(data, key: str):
@@ -41,7 +60,7 @@ def get_field_any_case(data, key: str):
 
 def pass_1_metadata(archive_path: Path):
     """Iterates the archive once sequentially, ingesting LBL metadata into SQLite."""
-    print(f"\\n[{archive_path.name}] Pass 1: Scanning metadata...")
+    print(f"\n[{archive_path.name}] Pass 1: Scanning metadata...")
     with tarfile.open(archive_path, "r:gz") as tar:
         for member in tqdm(tar, desc="Pass 1 - Scanning Tape"):
             if "GEOMED.LBL" in member.name:
@@ -59,25 +78,26 @@ def pass_1_metadata(archive_path: Path):
                 try:
                     lbl_data = pvl.loads(content)
                 except Exception as e:
-                    cache.record_metadata(archive_path.name, member.name, img_name, False)
+                    print(f"Failed to parse PVL for {member.name}: {e}")
                     continue
                     
                 target = get_field_any_case(lbl_data, "TARGET_NAME")
                 instrument = get_field_any_case(lbl_data, "INSTRUMENT_NAME")
                 
-                is_target = str(target).upper() == "SATURN" and "ISS" in str(instrument).upper()
-                flat = extract_flat_fields(lbl_data) if is_target else None
+                is_target = "SATURN" in str(target).upper() and "IMAGING SCIENCE SUBSYSTEM" in str(instrument).upper()
                 
-                cache.record_metadata(
-                    archive=archive_path.name,
-                    lbl_member=member.name,
-                    img_member=img_name,
-                    is_target=is_target,
-                    target_name=str(target),
-                    instrument_name=str(instrument),
-                    lbl_data=lbl_data,
-                    flat_fields=flat
-                )
+                if is_target:
+                    flat = extract_flat_fields(lbl_data)
+                    cache.record_metadata(
+                        archive=archive_path.name,
+                        lbl_member=member.name,
+                        img_member=img_name,
+                        is_target=True,
+                        target_name=str(target),
+                        instrument_name=str(instrument),
+                        lbl_data=lbl_data,
+                        flat_fields=flat
+                    )
 
 def pass_2_images(archive_path: Path):
     """Iterates the archive a second time sequentially, extracting only approved imagery."""
@@ -98,18 +118,31 @@ def pass_2_images(archive_path: Path):
                     continue
                     
                 try:
-                    img_bytes = io.BytesIO(fc.read())
-                    try:
-                        vi = VicarImage.from_file(img_bytes)
-                    except AttributeError:
-                        vi = VicarImage(img_bytes)
+                    import tempfile
+                    import os
+                    
+                    # VicarImage explicitly requires a str/Path, not a BytesIO
+                    with tempfile.NamedTemporaryFile(delete=False, suffix=".img") as tmp:
+                        tmp.write(fc.read())
+                        tmp_name = tmp.name
                         
-                    if hasattr(vi, 'get_2d_array'):
-                        arr = vi.get_2d_array()
-                    elif hasattr(vi, 'data_2d'):
-                        arr = vi.data_2d
-                    else:
-                        arr = np.asarray(vi)
+                    try:
+                        try:
+                            vi = VicarImage.from_file(tmp_name)
+                        except AttributeError:
+                            vi = VicarImage(tmp_name)
+                            
+                        if hasattr(vi, 'get_2d_array'):
+                            arr = vi.get_2d_array()
+                        elif hasattr(vi, 'data_2d'):
+                            arr = vi.data_2d
+                        else:
+                            arr = np.asarray(vi)
+                    finally:
+                        # Ensures the temp extracted file is unequivocally wiped from disk
+                        if os.path.exists(tmp_name):
+                            os.remove(tmp_name)
+                            
                 except Exception as e:
                     print(f"Failed to load image {member.name}: {e}")
                     cache.update_pickle_path(member.name, "ERROR_DURING_EXTRACTION")
@@ -134,14 +167,84 @@ def process_archive(archive_path: Path):
     pass_1_metadata(archive_path)
     pass_2_images(archive_path)
 
+def should_skip_ingest(source_path: str) -> bool:
+    """Checks if the raw ingestion stage can be skipped based on DB state."""
+    print("Checking if ingestion can be skipped...")
+    
+    # (a) count > 14,000
+    total_count = cache.get_processed_images_count()
+    if total_count <= 14000:
+        print(f"  - DB too small ({total_count} <= 14000).")
+        return False
+        
+    # (b) Every .tar.gz in source directory (excluding VGISS_5102) in DB
+    source_archives = find_archives(source_path)
+    # Exclude VGISS_5102.tar.gz
+    required_archives = {p.name for p in source_archives if p.name != "VGISS_5102.tar.gz"}
+    db_archives = cache.get_unique_archives()
+    
+    missing_archives = required_archives - db_archives
+    if missing_archives:
+        print(f"  - Missing archives in DB: {missing_archives}")
+        return False
+        
+    # (c) All targets have pickles
+    if cache.has_missing_pickles():
+        print("  - Some target images are missing extracted pickle files.")
+        return False
+        
+    print(f"Ingestion skip conditions met (Total images: {total_count}). Skipping extraction stages.")
+    return True
+
+def export_images_for_display():
+    """Stage 3: Export processed images with histogram adjustment for display/ffmpeg."""
+    display_dir = cache.DB_PATH.parent / "display_images"
+    display_dir.mkdir(parents=True, exist_ok=True)
+    
+    print(f"\n[Stage 3] Exporting images for display to {display_dir}...")
+    
+    records = cache.get_ordered_target_images()
+    if not records:
+        print("No target images found to export.")
+        return
+        
+    for index, row in enumerate(tqdm(records, desc="Exporting PNGs")):
+        pkl_path = row['pickle_path']
+        if not pkl_path or not os.path.exists(pkl_path):
+            continue
+            
+        with open(pkl_path, "rb") as f:
+            arr = pickle.load(f)
+            
+        # Histogram Adjustment: Percentile clipping
+        # Voyager images often have low contrast. We'll clip to [1st, 99th] and scale.
+        # Speed optimization: sample pixels for percentile calculation
+        sample = arr[::10, ::10]
+        p1, p99 = np.percentile(sample, (1, 99))
+        if p99 > p1:
+            arr_adj = np.clip(arr, p1, p99)
+            arr_adj = (arr_adj - p1) / (p99 - p1) * 255.0
+        else:
+            # Fallback if the image is flat
+            arr_adj = arr.copy()
+            
+        # Convert to 8-bit
+        img_8bit = arr_adj.astype(np.uint8)
+        
+        # Save as PNG
+        export_path = display_dir / f"frame_{index:05d}.png"
+        Image.fromarray(img_8bit).save(export_path)
+
 def run_pipeline(source_path: str):
     """Main entry point for pipeline."""
     cache.init_cache()
     
-    archives = find_archives(source_path)
-    print(f"Found {len(archives)} tar.gz archives. Beginning exactly 2-pass streaming pipeline.")
+    if not should_skip_ingest(source_path):
+        archives = find_archives(source_path)
+        print(f"Found {len(archives)} tar.gz archives. Beginning exactly 2-pass streaming pipeline.")
+        for arch in archives:
+            process_archive(arch)
     
-    for arch in archives:
-        process_archive(arch)
+    export_images_for_display()
         
-    print("\\nPipeline complete!")
+    print("\nPipeline complete!")

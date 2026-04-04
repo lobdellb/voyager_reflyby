@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "numpy>=2.4.4",
+    "pillow>=12.2.0",
     "pvl>=1.3.2",
     "rms-vicar>=1.2.0",
     "tqdm>=4.67.3",

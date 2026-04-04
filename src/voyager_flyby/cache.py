@@ -70,6 +70,43 @@ def update_pickle_path(img_member: str, pickle_path: str):
     conn.commit()
     conn.close()
 
+def get_processed_images_count() -> int:
+    """Returns total number of records in processed_images."""
+    conn = get_db_connection()
+    c = conn.cursor()
+    c.execute('SELECT COUNT(*) FROM processed_images')
+    count = c.fetchone()[0]
+    conn.close()
+    return count
+
+def get_unique_archives() -> set[str]:
+    """Returns a set of unique archive names already in the DB."""
+    conn = get_db_connection()
+    c = conn.cursor()
+    c.execute('SELECT DISTINCT archive FROM processed_images')
+    rows = c.fetchall()
+    conn.close()
+    return {r['archive'] for r in rows}
+
+def has_missing_pickles() -> bool:
+    """Returns True if any target images are missing a pickle path."""
+    conn = get_db_connection()
+    c = conn.cursor()
+    c.execute('SELECT COUNT(*) FROM processed_images WHERE is_target = 1 AND pickle_path IS NULL')
+    count = c.fetchone()[0]
+    conn.close()
+    return count > 0
+
+def get_ordered_target_images():
+    """Returns target image metadata ordered by START_TIME."""
+    conn = get_db_connection()
+    c = conn.cursor()
+    # Note: START_TIME is extracted from PVL and stored as a column
+    c.execute('SELECT * FROM processed_images WHERE is_target = 1 ORDER BY START_TIME ASC')
+    rows = c.fetchall()
+    conn.close()
+    return rows
+
 def record_metadata(
     archive: str,
     lbl_member: str,
@@ -89,12 +126,17 @@ def record_metadata(
 
     # 1. Dynamically add missing columns for flat fields
     if flat_fields:
+        # Strip out any keys from the PVL that conflict with our core schema headers
+        core_columns = {"id", "archive", "lbl_member", "img_member", "pickle_path", "is_target", "lbl_data", "target_name", "instrument_name"}
+        flat_fields = {k: v for k, v in flat_fields.items() if k.lower() not in core_columns}
+        
         cursor.execute("PRAGMA table_info(processed_images)")
-        existing_cols = {row['name'] for row in cursor.fetchall()}
+        existing_cols = {row['name'].lower() for row in cursor.fetchall()}
         
         for k in flat_fields.keys():
-            if k not in existing_cols:
+            if k.lower() not in existing_cols:
                 cursor.execute(f"ALTER TABLE processed_images ADD COLUMN \"{k}\" TEXT")
+                existing_cols.add(k.lower())
     
     # 2. Insert the row
     base_cols = ["archive", "lbl_member", "img_member", "is_target", "lbl_data", "target_name", "instrument_name"]
