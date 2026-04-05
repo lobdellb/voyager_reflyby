@@ -7,7 +7,8 @@ import numpy as np
 from pathlib import Path
 from tqdm import tqdm
 from vicar import VicarImage
-from PIL import Image
+from PIL import Image, ImageDraw
+import cv2
 from voyager_flyby import cache
 
 def find_archives(source_dir: str):
@@ -233,7 +234,87 @@ def export_images_for_display():
         
         # Save as PNG
         export_path = display_dir / f"frame_{index:05d}.png"
-        Image.fromarray(img_8bit).save(export_path)
+        img = Image.fromarray(img_8bit)
+        
+        # Draw centering evaluation if available
+        if 'saturn_center_x' in row.keys() and row['saturn_center_x'] is not None and row['saturn_center_x'] >= 0:
+            draw = ImageDraw.Draw(img)
+            x = row['saturn_center_x']
+            y = row['saturn_center_y']
+            r = row['saturn_radius']
+            # Draw red circle (outline)
+            draw.ellipse([x-r, y-r, x+r, y+r], outline="red", width=3)
+            
+        img.save(export_path)
+
+def analyze_target_images_centering():
+    """Stage 2.5: Run Hough Circle Transform to find Saturn's center and radius."""
+    records = cache.get_unprocessed_centering_images()
+    if not records:
+        print("No new images to analyze for centering.")
+        return
+        
+    print(f"\n[Stage 2.5] Analyzing {len(records)} images for centering...")
+    
+    for row in tqdm(records, desc="Analyzing Centering"):
+        pkl_path = row['pickle_path']
+        if not pkl_path or not os.path.exists(pkl_path):
+            continue
+            
+        with open(pkl_path, "rb") as f:
+            arr = pickle.load(f)
+            
+        # Normalization for Hough Circles (8-bit)
+        sample = arr[::10, ::10]
+        p1, p99 = np.percentile(sample, (1, 99))
+        if p99 > p1:
+            arr_adj = np.clip(arr, p1, p99)
+            arr_adj = (arr_adj - p1) / (p99 - p1) * 255.0
+        else:
+            arr_adj = arr.copy()
+            
+        img_8bit = arr_adj.astype(np.uint8)
+        
+        # Preprocessing: Gaussian Blur helps reduce noise/scanlines
+        img_blurred = cv2.GaussianBlur(img_8bit, (9, 9), 2)
+        
+        # Hough Circle Transform
+        # dp: inverse ratio of accumulator resolution to image resolution
+        # minDist: min distance between centers of detected circles
+        # param1: higher threshold of Canny edge detector
+        # param2: accumulator threshold (smaller = more false circles)
+        circles = cv2.HoughCircles(
+            img_blurred, 
+            cv2.HOUGH_GRADIENT, 
+            dp=1.2, 
+            minDist=100, 
+            param1=50, 
+            param2=30, 
+            minRadius=20, 
+            maxRadius=600
+        )
+        
+        if circles is not None:
+            # We take the strongest detection (first one)
+            circles = np.float32(circles[0])
+            best_circle = circles[0]
+            cache.update_image_analysis(
+                row['img_member'], 
+                x=float(best_circle[0]), 
+                y=float(best_circle[1]), 
+                r=float(best_circle[2])
+            )
+        else:
+            # Mark as not detected to avoid re-processing
+            # We use a special marker or just 0/None? 
+            # The user said: "store 'not detected', you'll need handling elsewhere for that"
+            # I'll store -1 for coordinates if not found.
+            cache.update_image_analysis(
+                row['img_member'], 
+                x=-1.0, 
+                y=-1.0, 
+                r=-1.0
+            )
 
 def run_pipeline(source_path: str):
     """Main entry point for pipeline."""
@@ -244,6 +325,9 @@ def run_pipeline(source_path: str):
         print(f"Found {len(archives)} tar.gz archives. Beginning exactly 2-pass streaming pipeline.")
         for arch in archives:
             process_archive(arch)
+    
+    # New analysis stage
+    analyze_target_images_centering()
     
     export_images_for_display()
         
