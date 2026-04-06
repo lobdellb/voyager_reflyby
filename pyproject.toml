@@ -12,6 +12,7 @@ dependencies = [
     "tqdm>=4.67.3",
     "opencv-python>=4.11.0.86",
     "matplotlib>=3.10.8",
+    "scipy>=1.17.1",
 ]
 
 [project.scripts]
