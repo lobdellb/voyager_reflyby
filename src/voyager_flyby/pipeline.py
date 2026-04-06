@@ -288,6 +288,8 @@ def analyze_target_images_centering():
             cv2.HOUGH_GRADIENT, 
             dp=1.2, 
             minDist=100, 
+            # param1:float = 50,  # best combo I could come up with
+            # param2:float = 44,
             param1=50, 
             param2=30, 
             minRadius=20, 
