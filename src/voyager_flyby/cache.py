@@ -57,7 +57,7 @@ def get_wanted_images(archive: str) -> list[str]:
     """Returns a list of img_member strings that need their IMG files extracted."""
     conn = get_db_connection()
     c = conn.cursor()
-    c.execute('SELECT img_member FROM processed_images WHERE archive = ? AND is_target = 1 AND pickle_path IS NULL', (archive,))
+    c.execute("SELECT img_member FROM processed_images WHERE archive = ? AND is_target = 1 AND instrument_name NOT LIKE '%WIDE ANGLE%' AND pickle_path IS NULL", (archive,))
     rows = c.fetchall()
     conn.close()
     return [r['img_member'] for r in rows]
@@ -92,7 +92,7 @@ def has_missing_pickles() -> bool:
     """Returns True if any target images are missing a pickle path."""
     conn = get_db_connection()
     c = conn.cursor()
-    c.execute('SELECT COUNT(*) FROM processed_images WHERE is_target = 1 AND pickle_path IS NULL')
+    c.execute("SELECT COUNT(*) FROM processed_images WHERE is_target = 1 AND instrument_name NOT LIKE '%WIDE ANGLE%' AND pickle_path IS NULL")
     count = c.fetchone()[0]
     conn.close()
     return count > 0
@@ -102,7 +102,7 @@ def get_ordered_target_images():
     conn = get_db_connection()
     c = conn.cursor()
     # Note: START_TIME is extracted from PVL and stored as a column
-    c.execute('SELECT * FROM processed_images WHERE is_target = 1 ORDER BY START_TIME ASC')
+    c.execute("SELECT * FROM processed_images WHERE is_target = 1 AND instrument_name NOT LIKE '%WIDE ANGLE%' ORDER BY START_TIME ASC")
     rows = c.fetchall()
     conn.close()
     return rows
@@ -196,9 +196,9 @@ def get_unprocessed_centering_images():
     
     if "saturn_center_x" not in cols:
         # If column doesn't exist, all target images with pickles are unprocessed
-        c.execute('SELECT * FROM processed_images WHERE is_target = 1 AND pickle_path IS NOT NULL')
+        c.execute("SELECT * FROM processed_images WHERE is_target = 1 AND pickle_path IS NOT NULL")
     else:
-        c.execute('SELECT * FROM processed_images WHERE is_target = 1 AND pickle_path IS NOT NULL AND saturn_center_x IS NULL')
+        c.execute("SELECT * FROM processed_images WHERE is_target = 1 AND pickle_path IS NOT NULL AND saturn_center_x IS NULL")
         
     rows = c.fetchall()
     conn.close()

@@ -11,6 +11,7 @@ dependencies = [
     "rms-vicar>=1.2.0",
     "tqdm>=4.67.3",
     "opencv-python>=4.11.0.86",
+    "matplotlib>=3.10.8",
 ]
 
 [project.scripts]

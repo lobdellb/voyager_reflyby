@@ -85,7 +85,10 @@ def pass_1_metadata(archive_path: Path):
                 target = get_field_any_case(lbl_data, "TARGET_NAME")
                 instrument = get_field_any_case(lbl_data, "INSTRUMENT_NAME")
                 
-                is_target = "SATURN" in str(target).upper() and "IMAGING SCIENCE SUBSYSTEM" in str(instrument).upper()
+                instrument_str = str(instrument).upper()
+                is_target = ("SATURN" in str(target).upper() and 
+                             "IMAGING SCIENCE SUBSYSTEM" in instrument_str and
+                             "WIDE ANGLE" not in instrument_str)
                 
                 if is_target:
                     flat = extract_flat_fields(lbl_data)
