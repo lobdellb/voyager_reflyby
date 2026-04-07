@@ -158,23 +158,9 @@ def record_metadata(
     conn.close()
 
 def update_image_analysis(img_member: str, x: float = None, y: float = None, r: float = None):
-    """Updates analysis columns for a specific image. Ensures columns exist first."""
+    """Updates analysis columns for a specific image."""
     conn = get_db_connection()
     cursor = conn.cursor()
-    
-    # Ensure columns exist (Center coordinates and Radius)
-    cursor.execute("PRAGMA table_info(processed_images)")
-    existing_cols = {row['name'].lower() for row in cursor.fetchall()}
-    
-    analysis_cols = {
-        "saturn_center_x": "REAL",
-        "saturn_center_y": "REAL",
-        "saturn_radius": "REAL"
-    }
-    
-    for col, ctype in analysis_cols.items():
-        if col not in existing_cols:
-            cursor.execute(f"ALTER TABLE processed_images ADD COLUMN {col} {ctype}")
     
     # Update the row
     cursor.execute('''
@@ -187,19 +173,67 @@ def update_image_analysis(img_member: str, x: float = None, y: float = None, r: 
     conn.close()
 
 def get_unprocessed_centering_images():
-    """Returns records for target images that haven't been analyzed for centering."""
+    """Returns records for target images that haven't been analyzed for centering. Ensures columns exist first."""
     conn = get_db_connection()
     c = conn.cursor()
-    # Check if columns exist before querying
+    
+    # Check if columns exist and create if missing
     c.execute("PRAGMA table_info(processed_images)")
     cols = {row['name'].lower() for row in c.fetchall()}
     
-    if "saturn_center_x" not in cols:
-        # If column doesn't exist, all target images with pickles are unprocessed
-        c.execute("SELECT * FROM processed_images WHERE is_target = 1 AND pickle_path IS NOT NULL")
-    else:
-        c.execute("SELECT * FROM processed_images WHERE is_target = 1 AND pickle_path IS NOT NULL AND saturn_center_x IS NULL")
-        
+    analysis_cols = {
+        "saturn_center_x": "REAL",
+        "saturn_center_y": "REAL",
+        "saturn_radius": "REAL"
+    }
+    
+    for col, ctype in analysis_cols.items():
+        if col.lower() not in cols:
+            c.execute(f"ALTER TABLE processed_images ADD COLUMN {col} {ctype}")
+            
+    conn.commit()
+    
+    c.execute("SELECT * FROM processed_images WHERE is_target = 1 AND pickle_path IS NOT NULL AND saturn_center_x IS NULL")
+    rows = c.fetchall()
+    conn.close()
+    return rows
+
+def update_revised_image_analysis(img_member: str, x: float = None, y: float = None, r: float = None):
+    """Updates revised analysis columns for a specific image."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    
+    cursor.execute('''
+        UPDATE processed_images 
+        SET revised_saturn_center_x = ?, revised_saturn_center_y = ?, revised_saturn_radius = ? 
+        WHERE img_member = ?
+    ''', (x, y, r, img_member))
+    
+    conn.commit()
+    conn.close()
+
+def get_unprocessed_revised_centering_images():
+    """Returns records for target images that haven't been analyzed with the revised constraints. Ensures columns exist first."""
+    conn = get_db_connection()
+    c = conn.cursor()
+    
+    # Check if columns exist and create if missing
+    c.execute("PRAGMA table_info(processed_images)")
+    cols = {row['name'].lower() for row in c.fetchall()}
+    
+    analysis_cols = {
+        "revised_saturn_center_x": "REAL",
+        "revised_saturn_center_y": "REAL",
+        "revised_saturn_radius": "REAL"
+    }
+    
+    for col, ctype in analysis_cols.items():
+        if col.lower() not in cols:
+            c.execute(f"ALTER TABLE processed_images ADD COLUMN {col} {ctype}")
+            
+    conn.commit()
+    
+    c.execute("SELECT * FROM processed_images WHERE is_target = 1 AND pickle_path IS NOT NULL AND instrument_name NOT LIKE '%WIDE ANGLE%' AND revised_saturn_center_x IS NULL")
     rows = c.fetchall()
     conn.close()
     return rows

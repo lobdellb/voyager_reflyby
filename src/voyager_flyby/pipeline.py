@@ -240,11 +240,11 @@ def export_images_for_display():
         img = Image.fromarray(img_8bit)
         
         # Draw centering evaluation if available
-        if 'saturn_center_x' in row.keys() and row['saturn_center_x'] is not None and row['saturn_center_x'] >= 0:
+        if 'revised_saturn_center_x' in row.keys() and row['revised_saturn_center_x'] is not None and row['revised_saturn_center_x'] >= 0:
             draw = ImageDraw.Draw(img)
-            x = row['saturn_center_x']
-            y = row['saturn_center_y']
-            r = row['saturn_radius']
+            x = row['revised_saturn_center_x']
+            y = row['revised_saturn_center_y']
+            r = row['revised_saturn_radius']
             # Draw red circle (outline)
             draw.ellipse([x-r, y-r, x+r, y+r], outline="red", width=3)
             
@@ -321,6 +321,93 @@ def analyze_target_images_centering():
                 r=-1.0
             )
 
+def analyze_target_images_centering_revised():
+    """
+    Stage 2.6: Run Hough Circle Transform but constrain radius based on learned parameters.
+    See src/analysis/analyze_radius.py and generated radius_vs_time.png.
+    """
+    records = cache.get_unprocessed_revised_centering_images()
+    if not records:
+        print("No new images to analyze for revised centering.")
+        return
+        
+    print(f"\n[Stage 2.6] Analyzing {len(records)} images for revised centering...")
+    
+    from datetime import datetime, timezone
+    
+    # Model: R(t) = A / sqrt((t - t0)^2 + B) + C
+    A = 6032.80
+    t0_days = 81.48
+    B = 24.86
+    C = -6.59
+    baseline_date = datetime(1980, 8, 23, tzinfo=timezone.utc)
+    
+    for row in tqdm(records, desc="Revised Centering"):
+        pkl_path = row['pickle_path']
+        if not pkl_path or not os.path.exists(pkl_path):
+            continue
+            
+        start_time_str = row['START_TIME']
+        t_days = 0.0
+        if start_time_str:
+            if start_time_str.endswith('Z'):
+                start_time_str = start_time_str[:-1] + '+00:00'
+            try:
+                obs_date = datetime.fromisoformat(start_time_str)
+                if obs_date.tzinfo is None:
+                    obs_date = obs_date.replace(tzinfo=timezone.utc)
+                t_days = (obs_date - baseline_date).total_seconds() / 86400.0
+            except Exception:
+                pass
+                
+        predicted_r = A / np.sqrt((t_days - t0_days)**2 + B) + C
+        predicted_r = max(20.0, float(predicted_r))
+        
+        min_radius = max(10, int(predicted_r - 50))
+        max_radius = int(predicted_r + 50)
+        
+        with open(pkl_path, "rb") as f:
+            arr = pickle.load(f)
+            
+        sample = arr[::10, ::10]
+        p1, p99 = np.percentile(sample, (1, 99))
+        if p99 > p1:
+            arr_adj = np.clip(arr, p1, p99)
+            arr_adj = (arr_adj - p1) / (p99 - p1) * 255.0
+        else:
+            arr_adj = arr.copy()
+            
+        img_8bit = arr_adj.astype(np.uint8)
+        img_blurred = cv2.GaussianBlur(img_8bit, (9, 9), 2)
+        
+        circles = cv2.HoughCircles(
+            img_blurred, 
+            cv2.HOUGH_GRADIENT, 
+            dp=1.2, 
+            minDist=100, 
+            param1=50, 
+            param2=30, 
+            minRadius=min_radius, 
+            maxRadius=max_radius
+        )
+        
+        if circles is not None:
+            circles = np.float32(circles[0])
+            best_circle = circles[0]
+            cache.update_revised_image_analysis(
+                row['img_member'], 
+                x=float(best_circle[0]), 
+                y=float(best_circle[1]), 
+                r=float(best_circle[2])
+            )
+        else:
+            cache.update_revised_image_analysis(
+                row['img_member'], 
+                x=-1.0, 
+                y=-1.0, 
+                r=-1.0
+            )
+
 def run_pipeline(source_path: str):
     """Main entry point for pipeline."""
     cache.init_cache()
@@ -333,6 +420,7 @@ def run_pipeline(source_path: str):
     
     # New analysis stage
     analyze_target_images_centering()
+    analyze_target_images_centering_revised()
     
     export_images_for_display()
         
