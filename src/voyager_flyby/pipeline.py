@@ -200,7 +200,7 @@ def should_skip_ingest(source_path: str) -> bool:
     print(f"Ingestion skip conditions met (Total images: {total_count}). Skipping extraction stages.")
     return True
 
-def export_images_for_display():
+def export_noncentered_nonnormalized_images_for_display():
     """Stage 3: Export processed images with histogram adjustment for display/ffmpeg."""
     display_dir = cache.DB_PATH.parent / "display_images"
     display_dir.mkdir(parents=True, exist_ok=True)
@@ -249,6 +249,78 @@ def export_images_for_display():
             draw.ellipse([x-r, y-r, x+r, y+r], outline="red", width=3)
             
         img.save(export_path)
+
+def export_centered_nonnormalized_images_for_display():
+    """Stage 3.5: Export processed centered images for display/ffmpeg."""
+    display_dir = cache.DB_PATH.parent / "display_images_centered"
+    display_dir.mkdir(parents=True, exist_ok=True)
+    
+    print(f"\n[Stage 3.5] Exporting centered images for display to {display_dir}...")
+    
+    records = cache.get_ordered_target_images()
+    if not records:
+        print("No target images found to export.")
+        return
+        
+    for index, row in enumerate(tqdm(records, desc="Exporting Centered PNGs")):
+        pkl_path = row['pickle_path']
+        if not pkl_path or not os.path.exists(pkl_path):
+            continue
+            
+        with open(pkl_path, "rb") as f:
+            arr = pickle.load(f)
+            
+        # Histogram Adjustment: Percentile clipping
+        sample = arr[::10, ::10]
+        p1, p99 = np.percentile(sample, (1, 99))
+        if p99 > p1:
+            arr_adj = np.clip(arr, p1, p99)
+            arr_adj = (arr_adj - p1) / (p99 - p1) * 255.0
+        else:
+            arr_adj = arr.copy()
+            
+        # Convert to 8-bit
+        img_8bit = arr_adj.astype(np.uint8)
+        img = Image.fromarray(img_8bit).convert("RGB")
+        
+        W, H = img.size
+        # Expand frame by 500 pixels on each side
+        new_W = W + 1000
+        new_H = H + 1000
+        
+        cx = row['revised_saturn_center_x'] if 'revised_saturn_center_x' in row.keys() else None
+        cy = row['revised_saturn_center_y'] if 'revised_saturn_center_y' in row.keys() else None
+        
+        if cx is not None and cy is not None and cx >= 0 and cy >= 0:
+            cx = int(cx)
+            cy = int(cy)
+        else:
+            cx = W // 2
+            cy = H // 2
+            
+        target_cx = new_W // 2
+        target_cy = new_H // 2
+        
+        offset_x = target_cx - cx
+        offset_y = target_cy - cy
+        
+        new_img = Image.new("RGB", (new_W, new_H), color=(0, 0, 0))
+        new_img.paste(img, (offset_x, offset_y))
+        
+        # Save as PNG
+        export_path = display_dir / f"frame_{index:05d}.png"
+        
+        # Draw centering evaluation if available on the new canvas
+        # if 'revised_saturn_center_x' in row.keys() and row['revised_saturn_center_x'] is not None and row['revised_saturn_center_x'] >= 0:
+        #     draw = ImageDraw.Draw(new_img)
+        #     # The planet center is now placed at target_cx, target_cy
+        #     x = target_cx
+        #     y = target_cy
+        #     r = row['revised_saturn_radius']
+        #     # Draw red circle (outline)
+        #     draw.ellipse([x-r, y-r, x+r, y+r], outline="red", width=3)
+            
+        new_img.save(export_path)
 
 def analyze_target_images_centering():
     """Stage 2.5: Run Hough Circle Transform to find Saturn's center and radius."""
@@ -408,6 +480,50 @@ def analyze_target_images_centering_revised():
                 r=-1.0
             )
 
+def analyze_target_image_histograms():
+    """
+    Stage 2.7: Calculate and store 256-bin histograms for Saturn and non-Saturn regions.
+    """
+    records = cache.get_unprocessed_histogram_images()
+    if not records:
+        print("No new images to analyze for histograms.")
+        return
+        
+    print(f"\n[Stage 2.7] Analyzing {len(records)} images for histograms...")
+    
+    for row in tqdm(records, desc="Calculating Histograms"):
+        pkl_path = row['pickle_path']
+        if not pkl_path or not os.path.exists(pkl_path):
+            continue
+            
+        with open(pkl_path, "rb") as f:
+            arr = pickle.load(f)
+            
+        # Account for signed 16-bit integers: clip negatives to 0, cast to int, right shift by 8, then clip to 255.
+        arr_8bit = np.clip(np.maximum(arr, 0).astype(int) >> 8, 0, 255)
+        
+        r = row['revised_saturn_radius']
+        
+        if r is None or r < 0:
+            # Saturn not detected
+            is_saturn_detected = False
+            saturn_hist = [0] * 256
+            not_saturn_hist = np.bincount(arr_8bit.ravel(), minlength=256)[:256].tolist()
+        else:
+            is_saturn_detected = True
+            H, W = arr_8bit.shape
+            y, x = np.ogrid[:H, :W]
+            cx = row['revised_saturn_center_x']
+            cy = row['revised_saturn_center_y']
+            
+            dist = np.sqrt((x - cx)**2 + (y - cy)**2)
+            mask_saturn = dist <= r
+            
+            saturn_hist = np.bincount(arr_8bit[mask_saturn], minlength=256)[:256].tolist()
+            not_saturn_hist = np.bincount(arr_8bit[~mask_saturn], minlength=256)[:256].tolist()
+            
+        cache.insert_image_histograms(row['img_member'], saturn_hist, not_saturn_hist, is_saturn_detected)
+
 def run_pipeline(source_path: str):
     """Main entry point for pipeline."""
     cache.init_cache()
@@ -421,7 +537,9 @@ def run_pipeline(source_path: str):
     # New analysis stage
     analyze_target_images_centering()
     analyze_target_images_centering_revised()
+    analyze_target_image_histograms()
     
-    export_images_for_display()
+    # export_noncentered_nonnormalized_images_for_display()
+    # export_centered_nonnormalized_images_for_display()
         
     print("\nPipeline complete!")

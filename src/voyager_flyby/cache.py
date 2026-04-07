@@ -35,6 +35,17 @@ def init_cache():
             instrument_name TEXT
         )
     ''')
+    
+    # The image_histograms table
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS image_histograms (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            img_member TEXT,
+            region TEXT,
+            histogram JSON,
+            is_saturn_detected BOOLEAN
+        )
+    ''')
     conn.commit()
     conn.close()
 
@@ -237,3 +248,40 @@ def get_unprocessed_revised_centering_images():
     rows = c.fetchall()
     conn.close()
     return rows
+
+def get_unprocessed_histogram_images():
+    """Returns records for target images that haven't been analyzed for histograms."""
+    conn = get_db_connection()
+    c = conn.cursor()
+    c.execute('''
+        SELECT p.* 
+        FROM processed_images p
+        LEFT JOIN image_histograms h ON p.img_member = h.img_member
+        WHERE p.is_target = 1 
+          AND p.instrument_name NOT LIKE '%WIDE ANGLE%' 
+          AND p.pickle_path IS NOT NULL 
+          AND p.revised_saturn_center_x IS NOT NULL
+          AND h.id IS NULL
+    ''')
+    rows = c.fetchall()
+    conn.close()
+    return rows
+
+def insert_image_histograms(img_member: str, saturn_hist: list, not_saturn_hist: list, is_saturn_detected: bool):
+    """Inserts the two histogram records for an image."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    
+    cursor.execute('''
+        INSERT INTO image_histograms (img_member, region, histogram, is_saturn_detected)
+        VALUES (?, ?, ?, ?)
+    ''', (img_member, 'saturn', json.dumps(saturn_hist), is_saturn_detected))
+    
+    cursor.execute('''
+        INSERT INTO image_histograms (img_member, region, histogram, is_saturn_detected)
+        VALUES (?, ?, ?, ?)
+    ''', (img_member, 'not_saturn', json.dumps(not_saturn_hist), is_saturn_detected))
+    
+    conn.commit()
+    conn.close()
+
