@@ -285,3 +285,47 @@ def insert_image_histograms(img_member: str, saturn_hist: list, not_saturn_hist:
     conn.commit()
     conn.close()
 
+def get_unprocessed_normalization_images():
+    """Returns records for target images that haven't had normalization parameters computed. Ensures columns exist first."""
+    conn = get_db_connection()
+    c = conn.cursor()
+    
+    # Check if columns exist and create if missing
+    c.execute("PRAGMA table_info(processed_images)")
+    cols = {row['name'].lower() for row in c.fetchall()}
+    
+    analysis_cols = {
+        "norm_black_point": "REAL",
+        "norm_white_point": "REAL",
+        "norm_n_saturn": "INTEGER",
+        "norm_n_bg": "INTEGER"
+    }
+    
+    for col, ctype in analysis_cols.items():
+        if col.lower() not in cols:
+            c.execute(f"ALTER TABLE processed_images ADD COLUMN {col} {ctype}")
+            
+    conn.commit()
+    
+    # We require revised_saturn_center_x to exist and not be NULL
+    # If the user stored -1 as "not found", we might still pull it here, and handle that in the pipeline
+    c.execute("SELECT * FROM processed_images WHERE is_target = 1 AND pickle_path IS NOT NULL AND instrument_name NOT LIKE '%WIDE ANGLE%' AND revised_saturn_center_x IS NOT NULL AND norm_black_point IS NULL")
+    rows = c.fetchall()
+    conn.close()
+    return rows
+
+def update_normalization_parameters(img_member: str, black_point: float, white_point: float, n_saturn: int, n_bg: int):
+    """Updates normalization columns for a specific image."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    
+    cursor.execute('''
+        UPDATE processed_images 
+        SET norm_black_point = ?, norm_white_point = ?, norm_n_saturn = ?, norm_n_bg = ? 
+        WHERE img_member = ?
+    ''', (black_point, white_point, n_saturn, n_bg, img_member))
+    
+    conn.commit()
+    conn.close()
+
+
