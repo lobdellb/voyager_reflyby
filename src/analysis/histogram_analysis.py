@@ -108,11 +108,48 @@ def _(not_saturn_avg, not_saturn_std, np, plt, saturn_avg, saturn_std):
     ax2.set_title('Normalized Histogram - Non-Saturn Region')
     ax2.set_xlabel('Pixel Value (8-bit)')
     ax2.set_ylabel('Normalized Count')
-    ax2.grid(True, alpha=0.3)
+    # ax2.grid(True, alpha=0.3)
     ax2.legend()
 
-    plt.tight_layout()
+    # plt.tight_layout()
     fig
+    return
+
+
+@app.cell
+def _(not_saturn_hists, np, plt, saturn_hists):
+    # Select 5 evenly spaced images
+    num_hists = len(saturn_hists)
+
+    how_many = 20
+
+    indices = np.linspace(0, num_hists - 1, how_many, dtype=int)
+
+    fig2, axes = plt.subplots(10, 2,figsize=(10, 30))
+    bins2 = np.arange(256)
+
+    for i, idx in enumerate(indices):
+
+        row = int( i / 2 )
+        col = i % 2
+    
+        ax = axes[row][col]
+        sat_hist = saturn_hists[idx]
+        nsat_hist = not_saturn_hists[idx]
+
+        ax.loglog(bins2, sat_hist, color='orange', label='Saturn')
+        ax.loglog(bins2, nsat_hist, color='blue', label='Not Saturn')
+        ax.set_xlim([0,125])
+        # ax.set_title(f'Sample Image Sequence #{i+1} (Index {idx})')
+        # ax.set_xlabel('Pixel Value (8-bit)')
+        # ax.set_ylabel('Normalized Count')
+        # ax.grid(True, alpha=0.3)
+        # ax.legend()
+
+    # plt.tight_layout()
+    five_fig = fig2
+    fig2
+
     return
 
 
