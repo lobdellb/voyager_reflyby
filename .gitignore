@@ -3,7 +3,7 @@
 
 data/
 *.png
-
+*.mp4
 __pycache__/
 *.py[codz]
 *$py.class
