@@ -9,7 +9,9 @@ from tqdm import tqdm
 from vicar import VicarImage
 from PIL import Image, ImageDraw
 import cv2
+from pathlib import Path
 from voyager_flyby import cache
+from voyager_flyby import flaw_detection
 
 def find_archives(source_dir: str):
     """Finds all .tar.gz files in the given directory."""
@@ -639,6 +641,96 @@ def analyze_image_normalization():
         else:
             cache.update_normalization_parameters(row['img_member'], black_point, white_point, n_saturn, n_bg)
 
+def stage_calibrate_quality_baseline():
+    """Phase 1: load known-good frames, compute baseline, persist."""
+    existing_baseline = cache.get_quality_baseline()
+    if existing_baseline is not None:
+        print("\n[Phase 1 Quality] Quality baseline already calibrated. Skipping.")
+        return
+        
+    print("\n[Phase 1 Quality] Calibrating quality metrics baseline using known-good examples...")
+    
+    good_dir = Path("/home/lobdellb/garbage/saturn_goods")
+    if not good_dir.exists():
+        print("Good examples directory not found. Cannot calibrate quality baseline.")
+        return
+        
+    good_pngs = [p.name for p in good_dir.glob("frame_*.png")]
+    if not good_pngs:
+        print("No frame_*.png images found in good examples directory.")
+        return
+        
+    # Get the ordered frames so we can look up by index
+    records = cache.get_ordered_target_images()
+    
+    good_arrays = []
+    
+    for png_name in good_pngs:
+        # Extract integer from frame_XXXXX.png
+        idx_str = png_name.replace("frame_", "").replace(".png", "")
+        idx = int(idx_str)
+        
+        if idx >= len(records):
+            print(f"Index {idx} out of bounds for records. Skipping.")
+            continue
+            
+        row = records[idx]
+        pkl_path = row['pickle_path']
+        if pkl_path and os.path.exists(pkl_path):
+            with open(pkl_path, "rb") as f:
+                arr = pickle.load(f)
+                good_arrays.append(arr)
+                
+    if not good_arrays:
+        print("Failed to load any arrays for the good examples.")
+        return
+        
+    baseline = flaw_detection.calibrate_baseline(good_arrays)
+    cache.save_quality_baseline(baseline)
+    print("Baseline calibrated and saved.")
+
+def stage_frame_quality_detection():
+    """Phase 2: load frame, validate saturn, extract metrics, detect flaws."""
+    baseline = cache.get_quality_baseline()
+    if baseline is None:
+        print("\n[Phase 2 Quality] No quality baseline found. Run phase 1 first.")
+        return
+        
+    records = cache.get_unprocessed_quality_images()
+    if not records:
+        print("No new images to run quality detection on.")
+        return
+        
+    print(f"\n[Phase 2 Quality] Running quality flaw detection on {len(records)} images...")
+    
+    render_base_dir = cache.DB_PATH.parent.parent / "flaw_detection"
+    
+    for row in tqdm(records, desc="Detecting Flaws"):
+        pkl_path = row['pickle_path']
+        if not pkl_path or not os.path.exists(pkl_path):
+            continue
+            
+        with open(pkl_path, "rb") as f:
+            arr = pickle.load(f)
+            
+        cx = row['revised_saturn_center_x'] if 'revised_saturn_center_x' in row.keys() else None
+        cy = row['revised_saturn_center_y'] if 'revised_saturn_center_y' in row.keys() else None
+        r = row['revised_saturn_radius'] if 'revised_saturn_radius' in row.keys() else None
+        
+        saturn_geom = None
+        if cx is not None and cy is not None and r is not None and r > 0 and cx >= 0:
+            saturn_geom = (cx, cy, r)
+            
+        label, reasons, metrics = flaw_detection.detect_flaws(arr, baseline, saturn_geom)
+        
+        # Render
+        out_dir = render_base_dir / label
+        out_path = out_dir / Path(pkl_path).name.replace(".pkl", ".png")
+        render_path = flaw_detection.render_labeled_frame(arr, label, reasons, out_path)
+        
+        cache.update_quality_metrics(row['img_member'], label, reasons, metrics, render_path)
+
+
 def run_pipeline(source_path: str):
     """Main entry point for pipeline."""
     cache.init_cache()
@@ -654,6 +746,9 @@ def run_pipeline(source_path: str):
     analyze_target_images_centering_revised()
     analyze_target_image_histograms()
     analyze_image_normalization()
+    
+    stage_calibrate_quality_baseline()
+    stage_frame_quality_detection()
     
     # export_noncentered_nonnormalized_images_for_display()
     # export_centered_nonnormalized_images_for_display()

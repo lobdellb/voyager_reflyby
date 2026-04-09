@@ -46,6 +46,15 @@ def init_cache():
             is_saturn_detected BOOLEAN
         )
     ''')
+    
+    # The quality_baseline table
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS quality_baseline (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            baseline_data JSON
+        )
+    ''')
     conn.commit()
     conn.close()
 
@@ -328,4 +337,93 @@ def update_normalization_parameters(img_member: str, black_point: float, white_p
     conn.commit()
     conn.close()
 
+def get_unprocessed_quality_images():
+    """Returns records for target images that haven't had quality metrics computed. Ensures columns exist first."""
+    conn = get_db_connection()
+    c = conn.cursor()
+    
+    c.execute("PRAGMA table_info(processed_images)")
+    cols = {row['name'].lower() for row in c.fetchall()}
+    
+    quality_cols = {
+        "quality_label": "TEXT",
+        "quality_reasons": "JSON",
+        "quality_row_structure_z": "REAL",
+        "quality_row_jump_max": "REAL",
+        "quality_row_jump_count": "INTEGER",
+        "quality_global_std": "REAL",
+        "quality_robust_range": "REAL",
+        "quality_high_clip_frac": "REAL",
+        "quality_low_clip_frac": "REAL",
+        "quality_bright_frac": "REAL",
+        "quality_background_bright_frac": "REAL",
+        "quality_saturn_robust_range": "REAL",
+        "quality_flaw_render_path": "TEXT"
+    }
+    
+    for col, ctype in quality_cols.items():
+        if col.lower() not in cols:
+            c.execute(f"ALTER TABLE processed_images ADD COLUMN {col} {ctype}")
+            
+    conn.commit()
+    
+    c.execute("SELECT * FROM processed_images WHERE is_target = 1 AND pickle_path IS NOT NULL AND instrument_name NOT LIKE '%WIDE ANGLE%' AND quality_label IS NULL")
+    rows = c.fetchall()
+    conn.close()
+    return rows
+
+def update_quality_metrics(img_member: str, label: str, reasons: list, metrics: dict, render_path: str):
+    """Updates quality metrics for a specific image."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    
+    cursor.execute('''
+        UPDATE processed_images 
+        SET quality_label = ?, quality_reasons = ?, quality_row_structure_z = ?, quality_row_jump_max = ?, 
+            quality_row_jump_count = ?, quality_global_std = ?, quality_robust_range = ?, 
+            quality_high_clip_frac = ?, quality_low_clip_frac = ?, quality_bright_frac = ?, 
+            quality_background_bright_frac = ?, quality_saturn_robust_range = ?, quality_flaw_render_path = ?
+        WHERE img_member = ?
+    ''', (
+        label,
+        json.dumps(reasons),
+        metrics.get("row_structure_z"),
+        metrics.get("row_jump_max"),
+        metrics.get("row_jump_count"),
+        metrics.get("global_std"),
+        metrics.get("robust_range"),
+        metrics.get("high_clip_frac"),
+        metrics.get("low_clip_frac"),
+        metrics.get("bright_frac"),
+        metrics.get("background_bright_frac"),
+        metrics.get("saturn_robust_range"),
+        str(render_path) if render_path else None,
+        img_member
+    ))
+    
+    conn.commit()
+    conn.close()
+
+def save_quality_baseline(baseline_data: dict):
+    """Saves the calibration baseline rules."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("DELETE FROM quality_baseline")
+    cursor.execute("INSERT INTO quality_baseline (baseline_data) VALUES (?)", (json.dumps(baseline_data),))
+    conn.commit()
+    conn.close()
+
+def get_quality_baseline():
+    """Retrieves the latest calibration baseline rules."""
+    conn = get_db_connection()
+    c = conn.cursor()
+    c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='quality_baseline'")
+    if not c.fetchone():
+        conn.close()
+        return None
+        
+    c.execute("SELECT baseline_data FROM quality_baseline ORDER BY id DESC LIMIT 1")
+    row = c.fetchone()
+    conn.close()
+    return json.loads(row['baseline_data']) if row else None
 
