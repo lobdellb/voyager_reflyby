@@ -324,7 +324,7 @@ def export_centered_nonnormalized_images_for_display():
             
         new_img.save(export_path)
 
-def export_centered_normalized_images_for_display():
+def export_centered_normalized_images_for_display(filename_format="numeric"):
     """Stage 3.6: Export processed centered images with linear contrast normalization for display/ffmpeg."""
     display_dir = cache.DB_PATH.parent / "display_images_centered_normalized"
     display_dir.mkdir(parents=True, exist_ok=True)
@@ -342,7 +342,7 @@ def export_centered_normalized_images_for_display():
         print("No target images found to export.")
         return
         
-    for index, row in enumerate(tqdm(records, desc="Exporting Centered Normalized PNGs")):
+    for index, row in enumerate(tqdm(records, desc="Exporting Centered Normalized JPGs")):
         pkl_path = row['pickle_path']
         if not pkl_path or not os.path.exists(pkl_path):
             continue
@@ -395,9 +395,16 @@ def export_centered_normalized_images_for_display():
         new_img = Image.new("RGB", (new_W, new_H), color=(0, 0, 0))
         new_img.paste(img, (offset_x, offset_y))
         
-        # Save as PNG
-        export_path = display_dir / f"frame_{index:05d}.png"
-        new_img.save(export_path)
+        # Save as JPG
+        if filename_format == "original":
+            base_name = os.path.basename(str(row['img_member']))
+            stem = base_name.rsplit('.', 1)[0]
+            filename = f"{stem}.jpg"
+        else:
+            filename = f"frame_{index:05d}.jpg"
+            
+        export_path = display_dir / filename
+        new_img.save(export_path, format="JPEG")
 
 def analyze_target_images_centering():
     """Stage 2.5: Run Hough Circle Transform to find Saturn's center and radius."""
@@ -752,6 +759,6 @@ def run_pipeline(source_path: str):
     
     # export_noncentered_nonnormalized_images_for_display()
     # export_centered_nonnormalized_images_for_display()
-    export_centered_normalized_images_for_display()
+    export_centered_normalized_images_for_display(filename_format="original")
         
     print("\nPipeline complete!")

@@ -8,7 +8,7 @@ from voyager_flyby.pipeline import (
     should_skip_ingest,
     pass_1_metadata,
     pass_2_images,
-    export_images_for_display,
+    export_noncentered_nonnormalized_images_for_display,
     analyze_target_images_centering
 )
 from voyager_flyby import cache
@@ -100,7 +100,7 @@ def test_pass_2_images(mock_update, mock_vicar, mock_tarfile, mock_wanted, tmp_p
     assert "image1.pkl" in args[1]
 
 @patch("voyager_flyby.pipeline.cache.get_ordered_target_images")
-def test_export_images_for_display(mock_get_target, tmp_path, monkeypatch):
+def test_export_noncentered_nonnormalized_images_for_display(mock_get_target, tmp_path, monkeypatch):
     monkeypatch.setattr(cache, "DB_PATH", tmp_path / "cache.sqlite")
     
     # Create fake pickle
@@ -118,7 +118,7 @@ def test_export_images_for_display(mock_get_target, tmp_path, monkeypatch):
         "saturn_radius": 10
     }]
     
-    export_images_for_display()
+    export_noncentered_nonnormalized_images_for_display()
     
     out_file = tmp_path / "display_images" / "frame_00000.png"
     assert out_file.exists()
