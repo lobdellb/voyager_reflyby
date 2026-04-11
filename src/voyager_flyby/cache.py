@@ -117,12 +117,31 @@ def has_missing_pickles() -> bool:
     conn.close()
     return count > 0
 
+def update_flagged_bad_images(bad_image_filenames: list):
+    """Flags matching images as bad in the database."""
+    conn = get_db_connection()
+    c = conn.cursor()
+    
+    # Ensure column exists
+    c.execute("PRAGMA table_info(processed_images)")
+    cols = {row['name'].lower() for row in c.fetchall()}
+    if "flagged_bad" not in cols:
+        c.execute("ALTER TABLE processed_images ADD COLUMN flagged_bad INTEGER DEFAULT 0")
+        conn.commit()
+        
+    for filename in bad_image_filenames:
+        like_pattern = f"%{filename}"
+        c.execute("UPDATE processed_images SET flagged_bad = 1 WHERE img_member LIKE ?", (like_pattern,))
+        
+    conn.commit()
+    conn.close()
+
 def get_ordered_target_images():
     """Returns target image metadata ordered by START_TIME."""
     conn = get_db_connection()
     c = conn.cursor()
     # Note: START_TIME is extracted from PVL and stored as a column
-    c.execute("SELECT * FROM processed_images WHERE is_target = 1 AND instrument_name NOT LIKE '%WIDE ANGLE%' ORDER BY START_TIME ASC")
+    c.execute("SELECT * FROM processed_images WHERE is_target = 1 AND instrument_name NOT LIKE '%WIDE ANGLE%' AND (flagged_bad IS NULL OR flagged_bad = 0) ORDER BY START_TIME ASC")
     rows = c.fetchall()
     conn.close()
     return rows
@@ -213,7 +232,7 @@ def get_unprocessed_centering_images():
             
     conn.commit()
     
-    c.execute("SELECT * FROM processed_images WHERE is_target = 1 AND pickle_path IS NOT NULL AND saturn_center_x IS NULL")
+    c.execute("SELECT * FROM processed_images WHERE is_target = 1 AND pickle_path IS NOT NULL AND saturn_center_x IS NULL AND (flagged_bad IS NULL OR flagged_bad = 0)")
     rows = c.fetchall()
     conn.close()
     return rows
@@ -253,7 +272,7 @@ def get_unprocessed_revised_centering_images():
             
     conn.commit()
     
-    c.execute("SELECT * FROM processed_images WHERE is_target = 1 AND pickle_path IS NOT NULL AND instrument_name NOT LIKE '%WIDE ANGLE%' AND revised_saturn_center_x IS NULL")
+    c.execute("SELECT * FROM processed_images WHERE is_target = 1 AND pickle_path IS NOT NULL AND instrument_name NOT LIKE '%WIDE ANGLE%' AND revised_saturn_center_x IS NULL AND (flagged_bad IS NULL OR flagged_bad = 0)")
     rows = c.fetchall()
     conn.close()
     return rows
@@ -270,6 +289,7 @@ def get_unprocessed_histogram_images():
           AND p.instrument_name NOT LIKE '%WIDE ANGLE%' 
           AND p.pickle_path IS NOT NULL 
           AND p.revised_saturn_center_x IS NOT NULL
+          AND (p.flagged_bad IS NULL OR p.flagged_bad = 0)
           AND h.id IS NULL
     ''')
     rows = c.fetchall()
@@ -318,7 +338,7 @@ def get_unprocessed_normalization_images():
     
     # We require revised_saturn_center_x to exist and not be NULL
     # If the user stored -1 as "not found", we might still pull it here, and handle that in the pipeline
-    c.execute("SELECT * FROM processed_images WHERE is_target = 1 AND pickle_path IS NOT NULL AND instrument_name NOT LIKE '%WIDE ANGLE%' AND revised_saturn_center_x IS NOT NULL AND norm_black_point IS NULL")
+    c.execute("SELECT * FROM processed_images WHERE is_target = 1 AND pickle_path IS NOT NULL AND instrument_name NOT LIKE '%WIDE ANGLE%' AND revised_saturn_center_x IS NOT NULL AND norm_black_point IS NULL AND (flagged_bad IS NULL OR flagged_bad = 0)")
     rows = c.fetchall()
     conn.close()
     return rows
@@ -367,7 +387,7 @@ def get_unprocessed_quality_images():
             
     conn.commit()
     
-    c.execute("SELECT * FROM processed_images WHERE is_target = 1 AND pickle_path IS NOT NULL AND instrument_name NOT LIKE '%WIDE ANGLE%' AND quality_label IS NULL")
+    c.execute("SELECT * FROM processed_images WHERE is_target = 1 AND pickle_path IS NOT NULL AND instrument_name NOT LIKE '%WIDE ANGLE%' AND quality_label IS NULL AND (flagged_bad IS NULL OR flagged_bad = 0)")
     rows = c.fetchall()
     conn.close()
     return rows

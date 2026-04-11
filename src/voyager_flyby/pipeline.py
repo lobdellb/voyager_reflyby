@@ -334,7 +334,7 @@ def export_centered_normalized_images_for_display(filename_format="numeric"):
     # We query all target images sorted by starts
     conn = cache.get_db_connection()
     c = conn.cursor()
-    c.execute("SELECT * FROM processed_images WHERE is_target = 1 AND instrument_name NOT LIKE '%WIDE ANGLE%' ORDER BY START_TIME ASC")
+    c.execute("SELECT * FROM processed_images WHERE is_target = 1 AND instrument_name NOT LIKE '%WIDE ANGLE%' AND (flagged_bad IS NULL OR flagged_bad = 0) ORDER BY START_TIME ASC")
     records = c.fetchall()
     conn.close()
     
@@ -738,6 +738,22 @@ def stage_frame_quality_detection():
         cache.update_quality_metrics(row['img_member'], label, reasons, metrics, render_path)
 
 
+def flag_bad_images():
+    """Loads manually identified bad images and flags them in the database to be ignored."""
+    bad_images_file = Path("data/saturn_bad_images.json")
+    if not bad_images_file.exists():
+        print("No saturn_bad_images.json found, skipping flagging bad images.")
+        return
+        
+    print(f"\n[Stage] Flagging known bad images...")
+    import json
+    with open(bad_images_file, "r") as f:
+        bad_filenames = json.load(f)
+        
+    if bad_filenames:
+        cache.update_flagged_bad_images(bad_filenames)
+        print(f"Flagged {len(bad_filenames)} images as bad.")
+
 def run_pipeline(source_path: str):
     """Main entry point for pipeline."""
     cache.init_cache()
@@ -748,14 +764,16 @@ def run_pipeline(source_path: str):
         for arch in archives:
             process_archive(arch)
     
+    flag_bad_images()
+    
     # New analysis stage
     analyze_target_images_centering()
     analyze_target_images_centering_revised()
     analyze_target_image_histograms()
     analyze_image_normalization()
     
-    stage_calibrate_quality_baseline()
-    stage_frame_quality_detection()
+    # stage_calibrate_quality_baseline()
+    # stage_frame_quality_detection()
     
     # export_noncentered_nonnormalized_images_for_display()
     # export_centered_nonnormalized_images_for_display()
