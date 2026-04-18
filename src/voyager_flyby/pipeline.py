@@ -531,7 +531,7 @@ def analyze_target_images_centering_revised():
         if "WIDE ANGLE" in instrument_str:
             # ISS Wide Angle Camera focal length is 200mm, Narrow Angle is 1500mm
             # The planet appears approximately 7.5x smaller
-            predicted_r = predicted_r / 7.5
+            predicted_r = predicted_r / ( 0.0037 / 0.0004496 )
         
         min_radius = max(10, int(predicted_r - 50))
         max_radius = int(predicted_r + 50)
