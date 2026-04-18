@@ -447,3 +447,46 @@ def get_quality_baseline():
     conn.close()
     return json.loads(row['baseline_data']) if row else None
 
+
+def get_temporal_centering_images():
+    """Returns records for target images to be processed for temporal centering. Ensures columns exist first."""
+    conn = get_db_connection()
+    c = conn.cursor()
+    
+    # Check if columns exist and create if missing
+    c.execute("PRAGMA table_info(processed_images)")
+    cols = {row['name'].lower() for row in c.fetchall()}
+    
+    temporal_cols = {
+        "temporal_center_x": "REAL",
+        "temporal_center_y": "REAL",
+        "temporal_dx": "REAL",
+        "temporal_dy": "REAL",
+        "temporal_score": "REAL",
+        "temporal_accepted": "INTEGER"
+    }
+    
+    for col, ctype in temporal_cols.items():
+        if col.lower() not in cols:
+            c.execute(f"ALTER TABLE processed_images ADD COLUMN {col} {ctype}")
+            
+    conn.commit()
+    
+    c.execute("SELECT * FROM processed_images WHERE is_target = 1 AND pickle_path IS NOT NULL AND instrument_name NOT LIKE '%WIDE ANGLE%' AND revised_saturn_center_x IS NOT NULL AND (flagged_bad IS NULL OR flagged_bad = 0) ORDER BY START_TIME ASC")
+    rows = c.fetchall()
+    conn.close()
+    return rows
+
+def update_temporal_centering(img_member: str, tx: float, ty: float, dx: float, dy: float, score: float, accepted: bool):
+    """Updates temporal centering columns for a specific image."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    
+    cursor.execute('''
+        UPDATE processed_images 
+        SET temporal_center_x = ?, temporal_center_y = ?, temporal_dx = ?, temporal_dy = ?, temporal_score = ?, temporal_accepted = ?
+        WHERE img_member = ?
+    ''', (tx, ty, dx, dy, score, 1 if accepted else 0, img_member))
+    
+    conn.commit()
+    conn.close()

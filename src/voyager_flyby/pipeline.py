@@ -13,6 +13,10 @@ from pathlib import Path
 from voyager_flyby import cache
 from voyager_flyby import flaw_detection
 
+
+from voyager_flyby.temporal_centering import run_temporal_stabilization_stage
+
+
 def find_archives(source_dir: str):
     """Finds all .tar.gz files in the given directory."""
     source_path = Path(source_dir)
@@ -378,6 +382,11 @@ def export_centered_normalized_images_for_display(filename_format="numeric"):
         
         cx = row['revised_saturn_center_x'] if 'revised_saturn_center_x' in row.keys() else None
         cy = row['revised_saturn_center_y'] if 'revised_saturn_center_y' in row.keys() else None
+        
+        # Temporal override
+        if 'temporal_accepted' in row.keys() and row['temporal_accepted']:
+            cx = row['temporal_center_x']
+            cy = row['temporal_center_y']
         
         if cx is not None and cy is not None and cx >= 0 and cy >= 0:
             cx = int(cx)
@@ -771,12 +780,13 @@ def run_pipeline(source_path: str):
     analyze_target_images_centering_revised()
     analyze_target_image_histograms()
     analyze_image_normalization()
+    run_temporal_stabilization_stage()
     
     # stage_calibrate_quality_baseline()
     # stage_frame_quality_detection()
     
     # export_noncentered_nonnormalized_images_for_display()
     # export_centered_nonnormalized_images_for_display()
-    export_centered_normalized_images_for_display(filename_format="original")
+    export_centered_normalized_images_for_display(filename_format="numeric")
         
     print("\nPipeline complete!")
