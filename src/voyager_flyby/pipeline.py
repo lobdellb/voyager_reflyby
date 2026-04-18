@@ -93,8 +93,7 @@ def pass_1_metadata(archive_path: Path):
                 
                 instrument_str = str(instrument).upper()
                 is_target = ("SATURN" in str(target).upper() and 
-                             "IMAGING SCIENCE SUBSYSTEM" in instrument_str and
-                             "WIDE ANGLE" not in instrument_str)
+                             "IMAGING SCIENCE SUBSYSTEM" in instrument_str)
                 
                 if is_target:
                     flat = extract_flat_fields(lbl_data)
@@ -338,7 +337,7 @@ def export_centered_normalized_images_for_display(filename_format="numeric"):
     # We query all target images sorted by starts
     conn = cache.get_db_connection()
     c = conn.cursor()
-    c.execute("SELECT * FROM processed_images WHERE is_target = 1 AND instrument_name NOT LIKE '%WIDE ANGLE%' AND (flagged_bad IS NULL OR flagged_bad = 0) ORDER BY START_TIME ASC")
+    c.execute(f"SELECT * FROM processed_images WHERE is_target = 1 AND {cache.TARGET_FILTER_SQL} AND (flagged_bad IS NULL OR flagged_bad = 0) ORDER BY START_TIME ASC")
     records = c.fetchall()
     conn.close()
     
@@ -527,6 +526,12 @@ def analyze_target_images_centering_revised():
                 
         predicted_r = A / np.sqrt((t_days - t0_days)**2 + B) + C
         predicted_r = max(20.0, float(predicted_r))
+        
+        instrument_str = str(row['instrument_name']).upper() if 'instrument_name' in row.keys() else ""
+        if "WIDE ANGLE" in instrument_str:
+            # ISS Wide Angle Camera focal length is 200mm, Narrow Angle is 1500mm
+            # The planet appears approximately 7.5x smaller
+            predicted_r = predicted_r / 7.5
         
         min_radius = max(10, int(predicted_r - 50))
         max_radius = int(predicted_r + 50)

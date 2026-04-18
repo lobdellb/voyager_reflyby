@@ -2,7 +2,7 @@
 # Script to render Voyager Saturn flyby frames into a video
 
 IMAGE_DIR="data/cache/display_images_centered_normalized"
-OUTPUT="saturn_flyby_normalized_stablized.mp4"
+OUTPUT="saturn_flyby_normalized_stablized_wa.mp4"
 FPS=25
 
 if [ ! -d "$IMAGE_DIR" ]; then

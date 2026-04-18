@@ -25,7 +25,9 @@ def _(sqlite3, pd, np, datetime, timedelta, timezone, curve_fit):
     DB_PATH = "data/cache/voyager_cache.sqlite"
     conn = sqlite3.connect(DB_PATH)
     
-    query = """
+    TARGET_FILTER_SQL = "( (START_TIME >= '1980-10-20' AND START_TIME < '1980-12-01' AND instrument_name LIKE '%WIDE ANGLE%') OR ((START_TIME < '1980-10-20' OR START_TIME >= '1980-12-01') AND instrument_name NOT LIKE '%WIDE ANGLE%') )"
+    
+    query = f"""
         SELECT 
             START_TIME, 
             saturn_radius,
@@ -38,7 +40,7 @@ def _(sqlite3, pd, np, datetime, timedelta, timezone, curve_fit):
             temporal_center_y
         FROM processed_images 
         WHERE is_target = 1 
-          AND instrument_name NOT LIKE '%WIDE ANGLE%' 
+          AND {TARGET_FILTER_SQL}
         ORDER BY start_time ASC
     """
     df = pd.read_sql_query(query, conn)
