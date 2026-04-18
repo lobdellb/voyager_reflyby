@@ -28,7 +28,11 @@ def _():
 
 @app.cell
 def _(Path, json, mo, pd):
-    data_file = Path("data/temporal_diagnostics/temporal_trajectory.json")
+    try:
+        _root = Path(__file__).resolve().parent.parent.parent
+    except NameError:
+        _root = Path.cwd().parent.parent if Path.cwd().name == "analysis" else Path.cwd()
+    data_file = _root / "data/temporal_diagnostics/temporal_trajectory.json"
     if data_file.exists():
         with open(data_file, "r") as f:
             raw_data = json.load(f)

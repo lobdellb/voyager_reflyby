@@ -17,7 +17,12 @@ def _():
 
 @app.cell
 def _(json, pd, sqlite3):
-    conn = sqlite3.connect("data/cache/voyager_cache.sqlite")
+    from pathlib import Path
+    try:
+        _root = Path(__file__).resolve().parent.parent.parent
+    except NameError:
+        _root = Path.cwd().parent.parent if Path.cwd().name == "analysis" else Path.cwd()
+    conn = sqlite3.connect(str(_root / "data/cache/voyager_cache.sqlite"))
     df = pd.read_sql("SELECT * FROM processed_images", conn)
 
     def parse_reasons(x):
