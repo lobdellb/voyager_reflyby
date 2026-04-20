@@ -22,44 +22,8 @@ def init_cache():
     FILE_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     
-    conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-    # The processed_images table
-    cursor.execute('''
-        CREATE TABLE IF NOT EXISTS processed_images (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            archive TEXT,
-            lbl_member TEXT,
-            img_member TEXT UNIQUE,
-            pickle_path TEXT,
-            is_target BOOLEAN,
-            lbl_data JSON,
-            target_name TEXT,
-            instrument_name TEXT
-        )
-    ''')
-    
-    # The image_histograms table
-    cursor.execute('''
-        CREATE TABLE IF NOT EXISTS image_histograms (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            img_member TEXT,
-            region TEXT,
-            histogram JSON,
-            is_saturn_detected BOOLEAN
-        )
-    ''')
-    
-    # The quality_baseline table
-    cursor.execute('''
-        CREATE TABLE IF NOT EXISTS quality_baseline (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            baseline_data JSON
-        )
-    ''')
-    conn.commit()
-    conn.close()
+    from voyager_flyby.schema import sync_schema
+    sync_schema(str(DB_PATH))
 
 def get_db_connection():
     """Returns a connection to the SQLite cache formatted cleanly."""
@@ -125,12 +89,7 @@ def update_flagged_bad_images(bad_image_filenames: list):
     conn = get_db_connection()
     c = conn.cursor()
     
-    # Ensure column exists
-    c.execute("PRAGMA table_info(processed_images)")
-    cols = {row['name'].lower() for row in c.fetchall()}
-    if "flagged_bad" not in cols:
-        c.execute("ALTER TABLE processed_images ADD COLUMN flagged_bad INTEGER DEFAULT 0")
-        conn.commit()
+    # Ensure column exists (handled by schema)
         
     for filename in bad_image_filenames:
         like_pattern = f"%{filename}"
@@ -161,36 +120,26 @@ def record_metadata(
 ):
     """
     Store the processed LBL metadata in SQLite.
-    We dynamically ensure columns exist for flat_fields before inserting.
+    We rely on the centralized schema to provide columns rather than dynamically creating them.
     """
+    from voyager_flyby.schema import PROCESSED_IMAGES_COLUMNS
     conn = get_db_connection()
     cursor = conn.cursor()
 
-    # 1. Dynamically add missing columns for flat fields
-    if flat_fields:
-        # Strip out any keys from the PVL that conflict with our core schema headers
-        core_columns = {"id", "archive", "lbl_member", "img_member", "pickle_path", "is_target", "lbl_data", "target_name", "instrument_name"}
-        flat_fields = {k: v for k, v in flat_fields.items() if k.lower() not in core_columns}
-        
-        cursor.execute("PRAGMA table_info(processed_images)")
-        existing_cols = {row['name'].lower() for row in cursor.fetchall()}
-        
-        for k in flat_fields.keys():
-            if k.lower() not in existing_cols:
-                cursor.execute(f"ALTER TABLE processed_images ADD COLUMN \"{k}\" TEXT")
-                existing_cols.add(k.lower())
-    
-    # 2. Insert the row
     base_cols = ["archive", "lbl_member", "img_member", "is_target", "lbl_data", "target_name", "instrument_name"]
     vals = [archive, lbl_member, img_member, is_target, 
             json.dumps(lbl_data, cls=PVLJSONEncoder) if lbl_data else None,
             target_name, instrument_name]
+            
+    cols = base_cols.copy()
     
     if flat_fields:
-        cols = base_cols + [f"\"{k}\"" for k in flat_fields.keys()]
-        vals = vals + [str(v) if v is not None else None for v in flat_fields.values()]
-    else:
-        cols = base_cols
+        known_schema_cols = {k.lower() for k in PROCESSED_IMAGES_COLUMNS.keys()}
+        base_cols_lower = {c.lower() for c in base_cols}
+        for k, v in flat_fields.items():
+            if k.lower() not in base_cols_lower and k.lower() in known_schema_cols:
+                cols.append(f'"{k}"')
+                vals.append(str(v) if v is not None else None)
 
     placeholders = ",".join(["?"] * len(cols))
     query = f"INSERT INTO processed_images ({','.join(cols)}) VALUES ({placeholders})"
@@ -219,20 +168,7 @@ def get_unprocessed_centering_images():
     conn = get_db_connection()
     c = conn.cursor()
     
-    # Check if columns exist and create if missing
-    c.execute("PRAGMA table_info(processed_images)")
-    cols = {row['name'].lower() for row in c.fetchall()}
-    
-    analysis_cols = {
-        "saturn_center_x": "REAL",
-        "saturn_center_y": "REAL",
-        "saturn_radius": "REAL"
-    }
-    
-    for col, ctype in analysis_cols.items():
-        if col.lower() not in cols:
-            c.execute(f"ALTER TABLE processed_images ADD COLUMN {col} {ctype}")
-            
+    # Columns ensured by sync_schema
     conn.commit()
     
     c.execute("SELECT * FROM processed_images WHERE is_target = 1 AND pickle_path IS NOT NULL AND saturn_center_x IS NULL AND (flagged_bad IS NULL OR flagged_bad = 0)")
@@ -259,20 +195,7 @@ def get_unprocessed_revised_centering_images():
     conn = get_db_connection()
     c = conn.cursor()
     
-    # Check if columns exist and create if missing
-    c.execute("PRAGMA table_info(processed_images)")
-    cols = {row['name'].lower() for row in c.fetchall()}
-    
-    analysis_cols = {
-        "revised_saturn_center_x": "REAL",
-        "revised_saturn_center_y": "REAL",
-        "revised_saturn_radius": "REAL"
-    }
-    
-    for col, ctype in analysis_cols.items():
-        if col.lower() not in cols:
-            c.execute(f"ALTER TABLE processed_images ADD COLUMN {col} {ctype}")
-            
+    # Columns ensured by sync_schema
     conn.commit()
     
     c.execute(f"SELECT * FROM processed_images WHERE is_target = 1 AND pickle_path IS NOT NULL AND {TARGET_FILTER_SQL} AND revised_saturn_center_x IS NULL AND (flagged_bad IS NULL OR flagged_bad = 0)")
@@ -322,21 +245,7 @@ def get_unprocessed_normalization_images():
     conn = get_db_connection()
     c = conn.cursor()
     
-    # Check if columns exist and create if missing
-    c.execute("PRAGMA table_info(processed_images)")
-    cols = {row['name'].lower() for row in c.fetchall()}
-    
-    analysis_cols = {
-        "norm_black_point": "REAL",
-        "norm_white_point": "REAL",
-        "norm_n_saturn": "INTEGER",
-        "norm_n_bg": "INTEGER"
-    }
-    
-    for col, ctype in analysis_cols.items():
-        if col.lower() not in cols:
-            c.execute(f"ALTER TABLE processed_images ADD COLUMN {col} {ctype}")
-            
+    # Columns ensured by sync_schema
     conn.commit()
     
     # We require revised_saturn_center_x to exist and not be NULL
@@ -365,29 +274,7 @@ def get_unprocessed_quality_images():
     conn = get_db_connection()
     c = conn.cursor()
     
-    c.execute("PRAGMA table_info(processed_images)")
-    cols = {row['name'].lower() for row in c.fetchall()}
-    
-    quality_cols = {
-        "quality_label": "TEXT",
-        "quality_reasons": "JSON",
-        "quality_row_structure_z": "REAL",
-        "quality_row_jump_max": "REAL",
-        "quality_row_jump_count": "INTEGER",
-        "quality_global_std": "REAL",
-        "quality_robust_range": "REAL",
-        "quality_high_clip_frac": "REAL",
-        "quality_low_clip_frac": "REAL",
-        "quality_bright_frac": "REAL",
-        "quality_background_bright_frac": "REAL",
-        "quality_saturn_robust_range": "REAL",
-        "quality_flaw_render_path": "TEXT"
-    }
-    
-    for col, ctype in quality_cols.items():
-        if col.lower() not in cols:
-            c.execute(f"ALTER TABLE processed_images ADD COLUMN {col} {ctype}")
-            
+    # Columns ensured by sync_schema
     conn.commit()
     
     c.execute(f"SELECT * FROM processed_images WHERE is_target = 1 AND pickle_path IS NOT NULL AND {TARGET_FILTER_SQL} AND quality_label IS NULL AND (flagged_bad IS NULL OR flagged_bad = 0)")
@@ -456,23 +343,7 @@ def get_temporal_centering_images():
     conn = get_db_connection()
     c = conn.cursor()
     
-    # Check if columns exist and create if missing
-    c.execute("PRAGMA table_info(processed_images)")
-    cols = {row['name'].lower() for row in c.fetchall()}
-    
-    temporal_cols = {
-        "temporal_center_x": "REAL",
-        "temporal_center_y": "REAL",
-        "temporal_dx": "REAL",
-        "temporal_dy": "REAL",
-        "temporal_score": "REAL",
-        "temporal_accepted": "INTEGER"
-    }
-    
-    for col, ctype in temporal_cols.items():
-        if col.lower() not in cols:
-            c.execute(f"ALTER TABLE processed_images ADD COLUMN {col} {ctype}")
-            
+    # Columns ensured by sync_schema
     conn.commit()
     
     c.execute(f"SELECT * FROM processed_images WHERE is_target = 1 AND pickle_path IS NOT NULL AND {TARGET_FILTER_SQL} AND revised_saturn_center_x IS NOT NULL AND (flagged_bad IS NULL OR flagged_bad = 0) ORDER BY START_TIME ASC")
