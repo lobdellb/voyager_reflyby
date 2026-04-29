@@ -1,6 +1,6 @@
 import sqlite3
 
-PROCESSED_IMAGES_COLUMNS = {
+IMAGE_METADATA_COLUMNS = {
     "id": "INTEGER PRIMARY KEY AUTOINCREMENT",
     "archive": "TEXT",
     "lbl_member": "TEXT",
@@ -58,8 +58,13 @@ PROCESSED_IMAGES_COLUMNS = {
     "image_vertical_pixel_fov": "TEXT",
     "image_horizontal_fov": "TEXT",
     "image_vertical_fov": "TEXT",
-    "image_reflectance_scaling_factor": "TEXT",
-    # Analysis Fields
+    "image_reflectance_scaling_factor": "TEXT"
+}
+
+IMAGE_ANALYSIS_COLUMNS = {
+    "id": "INTEGER PRIMARY KEY AUTOINCREMENT",
+    "img_member": "TEXT UNIQUE",
+    "version": "INTEGER DEFAULT 0",
     "saturn_center_x": "REAL",
     "saturn_center_y": "REAL",
     "saturn_radius": "REAL",
@@ -107,7 +112,8 @@ QUALITY_BASELINE_COLUMNS = {
 }
 
 TABLES = {
-    "processed_images": PROCESSED_IMAGES_COLUMNS,
+    "image_metadata": IMAGE_METADATA_COLUMNS,
+    "image_analysis": IMAGE_ANALYSIS_COLUMNS,
     "image_histograms": IMAGE_HISTOGRAMS_COLUMNS,
     "quality_baseline": QUALITY_BASELINE_COLUMNS
 }

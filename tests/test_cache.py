@@ -32,7 +32,7 @@ def test_init_cache(mock_cache_paths):
     conn.close()
 
 def test_record_metadata(init_db):
-    flat = {"TARGET_NAME": "SATURN", "INSTRUMENT_NAME": "IMAGING SCIENCE SUBSYSTEM", "CUSTOM_FIELD": "VALUE"}
+    flat = {"TARGET_NAME": "SATURN", "INSTRUMENT_NAME": "IMAGING SCIENCE SUBSYSTEM", "START_TIME": "1980-11-01", "CUSTOM_FIELD": "VALUE"}
     lbl_data = {"key": "val"}
     
     cache.record_metadata(
@@ -41,7 +41,7 @@ def test_record_metadata(init_db):
         img_member="test.img",
         is_target=True,
         target_name="TEST_TAR",
-        instrument_name="TEST_INST",
+        instrument_name="WIDE ANGLE CAMERA",
         lbl_data=lbl_data,
         flat_fields=flat
     )
@@ -53,7 +53,7 @@ def test_record_metadata(init_db):
     conn.close()
     
     assert row['archive'] == "test.tar.gz"
-    assert row['custom_field'] == "VALUE" # It automatically lowercase flat fields
+    assert row['start_time'] == "1980-11-01" # Matches explicitly defined schema mapping
 
 def test_is_metadata_processed(init_db):
     assert not cache.is_metadata_processed("nonexistent.img")
@@ -68,10 +68,10 @@ def test_is_metadata_processed(init_db):
 
 def test_get_wanted_images(init_db):
     # Setup: 1 target without pickle, 1 target with pickle, 1 non-target
-    cache.record_metadata("test.tar.gz", "t1.lbl", "t1.img", is_target=True)
-    cache.record_metadata("test.tar.gz", "t2.lbl", "t2.img", is_target=True)
+    cache.record_metadata("test.tar.gz", "t1.lbl", "t1.img", is_target=True, instrument_name="WIDE ANGLE", flat_fields={"START_TIME": "1980-11-01"})
+    cache.record_metadata("test.tar.gz", "t2.lbl", "t2.img", is_target=True, instrument_name="WIDE ANGLE", flat_fields={"START_TIME": "1980-11-01"})
     cache.update_pickle_path("t2.img", "/path/to/pickle.pkl")
-    cache.record_metadata("test.tar.gz", "nt1.lbl", "nt1.img", is_target=False)
+    cache.record_metadata("test.tar.gz", "nt1.lbl", "nt1.img", is_target=False, instrument_name="WIDE ANGLE", flat_fields={"START_TIME": "1980-11-01"})
     
     wanted = cache.get_wanted_images("test.tar.gz")
     assert wanted == ["t1.img"]
@@ -88,14 +88,14 @@ def test_get_unique_archives(init_db):
     assert cache.get_unique_archives() == {"t1.tar.gz", "t2.tar.gz"}
 
 def test_has_missing_pickles(init_db):
-    cache.record_metadata("test.tar.gz", "t1.lbl", "t1.img", is_target=True)
+    cache.record_metadata("test.tar.gz", "t1.lbl", "t1.img", is_target=True, instrument_name="WIDE ANGLE", flat_fields={"START_TIME": "1980-11-01"})
     assert cache.has_missing_pickles() is True
     cache.update_pickle_path("t1.img", "done")
     assert cache.has_missing_pickles() is False
 
 def test_get_ordered_target_images(init_db):
-    cache.record_metadata("test.tar.gz", "t1.lbl", "t1.img", is_target=True, flat_fields={"START_TIME": "2026-01-02"})
-    cache.record_metadata("test.tar.gz", "t2.lbl", "t2.img", is_target=True, flat_fields={"START_TIME": "2026-01-01"})
+    cache.record_metadata("test.tar.gz", "t1.lbl", "t1.img", is_target=True, instrument_name="WIDE ANGLE", flat_fields={"START_TIME": "1980-11-02"})
+    cache.record_metadata("test.tar.gz", "t2.lbl", "t2.img", is_target=True, instrument_name="WIDE ANGLE", flat_fields={"START_TIME": "1980-11-01"})
     
     rows = cache.get_ordered_target_images()
     assert len(rows) == 2

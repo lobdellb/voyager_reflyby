@@ -5,7 +5,8 @@ from pathlib import Path
 DB_PATH = Path("data/cache/voyager_cache.sqlite")
 FILE_CACHE_DIR = Path("data/cache/images")
 
-TARGET_FILTER_SQL = "( (START_TIME >= '1980-10-20' AND START_TIME < '1980-12-01' AND instrument_name LIKE '%WIDE ANGLE%') OR ((START_TIME < '1980-10-20' OR START_TIME >= '1980-12-01') AND instrument_name NOT LIKE '%WIDE ANGLE%') )"
+# Always assume TARGET_FILTER_SQL refers to column in m (image_metadata)
+TARGET_FILTER_SQL = "( (m.START_TIME >= '1980-10-20' AND m.START_TIME < '1980-12-01' AND m.instrument_name LIKE '%WIDE ANGLE%') OR ((m.START_TIME < '1980-10-20' OR m.START_TIME >= '1980-12-01') AND m.instrument_name NOT LIKE '%WIDE ANGLE%') )"
 
 
 class PVLJSONEncoder(json.JSONEncoder):
@@ -35,7 +36,7 @@ def is_metadata_processed(img_member: str) -> bool:
     """Check if the metadata (LBL) for an image has already been processed."""
     conn = get_db_connection()
     c = conn.cursor()
-    c.execute('SELECT id FROM processed_images WHERE img_member = ?', (img_member,))
+    c.execute('SELECT id FROM image_metadata WHERE img_member = ?', (img_member,))
     row = c.fetchone()
     conn.close()
     return row is not None
@@ -44,7 +45,7 @@ def get_wanted_images(archive: str) -> list[str]:
     """Returns a list of img_member strings that need their IMG files extracted."""
     conn = get_db_connection()
     c = conn.cursor()
-    c.execute(f"SELECT img_member FROM processed_images WHERE archive = ? AND is_target = 1 AND {TARGET_FILTER_SQL} AND pickle_path IS NULL", (archive,))
+    c.execute(f"SELECT img_member FROM image_metadata m WHERE m.archive = ? AND m.is_target = 1 AND {TARGET_FILTER_SQL} AND m.pickle_path IS NULL", (archive,))
     rows = c.fetchall()
     conn.close()
     return [r['img_member'] for r in rows]
@@ -53,15 +54,15 @@ def update_pickle_path(img_member: str, pickle_path: str):
     """Updates the database with the completed pickle path."""
     conn = get_db_connection()
     c = conn.cursor()
-    c.execute('UPDATE processed_images SET pickle_path = ? WHERE img_member = ?', (pickle_path, img_member))
+    c.execute('UPDATE image_metadata SET pickle_path = ? WHERE img_member = ?', (pickle_path, img_member))
     conn.commit()
     conn.close()
 
 def get_processed_images_count() -> int:
-    """Returns total number of records in processed_images."""
+    """Returns total number of records in image_metadata."""
     conn = get_db_connection()
     c = conn.cursor()
-    c.execute('SELECT COUNT(*) FROM processed_images')
+    c.execute('SELECT COUNT(*) FROM image_metadata')
     count = c.fetchone()[0]
     conn.close()
     return count
@@ -70,7 +71,7 @@ def get_unique_archives() -> set[str]:
     """Returns a set of unique archive names already in the DB."""
     conn = get_db_connection()
     c = conn.cursor()
-    c.execute('SELECT DISTINCT archive FROM processed_images')
+    c.execute('SELECT DISTINCT archive FROM image_metadata')
     rows = c.fetchall()
     conn.close()
     return {r['archive'] for r in rows}
@@ -79,21 +80,23 @@ def has_missing_pickles() -> bool:
     """Returns True if any target images are missing a pickle path."""
     conn = get_db_connection()
     c = conn.cursor()
-    c.execute(f"SELECT COUNT(*) FROM processed_images WHERE is_target = 1 AND {TARGET_FILTER_SQL} AND pickle_path IS NULL")
+    c.execute(f"SELECT COUNT(*) FROM image_metadata m WHERE m.is_target = 1 AND {TARGET_FILTER_SQL} AND m.pickle_path IS NULL")
     count = c.fetchone()[0]
     conn.close()
     return count > 0
 
 def update_flagged_bad_images(bad_image_filenames: list):
-    """Flags matching images as bad in the database."""
+    """Flags matching images as bad in the database via an upsert to image_analysis."""
     conn = get_db_connection()
     c = conn.cursor()
     
-    # Ensure column exists (handled by schema)
-        
     for filename in bad_image_filenames:
         like_pattern = f"%{filename}"
-        c.execute("UPDATE processed_images SET flagged_bad = 1 WHERE img_member LIKE ?", (like_pattern,))
+        c.execute('''
+            INSERT INTO image_analysis (img_member, flagged_bad)
+            SELECT img_member, 1 FROM image_metadata WHERE img_member LIKE ?
+            ON CONFLICT(img_member) DO UPDATE SET flagged_bad = 1
+        ''', (like_pattern,))
         
     conn.commit()
     conn.close()
@@ -102,8 +105,7 @@ def get_ordered_target_images():
     """Returns target image metadata ordered by START_TIME."""
     conn = get_db_connection()
     c = conn.cursor()
-    # Note: START_TIME is extracted from PVL and stored as a column
-    c.execute(f"SELECT * FROM processed_images WHERE is_target = 1 AND {TARGET_FILTER_SQL} AND (flagged_bad IS NULL OR flagged_bad = 0) ORDER BY START_TIME ASC")
+    c.execute(f"SELECT m.*, a.* FROM image_metadata m LEFT JOIN image_analysis a USING(img_member) WHERE m.is_target = 1 AND {TARGET_FILTER_SQL} AND (a.flagged_bad IS NULL OR a.flagged_bad = 0) ORDER BY m.START_TIME ASC")
     rows = c.fetchall()
     conn.close()
     return rows
@@ -118,11 +120,7 @@ def record_metadata(
     lbl_data: dict = None,
     flat_fields: dict = None
 ):
-    """
-    Store the processed LBL metadata in SQLite.
-    We rely on the centralized schema to provide columns rather than dynamically creating them.
-    """
-    from voyager_flyby.schema import PROCESSED_IMAGES_COLUMNS
+    from voyager_flyby.schema import IMAGE_METADATA_COLUMNS
     conn = get_db_connection()
     cursor = conn.cursor()
 
@@ -134,7 +132,7 @@ def record_metadata(
     cols = base_cols.copy()
     
     if flat_fields:
-        known_schema_cols = {k.lower() for k in PROCESSED_IMAGES_COLUMNS.keys()}
+        known_schema_cols = {k.lower() for k in IMAGE_METADATA_COLUMNS.keys()}
         base_cols_lower = {c.lower() for c in base_cols}
         for k, v in flat_fields.items():
             if k.lower() not in base_cols_lower and k.lower() in known_schema_cols:
@@ -142,36 +140,34 @@ def record_metadata(
                 vals.append(str(v) if v is not None else None)
 
     placeholders = ",".join(["?"] * len(cols))
-    query = f"INSERT INTO processed_images ({','.join(cols)}) VALUES ({placeholders})"
+    query = f"INSERT INTO image_metadata ({','.join(cols)}) VALUES ({placeholders})"
     
     cursor.execute(query, tuple(vals))
     conn.commit()
     conn.close()
 
 def update_image_analysis(img_member: str, x: float = None, y: float = None, r: float = None):
-    """Updates analysis columns for a specific image."""
+    """Updates analysis columns for a specific image using an Upsert to preserve previous values."""
     conn = get_db_connection()
     cursor = conn.cursor()
     
-    # Update the row
     cursor.execute('''
-        UPDATE processed_images 
-        SET saturn_center_x = ?, saturn_center_y = ?, saturn_radius = ? 
-        WHERE img_member = ?
-    ''', (x, y, r, img_member))
+        INSERT INTO image_analysis (img_member, saturn_center_x, saturn_center_y, saturn_radius)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(img_member) DO UPDATE SET 
+            saturn_center_x=excluded.saturn_center_x,
+            saturn_center_y=excluded.saturn_center_y,
+            saturn_radius=excluded.saturn_radius
+    ''', (img_member, x, y, r))
     
     conn.commit()
     conn.close()
 
 def get_unprocessed_centering_images():
-    """Returns records for target images that haven't been analyzed for centering. Ensures columns exist first."""
+    """Returns records for target images that haven't been analyzed for centering."""
     conn = get_db_connection()
     c = conn.cursor()
-    
-    # Columns ensured by sync_schema
-    conn.commit()
-    
-    c.execute("SELECT * FROM processed_images WHERE is_target = 1 AND pickle_path IS NOT NULL AND saturn_center_x IS NULL AND (flagged_bad IS NULL OR flagged_bad = 0)")
+    c.execute("SELECT m.*, a.* FROM image_metadata m LEFT JOIN image_analysis a USING(img_member) WHERE m.is_target = 1 AND m.pickle_path IS NOT NULL AND a.saturn_center_x IS NULL AND (a.flagged_bad IS NULL OR a.flagged_bad = 0)")
     rows = c.fetchall()
     conn.close()
     return rows
@@ -182,23 +178,22 @@ def update_revised_image_analysis(img_member: str, x: float = None, y: float = N
     cursor = conn.cursor()
     
     cursor.execute('''
-        UPDATE processed_images 
-        SET revised_saturn_center_x = ?, revised_saturn_center_y = ?, revised_saturn_radius = ? 
-        WHERE img_member = ?
-    ''', (x, y, r, img_member))
+        INSERT INTO image_analysis (img_member, revised_saturn_center_x, revised_saturn_center_y, revised_saturn_radius)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(img_member) DO UPDATE SET 
+            revised_saturn_center_x=excluded.revised_saturn_center_x,
+            revised_saturn_center_y=excluded.revised_saturn_center_y,
+            revised_saturn_radius=excluded.revised_saturn_radius
+    ''', (img_member, x, y, r))
     
     conn.commit()
     conn.close()
 
 def get_unprocessed_revised_centering_images():
-    """Returns records for target images that haven't been analyzed with the revised constraints. Ensures columns exist first."""
+    """Returns records for target images that haven't been analyzed with the revised constraints."""
     conn = get_db_connection()
     c = conn.cursor()
-    
-    # Columns ensured by sync_schema
-    conn.commit()
-    
-    c.execute(f"SELECT * FROM processed_images WHERE is_target = 1 AND pickle_path IS NOT NULL AND {TARGET_FILTER_SQL} AND revised_saturn_center_x IS NULL AND (flagged_bad IS NULL OR flagged_bad = 0)")
+    c.execute(f"SELECT m.*, a.* FROM image_metadata m LEFT JOIN image_analysis a USING(img_member) WHERE m.is_target = 1 AND m.pickle_path IS NOT NULL AND {TARGET_FILTER_SQL} AND a.revised_saturn_center_x IS NULL AND (a.flagged_bad IS NULL OR a.flagged_bad = 0)")
     rows = c.fetchall()
     conn.close()
     return rows
@@ -208,14 +203,15 @@ def get_unprocessed_histogram_images():
     conn = get_db_connection()
     c = conn.cursor()
     c.execute(f'''
-        SELECT p.* 
-        FROM processed_images p
-        LEFT JOIN image_histograms h ON p.img_member = h.img_member
-        WHERE p.is_target = 1 
+        SELECT m.*, a.* 
+        FROM image_metadata m
+        LEFT JOIN image_analysis a USING(img_member)
+        LEFT JOIN image_histograms h ON m.img_member = h.img_member
+        WHERE m.is_target = 1 
           AND {TARGET_FILTER_SQL} 
-          AND p.pickle_path IS NOT NULL 
-          AND p.revised_saturn_center_x IS NOT NULL
-          AND (p.flagged_bad IS NULL OR p.flagged_bad = 0)
+          AND m.pickle_path IS NOT NULL 
+          AND a.revised_saturn_center_x IS NOT NULL
+          AND (a.flagged_bad IS NULL OR a.flagged_bad = 0)
           AND h.id IS NULL
     ''')
     rows = c.fetchall()
@@ -241,16 +237,10 @@ def insert_image_histograms(img_member: str, saturn_hist: list, not_saturn_hist:
     conn.close()
 
 def get_unprocessed_normalization_images():
-    """Returns records for target images that haven't had normalization parameters computed. Ensures columns exist first."""
+    """Returns records for target images that haven't had normalization parameters computed."""
     conn = get_db_connection()
     c = conn.cursor()
-    
-    # Columns ensured by sync_schema
-    conn.commit()
-    
-    # We require revised_saturn_center_x to exist and not be NULL
-    # If the user stored -1 as "not found", we might still pull it here, and handle that in the pipeline
-    c.execute(f"SELECT * FROM processed_images WHERE is_target = 1 AND pickle_path IS NOT NULL AND {TARGET_FILTER_SQL} AND revised_saturn_center_x IS NOT NULL AND norm_black_point IS NULL AND (flagged_bad IS NULL OR flagged_bad = 0)")
+    c.execute(f"SELECT m.*, a.* FROM image_metadata m LEFT JOIN image_analysis a USING(img_member) WHERE m.is_target = 1 AND m.pickle_path IS NOT NULL AND {TARGET_FILTER_SQL} AND a.revised_saturn_center_x IS NOT NULL AND a.norm_black_point IS NULL AND (a.flagged_bad IS NULL OR a.flagged_bad = 0)")
     rows = c.fetchall()
     conn.close()
     return rows
@@ -261,23 +251,23 @@ def update_normalization_parameters(img_member: str, black_point: float, white_p
     cursor = conn.cursor()
     
     cursor.execute('''
-        UPDATE processed_images 
-        SET norm_black_point = ?, norm_white_point = ?, norm_n_saturn = ?, norm_n_bg = ? 
-        WHERE img_member = ?
-    ''', (black_point, white_point, n_saturn, n_bg, img_member))
+        INSERT INTO image_analysis (img_member, norm_black_point, norm_white_point, norm_n_saturn, norm_n_bg)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(img_member) DO UPDATE SET 
+            norm_black_point=excluded.norm_black_point,
+            norm_white_point=excluded.norm_white_point,
+            norm_n_saturn=excluded.norm_n_saturn,
+            norm_n_bg=excluded.norm_n_bg
+    ''', (img_member, black_point, white_point, n_saturn, n_bg))
     
     conn.commit()
     conn.close()
 
 def get_unprocessed_quality_images():
-    """Returns records for target images that haven't had quality metrics computed. Ensures columns exist first."""
+    """Returns records for target images that haven't had quality metrics computed."""
     conn = get_db_connection()
     c = conn.cursor()
-    
-    # Columns ensured by sync_schema
-    conn.commit()
-    
-    c.execute(f"SELECT * FROM processed_images WHERE is_target = 1 AND pickle_path IS NOT NULL AND {TARGET_FILTER_SQL} AND quality_label IS NULL AND (flagged_bad IS NULL OR flagged_bad = 0)")
+    c.execute(f"SELECT m.*, a.* FROM image_metadata m LEFT JOIN image_analysis a USING(img_member) WHERE m.is_target = 1 AND m.pickle_path IS NOT NULL AND {TARGET_FILTER_SQL} AND a.quality_label IS NULL AND (a.flagged_bad IS NULL OR a.flagged_bad = 0)")
     rows = c.fetchall()
     conn.close()
     return rows
@@ -288,13 +278,28 @@ def update_quality_metrics(img_member: str, label: str, reasons: list, metrics: 
     cursor = conn.cursor()
     
     cursor.execute('''
-        UPDATE processed_images 
-        SET quality_label = ?, quality_reasons = ?, quality_row_structure_z = ?, quality_row_jump_max = ?, 
-            quality_row_jump_count = ?, quality_global_std = ?, quality_robust_range = ?, 
-            quality_high_clip_frac = ?, quality_low_clip_frac = ?, quality_bright_frac = ?, 
-            quality_background_bright_frac = ?, quality_saturn_robust_range = ?, quality_flaw_render_path = ?
-        WHERE img_member = ?
+        INSERT INTO image_analysis (
+            img_member, quality_label, quality_reasons, quality_row_structure_z,
+            quality_row_jump_max, quality_row_jump_count, quality_global_std, quality_robust_range,
+            quality_high_clip_frac, quality_low_clip_frac, quality_bright_frac,
+            quality_background_bright_frac, quality_saturn_robust_range, quality_flaw_render_path
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(img_member) DO UPDATE SET 
+            quality_label=excluded.quality_label,
+            quality_reasons=excluded.quality_reasons,
+            quality_row_structure_z=excluded.quality_row_structure_z,
+            quality_row_jump_max=excluded.quality_row_jump_max,
+            quality_row_jump_count=excluded.quality_row_jump_count,
+            quality_global_std=excluded.quality_global_std,
+            quality_robust_range=excluded.quality_robust_range,
+            quality_high_clip_frac=excluded.quality_high_clip_frac,
+            quality_low_clip_frac=excluded.quality_low_clip_frac,
+            quality_bright_frac=excluded.quality_bright_frac,
+            quality_background_bright_frac=excluded.quality_background_bright_frac,
+            quality_saturn_robust_range=excluded.quality_saturn_robust_range,
+            quality_flaw_render_path=excluded.quality_flaw_render_path
     ''', (
+        img_member,
         label,
         json.dumps(reasons),
         metrics.get("row_structure_z"),
@@ -307,15 +312,13 @@ def update_quality_metrics(img_member: str, label: str, reasons: list, metrics: 
         metrics.get("bright_frac"),
         metrics.get("background_bright_frac"),
         metrics.get("saturn_robust_range"),
-        str(render_path) if render_path else None,
-        img_member
+        str(render_path) if render_path else None
     ))
     
     conn.commit()
     conn.close()
 
 def save_quality_baseline(baseline_data: dict):
-    """Saves the calibration baseline rules."""
     conn = get_db_connection()
     cursor = conn.cursor()
     cursor.execute("DELETE FROM quality_baseline")
@@ -324,7 +327,6 @@ def save_quality_baseline(baseline_data: dict):
     conn.close()
 
 def get_quality_baseline():
-    """Retrieves the latest calibration baseline rules."""
     conn = get_db_connection()
     c = conn.cursor()
     c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='quality_baseline'")
@@ -339,14 +341,10 @@ def get_quality_baseline():
 
 
 def get_temporal_centering_images():
-    """Returns records for target images to be processed for temporal centering. Ensures columns exist first."""
+    """Returns records for target images to be processed for temporal centering."""
     conn = get_db_connection()
     c = conn.cursor()
-    
-    # Columns ensured by sync_schema
-    conn.commit()
-    
-    c.execute(f"SELECT * FROM processed_images WHERE is_target = 1 AND pickle_path IS NOT NULL AND {TARGET_FILTER_SQL} AND revised_saturn_center_x IS NOT NULL AND (flagged_bad IS NULL OR flagged_bad = 0) ORDER BY START_TIME ASC")
+    c.execute(f"SELECT m.*, a.* FROM image_metadata m LEFT JOIN image_analysis a USING(img_member) WHERE m.is_target = 1 AND m.pickle_path IS NOT NULL AND {TARGET_FILTER_SQL} AND a.revised_saturn_center_x IS NOT NULL AND (a.flagged_bad IS NULL OR a.flagged_bad = 0) ORDER BY m.START_TIME ASC")
     rows = c.fetchall()
     conn.close()
     return rows
@@ -357,10 +355,16 @@ def update_temporal_centering(img_member: str, tx: float, ty: float, dx: float, 
     cursor = conn.cursor()
     
     cursor.execute('''
-        UPDATE processed_images 
-        SET temporal_center_x = ?, temporal_center_y = ?, temporal_dx = ?, temporal_dy = ?, temporal_score = ?, temporal_accepted = ?
-        WHERE img_member = ?
-    ''', (tx, ty, dx, dy, score, 1 if accepted else 0, img_member))
+        INSERT INTO image_analysis (img_member, temporal_center_x, temporal_center_y, temporal_dx, temporal_dy, temporal_score, temporal_accepted)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(img_member) DO UPDATE SET 
+            temporal_center_x=excluded.temporal_center_x,
+            temporal_center_y=excluded.temporal_center_y,
+            temporal_dx=excluded.temporal_dx,
+            temporal_dy=excluded.temporal_dy,
+            temporal_score=excluded.temporal_score,
+            temporal_accepted=excluded.temporal_accepted
+    ''', (img_member, tx, ty, dx, dy, score, 1 if accepted else 0))
     
     conn.commit()
     conn.close()
