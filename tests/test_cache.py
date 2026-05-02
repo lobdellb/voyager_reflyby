@@ -1,7 +1,7 @@
 import pytest
 import sqlite3
 import json
-from voyager_flyby import cache
+from voyager_flyby import cache, filters
 from voyager_flyby.cache import PVLJSONEncoder
 
 class DummyObj:
@@ -26,7 +26,7 @@ def test_init_cache(mock_cache_paths):
     
     conn = cache.get_db_connection()
     c = conn.cursor()
-    c.execute("PRAGMA table_info(processed_images)")
+    c.execute("PRAGMA table_info(image_metadata)")
     cols = {row['name'] for row in c.fetchall()}
     assert {"id", "archive", "lbl_member", "img_member", "pickle_path", "is_target", "lbl_data", "target_name", "instrument_name"}.issubset(cols)
     conn.close()
@@ -48,7 +48,7 @@ def test_record_metadata(init_db):
     
     conn = cache.get_db_connection()
     c = conn.cursor()
-    c.execute("SELECT * FROM processed_images")
+    c.execute("SELECT * FROM image_metadata")
     row = c.fetchone()
     conn.close()
     
@@ -66,17 +66,17 @@ def test_is_metadata_processed(init_db):
     )
     assert cache.is_metadata_processed("test.img")
 
-def test_get_wanted_images(init_db):
+def test_get_images_wanted(init_db):
     # Setup: 1 target without pickle, 1 target with pickle, 1 non-target
     cache.record_metadata("test.tar.gz", "t1.lbl", "t1.img", is_target=True, instrument_name="WIDE ANGLE", flat_fields={"START_TIME": "1980-11-01"})
     cache.record_metadata("test.tar.gz", "t2.lbl", "t2.img", is_target=True, instrument_name="WIDE ANGLE", flat_fields={"START_TIME": "1980-11-01"})
     cache.update_pickle_path("t2.img", "/path/to/pickle.pkl")
     cache.record_metadata("test.tar.gz", "nt1.lbl", "nt1.img", is_target=False, instrument_name="WIDE ANGLE", flat_fields={"START_TIME": "1980-11-01"})
     
-    wanted = cache.get_wanted_images("test.tar.gz")
+    wanted = [r['img_member'] for r in cache.get_images(filters.FILTER_WANTED_IMAGES, params=("test.tar.gz",), select="m.img_member")]
     assert wanted == ["t1.img"]
 
-def test_get_processed_images_count(init_db):
+def test_get_image_metadata_count(init_db):
     assert cache.get_processed_images_count() == 0
     cache.record_metadata("test.tar.gz", "t1.lbl", "t1.img", is_target=True)
     assert cache.get_processed_images_count() == 1
@@ -89,26 +89,26 @@ def test_get_unique_archives(init_db):
 
 def test_has_missing_pickles(init_db):
     cache.record_metadata("test.tar.gz", "t1.lbl", "t1.img", is_target=True, instrument_name="WIDE ANGLE", flat_fields={"START_TIME": "1980-11-01"})
-    assert cache.has_missing_pickles() is True
+    assert any(cache.get_images(filters.FILTER_MISSING_PICKLES, select="1")) is True
     cache.update_pickle_path("t1.img", "done")
-    assert cache.has_missing_pickles() is False
+    assert any(cache.get_images(filters.FILTER_MISSING_PICKLES, select="1")) is False
 
-def test_get_ordered_target_images(init_db):
+def test_get_images_ordered_target(init_db):
     cache.record_metadata("test.tar.gz", "t1.lbl", "t1.img", is_target=True, instrument_name="WIDE ANGLE", flat_fields={"START_TIME": "1980-11-02"})
     cache.record_metadata("test.tar.gz", "t2.lbl", "t2.img", is_target=True, instrument_name="WIDE ANGLE", flat_fields={"START_TIME": "1980-11-01"})
     
-    rows = cache.get_ordered_target_images()
+    rows = cache.get_images(filters.FILTER_ORDERED_TARGET_IMAGES, order_by="ORDER BY m.START_TIME ASC")
     assert len(rows) == 2
     assert rows[0]['img_member'] == 't2.img'
     assert rows[1]['img_member'] == 't1.img'
 
-def test_update_image_analysis(init_db):
+def test_update_image_analysis_fields(init_db):
     cache.record_metadata("test.tar.gz", "t1.lbl", "t1.img", is_target=True)
-    cache.update_image_analysis("t1.img", 10.0, 20.0, 5.0)
+    cache.update_image_analysis_fields("t1.img", saturn_center_x=10.0, saturn_center_y=20.0, saturn_radius=5.0)
     
     conn = cache.get_db_connection()
     c = conn.cursor()
-    c.execute("SELECT saturn_center_x, saturn_center_y, saturn_radius FROM processed_images WHERE img_member='t1.img'")
+    c.execute("SELECT saturn_center_x, saturn_center_y, saturn_radius FROM image_analysis WHERE img_member='t1.img'")
     row = c.fetchone()
     conn.close()
     
@@ -116,14 +116,14 @@ def test_update_image_analysis(init_db):
     assert row['saturn_center_y'] == 20.0
     assert row['saturn_radius'] == 5.0
 
-def test_get_unprocessed_centering_images(init_db):
+def test_get_images_unprocessed_centering(init_db):
     cache.record_metadata("test.tar.gz", "t1.lbl", "t1.img", is_target=True)
     cache.record_metadata("test.tar.gz", "t2.lbl", "t2.img", is_target=True)
     cache.update_pickle_path("t1.img", "done")
     cache.update_pickle_path("t2.img", "done")
     
-    cache.update_image_analysis("t1.img", 1.0, 1.0, 1.0)
+    cache.update_image_analysis_fields("t1.img", saturn_center_x=1.0, saturn_center_y=1.0, saturn_radius=1.0)
     
-    unprocessed = cache.get_unprocessed_centering_images()
+    unprocessed = cache.get_images(filters.FILTER_UNPROCESSED_CENTERING)
     assert len(unprocessed) == 1
     assert unprocessed[0]['img_member'] == "t2.img"

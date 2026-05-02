@@ -4,7 +4,7 @@ import numpy as np
 import cv2
 from pathlib import Path
 from tqdm import tqdm
-from voyager_flyby import cache
+from voyager_flyby import cache, filters
 import json
 
 def extract_crop(image, cx, cy, crop_width):
@@ -93,7 +93,7 @@ def run_temporal_stabilization_stage(diagnostics_dir="data/temporal_diagnostics"
     Main sequence runner for temporal stabilization.
     """
     os.makedirs(diagnostics_dir, exist_ok=True)
-    records = cache.get_temporal_centering_images()
+    records = cache.get_images(filters.FILTER_TEMPORAL_CENTERING, order_by="ORDER BY m.START_TIME ASC")
     
     if not records:
         print("No images to run temporal stabilization on.")

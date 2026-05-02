@@ -10,7 +10,7 @@ from vicar import VicarImage
 from PIL import Image, ImageDraw
 import cv2
 from pathlib import Path
-from voyager_flyby import cache
+from voyager_flyby import cache, filters
 from voyager_flyby import flaw_detection
 
 
@@ -110,7 +110,7 @@ def pass_1_metadata(archive_path: Path):
 
 def pass_2_images(archive_path: Path):
     """Iterates the archive a second time sequentially, extracting only approved imagery."""
-    wanted_images = set(cache.get_wanted_images(archive_path.name))
+    wanted_images = set( [r['img_member'] for r in cache.get_images(filters.FILTER_WANTED_IMAGES, params=(archive_path.name,), select="m.img_member")])
     
     if not wanted_images:
         print(f"[{archive_path.name}] Pass 2: No imagery needed matching criteria.")
@@ -198,7 +198,8 @@ def should_skip_ingest(source_path: str) -> bool:
         return False
         
     # (c) All targets have pickles
-    if cache.has_missing_pickles():
+    if any(cache.get_images(filters.FILTER_MISSING_PICKLES, select="1")):
+
         print("  - Some target images are missing extracted pickle files.")
         return False
         
@@ -212,7 +213,7 @@ def export_noncentered_nonnormalized_images_for_display():
     
     print(f"\n[Stage 3] Exporting images for display to {display_dir}...")
     
-    records = cache.get_ordered_target_images()
+    records = cache.get_images(filters.FILTER_ORDERED_TARGET_IMAGES, order_by="ORDER BY m.START_TIME ASC")
     if not records:
         print("No target images found to export.")
         return
@@ -262,7 +263,7 @@ def export_centered_nonnormalized_images_for_display():
     
     print(f"\n[Stage 3.5] Exporting centered images for display to {display_dir}...")
     
-    records = cache.get_ordered_target_images()
+    records = cache.get_images(filters.FILTER_ORDERED_TARGET_IMAGES, order_by="ORDER BY m.START_TIME ASC")
     if not records:
         print("No target images found to export.")
         return
@@ -335,11 +336,7 @@ def export_centered_normalized_images_for_display(filename_format="numeric"):
     print(f"\n[Stage 3.6] Exporting centered normalized images for display to {display_dir}...")
     
     # We query all target images sorted by starts
-    conn = cache.get_db_connection()
-    c = conn.cursor()
-    c.execute(f"SELECT * FROM processed_images WHERE is_target = 1 AND {cache.TARGET_FILTER_SQL} AND (flagged_bad IS NULL OR flagged_bad = 0) ORDER BY START_TIME ASC")
-    records = c.fetchall()
-    conn.close()
+    records = cache.get_images(filters.FILTER_ORDERED_TARGET_IMAGES, order_by="ORDER BY m.START_TIME ASC")
     
     if not records:
         print("No target images found to export.")
@@ -416,7 +413,7 @@ def export_centered_normalized_images_for_display(filename_format="numeric"):
 
 def analyze_target_images_centering():
     """Stage 2.5: Run Hough Circle Transform to find Saturn's center and radius."""
-    records = cache.get_unprocessed_centering_images()
+    records = cache.get_images(filters.FILTER_UNPROCESSED_CENTERING)
     if not records:
         print("No new images to analyze for centering.")
         return
@@ -467,22 +464,22 @@ def analyze_target_images_centering():
             # We take the strongest detection (first one)
             circles = np.float32(circles[0])
             best_circle = circles[0]
-            cache.update_image_analysis(
+            cache.update_image_analysis_fields(
                 row['img_member'], 
-                x=float(best_circle[0]), 
-                y=float(best_circle[1]), 
-                r=float(best_circle[2])
+                saturn_center_x=float(best_circle[0]), 
+                saturn_center_y=float(best_circle[1]), 
+                saturn_radius=float(best_circle[2])
             )
         else:
             # Mark as not detected to avoid re-processing
             # We use a special marker or just 0/None? 
             # The user said: "store 'not detected', you'll need handling elsewhere for that"
             # I'll store -1 for coordinates if not found.
-            cache.update_image_analysis(
+            cache.update_image_analysis_fields(
                 row['img_member'], 
-                x=-1.0, 
-                y=-1.0, 
-                r=-1.0
+                saturn_center_x=-1.0, 
+                saturn_center_y=-1.0, 
+                saturn_radius=-1.0
             )
 
 def analyze_target_images_centering_revised():
@@ -490,7 +487,7 @@ def analyze_target_images_centering_revised():
     Stage 2.6: Run Hough Circle Transform but constrain radius based on learned parameters.
     See src/analysis/analyze_radius.py and generated radius_vs_time.png.
     """
-    records = cache.get_unprocessed_revised_centering_images()
+    records = cache.get_images(filters.FILTER_UNPROCESSED_REVISED_CENTERING)
     if not records:
         print("No new images to analyze for revised centering.")
         return
@@ -564,25 +561,25 @@ def analyze_target_images_centering_revised():
         if circles is not None:
             circles = np.float32(circles[0])
             best_circle = circles[0]
-            cache.update_revised_image_analysis(
+            cache.update_image_analysis_fields(
                 row['img_member'], 
-                x=float(best_circle[0]), 
-                y=float(best_circle[1]), 
-                r=float(best_circle[2])
+                saturn_center_x=float(best_circle[0]), 
+                saturn_center_y=float(best_circle[1]), 
+                saturn_radius=float(best_circle[2])
             )
         else:
-            cache.update_revised_image_analysis(
+            cache.update_image_analysis_fields(
                 row['img_member'], 
-                x=-1.0, 
-                y=-1.0, 
-                r=-1.0
+                saturn_center_x=-1.0, 
+                saturn_center_y=-1.0, 
+                saturn_radius=-1.0
             )
 
 def analyze_target_image_histograms():
     """
     Stage 2.7: Calculate and store 256-bin histograms for Saturn and non-Saturn regions.
     """
-    records = cache.get_unprocessed_histogram_images()
+    records = cache.get_images(filters.FILTER_UNPROCESSED_HISTOGRAMS, joins="LEFT JOIN image_analysis a USING(img_member) LEFT JOIN image_histograms h ON m.img_member = h.img_member")
     if not records:
         print("No new images to analyze for histograms.")
         return
@@ -626,7 +623,7 @@ def analyze_image_normalization():
     """
     Stage 2.8: Compute and store linear contrast normalization parameters for each image.
     """
-    records = cache.get_unprocessed_normalization_images()
+    records = cache.get_images(filters.FILTER_UNPROCESSED_NORMALIZATION)
     if not records:
         print("No new images to analyze for normalization.")
         return
@@ -649,7 +646,7 @@ def analyze_image_normalization():
         
         if r is None or r <= 0 or cx is None or cx < 0:
             # Saturn not detected, mark with sentinel values
-            cache.update_normalization_parameters(row['img_member'], -1.0, -1.0, 0, 0)
+            cache.update_image_analysis_fields(row['img_member'], norm_black_point=-1.0, norm_white_point=-1.0, norm_n_saturn=0, norm_n_bg=0)
             continue
             
         _, black_point, white_point, n_saturn, n_bg = normalize_saturn_image(
@@ -658,9 +655,9 @@ def analyze_image_normalization():
         
         if black_point is None or white_point is None:
             # Not enough valid pixels
-            cache.update_normalization_parameters(row['img_member'], -1.0, -1.0, n_saturn, n_bg)
+            cache.update_image_analysis_fields(row['img_member'], norm_black_point=-1.0, norm_white_point=-1.0, norm_n_saturn=n_saturn, norm_n_bg=n_bg)
         else:
-            cache.update_normalization_parameters(row['img_member'], black_point, white_point, n_saturn, n_bg)
+            cache.update_image_analysis_fields(row['img_member'], norm_black_point=black_point, norm_white_point=white_point, norm_n_saturn=n_saturn, norm_n_bg=n_bg)
 
 def stage_calibrate_quality_baseline():
     """Phase 1: load known-good frames, compute baseline, persist."""
@@ -682,7 +679,7 @@ def stage_calibrate_quality_baseline():
         return
         
     # Get the ordered frames so we can look up by index
-    records = cache.get_ordered_target_images()
+    records = cache.get_images(filters.FILTER_ORDERED_TARGET_IMAGES, order_by="ORDER BY m.START_TIME ASC")
     
     good_arrays = []
     
@@ -717,7 +714,7 @@ def stage_frame_quality_detection():
         print("\n[Phase 2 Quality] No quality baseline found. Run phase 1 first.")
         return
         
-    records = cache.get_unprocessed_quality_images()
+    records = cache.get_images(filters.FILTER_UNPROCESSED_QUALITY)
     if not records:
         print("No new images to run quality detection on.")
         return
@@ -749,7 +746,8 @@ def stage_frame_quality_detection():
         out_path = out_dir / Path(pkl_path).name.replace(".pkl", ".png")
         render_path = flaw_detection.render_labeled_frame(arr, label, reasons, out_path)
         
-        cache.update_quality_metrics(row['img_member'], label, reasons, metrics, render_path)
+        import json
+        cache.update_image_analysis_fields(row['img_member'], quality_label=label, quality_reasons=json.dumps(reasons), quality_row_structure_z=metrics.get('row_structure_z'), quality_row_jump_max=metrics.get('row_jump_max'), quality_row_jump_count=metrics.get('row_jump_count'), quality_global_std=metrics.get('global_std'), quality_robust_range=metrics.get('robust_range'), quality_high_clip_frac=metrics.get('high_clip_frac'), quality_low_clip_frac=metrics.get('low_clip_frac'), quality_bright_frac=metrics.get('bright_frac'), quality_background_bright_frac=metrics.get('background_bright_frac'), quality_saturn_robust_range=metrics.get('saturn_robust_range'), quality_flaw_render_path=str(render_path) if render_path else None)
 
 
 def flag_bad_images():

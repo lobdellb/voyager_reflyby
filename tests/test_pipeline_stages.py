@@ -16,7 +16,7 @@ from voyager_flyby import cache
 @patch("voyager_flyby.pipeline.cache.get_processed_images_count")
 @patch("voyager_flyby.pipeline.find_archives")
 @patch("voyager_flyby.pipeline.cache.get_unique_archives")
-@patch("voyager_flyby.pipeline.cache.has_missing_pickles")
+@patch("voyager_flyby.pipeline.cache.get_images")
 def test_should_skip_ingest(mock_missing, mock_unique, mock_find, mock_count):
     # Condition 1: not enough images
     mock_count.return_value = 10000
@@ -30,11 +30,11 @@ def test_should_skip_ingest(mock_missing, mock_unique, mock_find, mock_count):
     
     # Condition 3: missing pickles
     mock_unique.return_value = {"ARCH1.tar.gz", "ARCH2.tar.gz"}
-    mock_missing.return_value = True
+    mock_missing.return_value = [{'img_member': 'test.img'}]
     assert not should_skip_ingest("/tmp")
     
     # Success
-    mock_missing.return_value = False
+    mock_missing.return_value = []
     assert should_skip_ingest("/tmp")
     
     # Ignore VGISS_5102.tar.gz
@@ -68,14 +68,14 @@ def test_pass_1_metadata(mock_record, mock_is_proc, mock_tarfile):
     assert kwargs["is_target"] is True
     assert kwargs["archive"] == "test.tar.gz"
 
-@patch("voyager_flyby.pipeline.cache.get_wanted_images")
+@patch("voyager_flyby.pipeline.cache.get_images")
 @patch("tarfile.open")
 @patch("voyager_flyby.pipeline.VicarImage")
 @patch("voyager_flyby.pipeline.cache.update_pickle_path")
 def test_pass_2_images(mock_update, mock_vicar, mock_tarfile, mock_wanted, tmp_path, monkeypatch):
     monkeypatch.setattr(cache, "FILE_CACHE_DIR", tmp_path)
     
-    mock_wanted.return_value = ["image1.IMG"]
+    mock_wanted.return_value = [{'img_member': 'image1.IMG'}]
     
     mock_tar = MagicMock()
     mock_member = MagicMock()
@@ -99,7 +99,7 @@ def test_pass_2_images(mock_update, mock_vicar, mock_tarfile, mock_wanted, tmp_p
     # Ensure pickle is dumped
     assert "image1.pkl" in args[1]
 
-@patch("voyager_flyby.pipeline.cache.get_ordered_target_images")
+@patch("voyager_flyby.pipeline.cache.get_images")
 def test_export_noncentered_nonnormalized_images_for_display(mock_get_target, tmp_path, monkeypatch):
     monkeypatch.setattr(cache, "DB_PATH", tmp_path / "cache.sqlite")
     
@@ -126,8 +126,8 @@ def test_export_noncentered_nonnormalized_images_for_display(mock_get_target, tm
     assert img.size == (100, 100)
 
 @patch("cv2.HoughCircles")
-@patch("voyager_flyby.pipeline.cache.get_unprocessed_centering_images")
-@patch("voyager_flyby.pipeline.cache.update_image_analysis")
+@patch("voyager_flyby.pipeline.cache.get_images")
+@patch("voyager_flyby.pipeline.cache.update_image_analysis_fields")
 def test_analyze_target_images_centering(mock_update, mock_get_unproc, mock_hough, tmp_path):
     pkl_path = tmp_path / "test.pkl"
     arr = np.zeros((100, 100), dtype=np.uint8)
@@ -142,11 +142,11 @@ def test_analyze_target_images_centering(mock_update, mock_get_unproc, mock_houg
     
     analyze_target_images_centering()
     
-    mock_update.assert_called_with("image1.IMG", x=50.0, y=50.0, r=10.0)
+    mock_update.assert_called_with("image1.IMG", saturn_center_x=50.0, saturn_center_y=50.0, saturn_radius=10.0)
     
 @patch("cv2.HoughCircles")
-@patch("voyager_flyby.pipeline.cache.get_unprocessed_centering_images")
-@patch("voyager_flyby.pipeline.cache.update_image_analysis")
+@patch("voyager_flyby.pipeline.cache.get_images")
+@patch("voyager_flyby.pipeline.cache.update_image_analysis_fields")
 def test_analyze_target_images_centering_no_circle(mock_update, mock_get_unproc, mock_hough, tmp_path):
     pkl_path = tmp_path / "test.pkl"
     import pickle
@@ -158,4 +158,4 @@ def test_analyze_target_images_centering_no_circle(mock_update, mock_get_unproc,
     
     analyze_target_images_centering()
     
-    mock_update.assert_called_with("image1.IMG", x=-1.0, y=-1.0, r=-1.0)
+    mock_update.assert_called_with("image1.IMG", saturn_center_x=-1.0, saturn_center_y=-1.0, saturn_radius=-1.0)

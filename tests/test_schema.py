@@ -1,6 +1,6 @@
 import sqlite3
 import pytest
-from voyager_flyby.schema import sync_schema, PROCESSED_IMAGES_COLUMNS
+from voyager_flyby.schema import sync_schema, IMAGE_METADATA_COLUMNS
 from pathlib import Path
 
 def test_sync_schema_initializes_empty_db(tmp_path: Path):
@@ -19,14 +19,14 @@ def test_sync_schema_initializes_empty_db(tmp_path: Path):
     # Verify tables
     c.execute("SELECT name FROM sqlite_master WHERE type='table'")
     tables = {row[0] for row in c.fetchall()}
-    assert "processed_images" in tables
+    assert "image_metadata" in tables
     assert "image_histograms" in tables
     assert "quality_baseline" in tables
     
-    # Verify processed_images columns were all loaded correctly
-    c.execute("PRAGMA table_info(processed_images)")
+    # Verify image_metadata columns were all loaded correctly
+    c.execute("PRAGMA table_info(image_metadata)")
     actual_columns = {row[1].lower() for row in c.fetchall()}
-    expected_columns = {col.lower() for col in PROCESSED_IMAGES_COLUMNS.keys()}
+    expected_columns = {col.lower() for col in IMAGE_METADATA_COLUMNS.keys()}
     
     assert actual_columns == expected_columns, "The database schema did not initialize all expected columns."
     
@@ -40,7 +40,7 @@ def test_sync_schema_is_idempotent(tmp_path: Path):
     
     conn = sqlite3.connect(db_path)
     c = conn.cursor()
-    c.execute("PRAGMA table_info(processed_images)")
+    c.execute("PRAGMA table_info(image_metadata)")
     cols_1 = c.fetchall()
     conn.close()
     
@@ -49,7 +49,7 @@ def test_sync_schema_is_idempotent(tmp_path: Path):
     
     conn = sqlite3.connect(db_path)
     c = conn.cursor()
-    c.execute("PRAGMA table_info(processed_images)")
+    c.execute("PRAGMA table_info(image_metadata)")
     cols_2 = c.fetchall()
     conn.close()
     
