@@ -4,13 +4,9 @@ from voyager_flyby.pipeline import (
     find_archives,
     extract_flat_fields,
     get_field_any_case,
-    should_skip_ingest,
-    run_pipeline
+    should_skip_ingest
 )
 
-def test_pipeline_import():
-    """Verify that the pipeline module and main function can be imported."""
-    assert callable(run_pipeline)
 
 def test_find_archives(tmp_path):
     (tmp_path / "valid1.tar.gz").touch()

@@ -14,7 +14,6 @@ from voyager_flyby import cache, filters
 from voyager_flyby import flaw_detection
 
 
-from voyager_flyby.temporal_centering import run_temporal_stabilization_stage
 
 
 def find_archives(source_dir: str):
@@ -122,6 +121,18 @@ def pass_2_images(archive_path: Path):
     with tarfile.open(archive_path, "r:gz") as tar:
         for member in tqdm(tar, desc="Pass 2 - Extracting Images"):
             if member.name in wanted_images:
+                # Predict the pickle path to check if it already exists
+                base_name = member.name.split('/')[-1].replace('.IMG', '')
+                pkl_name = f"{archive_path.name.replace('.tar.gz', '')}_{base_name}.pkl"
+                pkl_path = cache.FILE_CACHE_DIR / pkl_name
+                
+                if pkl_path.exists():
+                    cache.update_pickle_path(member.name, str(pkl_path))
+                    found_count += 1
+                    if found_count >= len(wanted_images):
+                        break
+                    continue
+
                 fc = tar.extractfile(member)
                 if not fc:
                     continue
@@ -157,10 +168,7 @@ def pass_2_images(archive_path: Path):
                     cache.update_pickle_path(member.name, "ERROR_DURING_EXTRACTION")
                     continue
                     
-                base_name = member.name.split('/')[-1].replace('.IMG', '')
-                pkl_name = f"{archive_path.name.replace('.tar.gz', '')}_{base_name}.pkl"
-                pkl_path = cache.FILE_CACHE_DIR / pkl_name
-                
+
                 with open(pkl_path, "wb") as f:
                     pickle.dump(arr, f)
                     
@@ -766,30 +774,4 @@ def flag_bad_images():
         cache.update_flagged_bad_images(bad_filenames)
         print(f"Flagged {len(bad_filenames)} images as bad.")
 
-def run_pipeline(source_path: str):
-    """Main entry point for pipeline."""
-    cache.init_cache()
-    
-    if not should_skip_ingest(source_path):
-        archives = find_archives(source_path)
-        print(f"Found {len(archives)} tar.gz archives. Beginning exactly 2-pass streaming pipeline.")
-        for arch in archives:
-            process_archive(arch)
-    
-    flag_bad_images()
-    
-    # New analysis stage
-    analyze_target_images_centering()
-    analyze_target_images_centering_revised()
-    analyze_target_image_histograms()
-    analyze_image_normalization()
-    run_temporal_stabilization_stage()
-    
-    # stage_calibrate_quality_baseline()
-    # stage_frame_quality_detection()
-    
-    # export_noncentered_nonnormalized_images_for_display()
-    # export_centered_nonnormalized_images_for_display()
-    export_centered_normalized_images_for_display(filename_format="numeric")
-        
-    print("\nPipeline complete!")
+

@@ -17,8 +17,6 @@ dependencies = [
     "pandas>=3.0.2",
 ]
 
-[project.scripts]
-voyager-flyby = "voyager_flyby.cli:main"
 
 [dependency-groups]
 dev = [
