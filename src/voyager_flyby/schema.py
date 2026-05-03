@@ -94,7 +94,12 @@ IMAGE_ANALYSIS_COLUMNS = {
     "temporal_dx": "REAL",
     "temporal_dy": "REAL",
     "temporal_score": "REAL",
-    "temporal_accepted": "INTEGER"
+    "temporal_accepted": "INTEGER",
+    "dirty_centering": "INTEGER DEFAULT 0",
+    "dirty_centering_revised": "INTEGER DEFAULT 0",
+    "dirty_histograms": "INTEGER DEFAULT 0",
+    "dirty_normalization": "INTEGER DEFAULT 0",
+    "dirty_temporal_stabilization": "INTEGER DEFAULT 0"
 }
 
 IMAGE_HISTOGRAMS_COLUMNS = {

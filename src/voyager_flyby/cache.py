@@ -191,3 +191,32 @@ def get_quality_baseline():
     row = c.fetchone()
     conn.close()
     return json.loads(row['baseline_data']) if row else None
+
+def mark_stage_dirty(stage: str, image: str = None):
+    """
+    Explicitly marks an image (or all images) as dirty for a given stage by setting 
+    the appropriate dirty flag in the image_analysis table.
+    """
+    stage_to_column = {
+        "analyze-centering": "dirty_centering",
+        "analyze-centering-revised": "dirty_centering_revised",
+        "analyze-histograms": "dirty_histograms",
+        "analyze-normalization": "dirty_normalization",
+        "analyze-temporal-stabilization": "dirty_temporal_stabilization",
+    }
+    
+    if stage not in stage_to_column:
+        raise ValueError(f"Unknown stage '{stage}'. Valid stages are: {list(stage_to_column.keys())}")
+        
+    col = stage_to_column[stage]
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    
+    try:
+        if image:
+            cursor.execute(f"UPDATE image_analysis SET {col} = 1 WHERE img_member = ?", (image,))
+        else:
+            cursor.execute(f"UPDATE image_analysis SET {col} = 1")
+        conn.commit()
+    finally:
+        conn.close()

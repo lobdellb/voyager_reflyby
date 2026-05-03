@@ -29,22 +29,22 @@ FILTER_WANTED_IMAGES = f"m.archive = ? AND {BASE_TARGET_SQL} AND m.pickle_path I
 FILTER_MISSING_PICKLES = f"{BASE_TARGET_SQL} AND m.pickle_path IS NULL"
 
 # First-pass centering (Note: intentionally omits TARGET_FILTER_SQL based on original logic)
-FILTER_UNPROCESSED_CENTERING = f"{IS_TARGET_SQL} AND {HAS_PICKLE_SQL} AND a.saturn_center_x IS NULL AND {NOT_FLAGGED_BAD_SQL}"
+FILTER_UNPROCESSED_CENTERING = f"{IS_TARGET_SQL} AND {HAS_PICKLE_SQL} AND (a.saturn_center_x IS NULL OR a.dirty_centering = 1) AND {NOT_FLAGGED_BAD_SQL}"
 
 # Second-pass (revised) centering
-FILTER_UNPROCESSED_REVISED_CENTERING = f"{VALID_IMAGE_WITH_PICKLE_SQL} AND a.revised_saturn_center_x IS NULL"
+FILTER_UNPROCESSED_REVISED_CENTERING = f"{VALID_IMAGE_WITH_PICKLE_SQL} AND (a.revised_saturn_center_x IS NULL OR a.dirty_centering_revised = 1)"
 
 # Histogram generation (Note: Assumes image_histograms table is joined as 'h')
-FILTER_UNPROCESSED_HISTOGRAMS = f"{VALID_IMAGE_WITH_PICKLE_SQL} AND a.revised_saturn_center_x IS NOT NULL AND h.id IS NULL"
+FILTER_UNPROCESSED_HISTOGRAMS = f"{VALID_IMAGE_WITH_PICKLE_SQL} AND a.revised_saturn_center_x IS NOT NULL AND (h.id IS NULL OR a.dirty_histograms = 1)"
 
 # Normalization parameters calculation
-FILTER_UNPROCESSED_NORMALIZATION = f"{VALID_IMAGE_WITH_PICKLE_SQL} AND a.revised_saturn_center_x IS NOT NULL AND a.norm_black_point IS NULL"
+FILTER_UNPROCESSED_NORMALIZATION = f"{VALID_IMAGE_WITH_PICKLE_SQL} AND a.revised_saturn_center_x IS NOT NULL AND (a.norm_black_point IS NULL OR a.dirty_normalization = 1)"
 
 # Quality metrics calculation
 FILTER_UNPROCESSED_QUALITY = f"{VALID_IMAGE_WITH_PICKLE_SQL} AND a.quality_label IS NULL"
 
 # Temporal centering / stabilization
-FILTER_TEMPORAL_CENTERING = f"{VALID_IMAGE_WITH_PICKLE_SQL} AND a.revised_saturn_center_x IS NOT NULL"
+FILTER_TEMPORAL_CENTERING = f"{VALID_IMAGE_WITH_PICKLE_SQL} AND a.revised_saturn_center_x IS NOT NULL AND (a.temporal_center_x IS NULL OR a.dirty_temporal_stabilization = 1)"
 
 # Retrieve all valid ordered target images (e.g. for final processing passes)
 FILTER_ORDERED_TARGET_IMAGES = f"{VALID_IMAGE_SQL}"

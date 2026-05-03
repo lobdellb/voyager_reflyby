@@ -476,7 +476,8 @@ def analyze_target_images_centering():
                 row['img_member'], 
                 saturn_center_x=float(best_circle[0]), 
                 saturn_center_y=float(best_circle[1]), 
-                saturn_radius=float(best_circle[2])
+                saturn_radius=float(best_circle[2]),
+                dirty_centering=0, dirty_centering_revised=1, dirty_histograms=1, dirty_normalization=1, dirty_temporal_stabilization=1
             )
         else:
             # Mark as not detected to avoid re-processing
@@ -487,7 +488,8 @@ def analyze_target_images_centering():
                 row['img_member'], 
                 saturn_center_x=-1.0, 
                 saturn_center_y=-1.0, 
-                saturn_radius=-1.0
+                saturn_radius=-1.0,
+                dirty_centering=0, dirty_centering_revised=1, dirty_histograms=1, dirty_normalization=1, dirty_temporal_stabilization=1
             )
 
 def analyze_target_images_centering_revised():
@@ -573,14 +575,16 @@ def analyze_target_images_centering_revised():
                 row['img_member'], 
                 saturn_center_x=float(best_circle[0]), 
                 saturn_center_y=float(best_circle[1]), 
-                saturn_radius=float(best_circle[2])
+                saturn_radius=float(best_circle[2]),
+                dirty_centering_revised=0, dirty_histograms=1, dirty_normalization=1, dirty_temporal_stabilization=1
             )
         else:
             cache.update_image_analysis_fields(
                 row['img_member'], 
                 saturn_center_x=-1.0, 
                 saturn_center_y=-1.0, 
-                saturn_radius=-1.0
+                saturn_radius=-1.0,
+                dirty_centering_revised=0, dirty_histograms=1, dirty_normalization=1, dirty_temporal_stabilization=1
             )
 
 def analyze_target_image_histograms():
@@ -626,6 +630,7 @@ def analyze_target_image_histograms():
             not_saturn_hist = np.bincount(arr_8bit[~mask_saturn], minlength=256)[:256].tolist()
             
         cache.insert_image_histograms(row['img_member'], saturn_hist, not_saturn_hist, is_saturn_detected)
+        cache.update_image_analysis_fields(row['img_member'], dirty_histograms=0)
 
 def analyze_image_normalization():
     """
@@ -654,7 +659,7 @@ def analyze_image_normalization():
         
         if r is None or r <= 0 or cx is None or cx < 0:
             # Saturn not detected, mark with sentinel values
-            cache.update_image_analysis_fields(row['img_member'], norm_black_point=-1.0, norm_white_point=-1.0, norm_n_saturn=0, norm_n_bg=0)
+            cache.update_image_analysis_fields(row['img_member'], norm_black_point=-1.0, norm_white_point=-1.0, norm_n_saturn=0, norm_n_bg=0, dirty_normalization=0)
             continue
             
         _, black_point, white_point, n_saturn, n_bg = normalize_saturn_image(
@@ -663,9 +668,9 @@ def analyze_image_normalization():
         
         if black_point is None or white_point is None:
             # Not enough valid pixels
-            cache.update_image_analysis_fields(row['img_member'], norm_black_point=-1.0, norm_white_point=-1.0, norm_n_saturn=n_saturn, norm_n_bg=n_bg)
+            cache.update_image_analysis_fields(row['img_member'], norm_black_point=-1.0, norm_white_point=-1.0, norm_n_saturn=n_saturn, norm_n_bg=n_bg, dirty_normalization=0)
         else:
-            cache.update_image_analysis_fields(row['img_member'], norm_black_point=black_point, norm_white_point=white_point, norm_n_saturn=n_saturn, norm_n_bg=n_bg)
+            cache.update_image_analysis_fields(row['img_member'], norm_black_point=black_point, norm_white_point=white_point, norm_n_saturn=n_saturn, norm_n_bg=n_bg, dirty_normalization=0)
 
 def stage_calibrate_quality_baseline():
     """Phase 1: load known-good frames, compute baseline, persist."""

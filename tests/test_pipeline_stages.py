@@ -142,7 +142,7 @@ def test_analyze_target_images_centering(mock_update, mock_get_unproc, mock_houg
     
     analyze_target_images_centering()
     
-    mock_update.assert_called_with("image1.IMG", saturn_center_x=50.0, saturn_center_y=50.0, saturn_radius=10.0)
+    mock_update.assert_called_with("image1.IMG", saturn_center_x=50.0, saturn_center_y=50.0, saturn_radius=10.0, dirty_centering=0, dirty_centering_revised=1, dirty_histograms=1, dirty_normalization=1, dirty_temporal_stabilization=1)
     
 @patch("cv2.HoughCircles")
 @patch("voyager_flyby.pipeline.cache.get_images")
@@ -158,4 +158,4 @@ def test_analyze_target_images_centering_no_circle(mock_update, mock_get_unproc,
     
     analyze_target_images_centering()
     
-    mock_update.assert_called_with("image1.IMG", saturn_center_x=-1.0, saturn_center_y=-1.0, saturn_radius=-1.0)
+    mock_update.assert_called_with("image1.IMG", saturn_center_x=-1.0, saturn_center_y=-1.0, saturn_radius=-1.0, dirty_centering=0, dirty_centering_revised=1, dirty_histograms=1, dirty_normalization=1, dirty_temporal_stabilization=1)

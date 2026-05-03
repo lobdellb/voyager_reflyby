@@ -188,8 +188,8 @@ def run_temporal_stabilization_stage(diagnostics_dir="data/temporal_diagnostics"
             applied_dx = 0.0
             applied_dy = 0.0
             
-        cache.update_temporal_centering(
-            img_member, refined_cx, refined_cy, applied_dx, applied_dy, float(score), accepted
+        cache.update_image_analysis_fields(
+            img_member, temporal_center_x=refined_cx, temporal_center_y=refined_cy, temporal_dx=applied_dx, temporal_dy=applied_dy, temporal_score=float(score), temporal_accepted=int(accepted), dirty_temporal_stabilization=0
         )
         
         if accepted:
