@@ -65,7 +65,13 @@ def analyze_temporal_stabilization(c):
     from voyager_flyby.temporal_centering import run_temporal_stabilization_stage
     run_temporal_stabilization_stage()
 
-@task(name="analyze-all", pre=[analyze_histograms, analyze_normalization, analyze_temporal_stabilization])
+@task(name="analyze-temporal-normalization", pre=[analyze_temporal_stabilization])
+def analyze_temporal_normalization(c):
+    """Recompute normalization parameters using temporally-stabilized centers (stage 2.9)."""
+    from voyager_flyby import pipeline
+    pipeline.analyze_image_normalization_temporal()
+
+@task(name="analyze-all", pre=[analyze_histograms, analyze_normalization, analyze_temporal_stabilization, analyze_temporal_normalization])
 def analyze_all(c):
     """Run all analysis stages sequentially."""
     pass

@@ -99,7 +99,10 @@ IMAGE_ANALYSIS_COLUMNS = {
     "dirty_centering_revised": "INTEGER DEFAULT 0",
     "dirty_histograms": "INTEGER DEFAULT 0",
     "dirty_normalization": "INTEGER DEFAULT 0",
-    "dirty_temporal_stabilization": "INTEGER DEFAULT 0"
+    "dirty_temporal_stabilization": "INTEGER DEFAULT 0",
+    "temporal_norm_black_point": "REAL",
+    "temporal_norm_white_point": "REAL",
+    "dirty_temporal_normalization": "INTEGER DEFAULT 0"
 }
 
 IMAGE_HISTOGRAMS_COLUMNS = {

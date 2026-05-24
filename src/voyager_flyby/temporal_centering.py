@@ -65,26 +65,34 @@ def build_soft_mask(crop_width, saturn_radius):
     final_mask = mask * hanning_2d
     return final_mask
 
-def preprocess_crop(crop, mask):
+def preprocess_crop(crop, mask, black_point=None, white_point=None):
     """
-    Prepares crop for registration:
-    - float32
-    - subtract median
-    - divide by robust range
-    - apply soft mask
+    Prepares a crop for phase correlation.
+    If black_point and white_point are valid, applies the pipeline's calibrated linear stretch.
+    Otherwise falls back to per-crop median/robust-range normalization.
     """
     crop_f = crop.astype(np.float32)
-    
-    valid_pixels = crop_f[mask > 0]
-    if len(valid_pixels) > 0:
-        median_val = np.median(valid_pixels)
-        p5, p95 = np.percentile(valid_pixels, (5, 95))
-        scale = max(p95 - p5, 1.0)
+
+    use_calibrated = (
+        black_point is not None and white_point is not None
+        and white_point > black_point
+        and black_point >= 0
+    )
+
+    if use_calibrated:
+        scale = max(float(white_point) - float(black_point), 1e-6)
+        crop_f = np.clip((crop_f - float(black_point)) / scale, 0.0, 1.0)
     else:
-        median_val = 0.0
-        scale = 1.0
-        
-    crop_f = (crop_f - median_val) / scale
+        valid_pixels = crop_f[mask > 0]
+        if len(valid_pixels) > 0:
+            median_val = np.median(valid_pixels)
+            p5, p95 = np.percentile(valid_pixels, (5, 95))
+            scale = max(p95 - p5, 1.0)
+        else:
+            median_val = 0.0
+            scale = 1.0
+        crop_f = (crop_f - median_val) / scale
+
     crop_f = crop_f * mask
     return crop_f
 
@@ -119,6 +127,8 @@ def run_temporal_stabilization_stage(diagnostics_dir="data/temporal_diagnostics"
         cx = row['revised_saturn_center_x']
         cy = row['revised_saturn_center_y']
         r = row['revised_saturn_radius']
+        bp = row['norm_black_point']
+        wp = row['norm_white_point']
         
         if not pkl_path or not os.path.exists(pkl_path):
             continue
@@ -136,7 +146,7 @@ def run_temporal_stabilization_stage(diagnostics_dir="data/temporal_diagnostics"
         mask = build_soft_mask(crop_width, r)
             
         raw_crop = extract_crop(arr, cx, cy, crop_width)
-        prep_raw_crop = preprocess_crop(raw_crop, mask)
+        prep_raw_crop = preprocess_crop(raw_crop, mask, black_point=bp, white_point=wp)
         
         if len(rolling_buffer) == 0:
             shift_x, shift_y = 0.0, 0.0
@@ -179,12 +189,20 @@ def run_temporal_stabilization_stage(diagnostics_dir="data/temporal_diagnostics"
             applied_dy = 0.0
             
         cache.update_image_analysis_fields(
-            img_member, temporal_center_x=refined_cx, temporal_center_y=refined_cy, temporal_dx=applied_dx, temporal_dy=applied_dy, temporal_score=float(score), temporal_accepted=int(accepted), dirty_temporal_stabilization=0
+            img_member,
+            temporal_center_x=refined_cx,
+            temporal_center_y=refined_cy,
+            temporal_dx=applied_dx,
+            temporal_dy=applied_dy,
+            temporal_score=float(score),
+            temporal_accepted=int(accepted),
+            dirty_temporal_stabilization=0,
+            dirty_temporal_normalization=1 if accepted else 0,
         )
         
         if accepted:
             stabilized_crop = extract_crop(arr, refined_cx, refined_cy, crop_width)
-            stabilized_prep = preprocess_crop(stabilized_crop, mask)
+            stabilized_prep = preprocess_crop(stabilized_crop, mask, black_point=bp, white_point=wp)
             rolling_buffer.append(stabilized_prep)
             if len(rolling_buffer) > K:
                 rolling_buffer.pop(0)

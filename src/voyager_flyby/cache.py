@@ -50,6 +50,9 @@ _DEFAULT_SELECT = """
     a.dirty_histograms,
     a.dirty_normalization,
     a.dirty_temporal_stabilization,
+    a.temporal_norm_black_point,
+    a.temporal_norm_white_point,
+    a.dirty_temporal_normalization,
     a.quality_label,
     a.quality_reasons
 """
@@ -252,6 +255,7 @@ def mark_stage_dirty(stage: str, image: str = None):
         "analyze-histograms": "dirty_histograms",
         "analyze-normalization": "dirty_normalization",
         "analyze-temporal-stabilization": "dirty_temporal_stabilization",
+        "analyze-temporal-normalization": "dirty_temporal_normalization",
     }
     
     if stage not in stage_to_column:

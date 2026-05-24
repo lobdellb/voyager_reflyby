@@ -46,5 +46,15 @@ FILTER_UNPROCESSED_QUALITY = f"{VALID_IMAGE_WITH_PICKLE_SQL} AND a.quality_label
 # Temporal centering / stabilization
 FILTER_TEMPORAL_CENTERING = f"{VALID_IMAGE_WITH_PICKLE_SQL} AND a.revised_saturn_center_x IS NOT NULL AND (a.temporal_center_x IS NULL OR a.dirty_temporal_stabilization = 1)"
 
+# Temporal-center normalization: images where temporal stabilization accepted a result
+# but temporal_norm_black_point has not yet been computed (or is marked dirty).
+# Uses revised_saturn_radius because temporal stabilization refines position only, not radius.
+FILTER_UNPROCESSED_TEMPORAL_NORMALIZATION = (
+    f"{VALID_IMAGE_WITH_PICKLE_SQL}"
+    f" AND a.temporal_accepted = 1"
+    f" AND a.revised_saturn_radius IS NOT NULL AND a.revised_saturn_radius > 0"
+    f" AND (a.temporal_norm_black_point IS NULL OR a.dirty_temporal_normalization = 1)"
+)
+
 # Retrieve all valid ordered target images (e.g. for final processing passes)
 FILTER_ORDERED_TARGET_IMAGES = f"{VALID_IMAGE_SQL}"

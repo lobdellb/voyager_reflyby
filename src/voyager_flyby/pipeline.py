@@ -250,9 +250,15 @@ def export_centered_normalized_images_for_display(filename_format="numeric"):
         with open(pkl_path, "rb") as f:
             arr = pickle.load(f)
             
-        # Get normalization parameters
+        # Get normalization parameters — prefer temporal-center-based values when available
         bp = row['norm_black_point'] if 'norm_black_point' in row.keys() else None
         wp = row['norm_white_point'] if 'norm_white_point' in row.keys() else None
+
+        tnbp = row['temporal_norm_black_point'] if 'temporal_norm_black_point' in row.keys() else None
+        tnwp = row['temporal_norm_white_point'] if 'temporal_norm_white_point' in row.keys() else None
+        if tnbp is not None and tnbp >= 0 and tnwp is not None and tnwp >= 0:
+            bp = tnbp
+            wp = tnwp
         
         if bp is not None and wp is not None and bp >= 0 and wp >= 0:
             scale_span = max(float(wp) - float(bp), 1e-6)
@@ -555,7 +561,63 @@ def analyze_image_normalization():
         else:
             cache.update_image_analysis_fields(row['img_member'], norm_black_point=black_point, norm_white_point=white_point, norm_n_saturn=n_saturn, norm_n_bg=n_bg, dirty_normalization=0)
 
+def analyze_image_normalization_temporal():
+    """
+    Stage 2.9: Recompute normalization parameters using the temporally-stabilized center.
 
+    Stage 2.8 computed norm_black_point/norm_white_point from the Hough-detected revised
+    center. This stage re-runs the same normalization logic using temporal_center_x/y for
+    frames where temporal stabilization accepted a result, storing the improved params in
+    temporal_norm_black_point/temporal_norm_white_point. The export stage prefers these
+    when available. The radius used is revised_saturn_radius — temporal stabilization
+    refines position only, not radius.
+    """
+    records = cache.get_images(filters.FILTER_UNPROCESSED_TEMPORAL_NORMALIZATION)
+    if not records:
+        print("No images to recompute temporal normalization for.")
+        return
+
+    print(f"\n[Stage 2.9] Recomputing normalization for {len(records)} temporally-stabilized images...")
+
+    from voyager_flyby.normalization import normalize_saturn_image
+
+    for row in tqdm(records, desc="Temporal Normalization"):
+        pkl_path = row['pickle_path']
+        if not pkl_path or not os.path.exists(pkl_path):
+            continue
+
+        cx = row['temporal_center_x']
+        cy = row['temporal_center_y']
+        r = row['revised_saturn_radius']
+
+        if cx is None or cy is None or r is None or r <= 0:
+            cache.update_image_analysis_fields(
+                row['img_member'],
+                temporal_norm_black_point=-1.0,
+                temporal_norm_white_point=-1.0,
+                dirty_temporal_normalization=0,
+            )
+            continue
+
+        with open(pkl_path, "rb") as f:
+            arr = pickle.load(f)
+
+        _, black_point, white_point, _, _ = normalize_saturn_image(arr, cx, cy, r)
+
+        if black_point is None or white_point is None:
+            cache.update_image_analysis_fields(
+                row['img_member'],
+                temporal_norm_black_point=-1.0,
+                temporal_norm_white_point=-1.0,
+                dirty_temporal_normalization=0,
+            )
+        else:
+            cache.update_image_analysis_fields(
+                row['img_member'],
+                temporal_norm_black_point=black_point,
+                temporal_norm_white_point=white_point,
+                dirty_temporal_normalization=0,
+            )
 
 
 def flag_bad_images():
