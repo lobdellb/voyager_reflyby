@@ -362,18 +362,17 @@ def analyze_target_images_centering():
             arr = pickle.load(f)
             
         # Normalization for Hough Circles (8-bit)
-        sample = arr[::10, ::10]
-        p1, p99 = np.percentile(sample, (1, 99))
+        p1, p99 = np.percentile(arr, (1, 99))
         if p99 > p1:
             arr_adj = np.clip(arr, p1, p99)
             arr_adj = (arr_adj - p1) / (p99 - p1) * 255.0
         else:
             arr_adj = arr.copy()
-            
+
         img_8bit = arr_adj.astype(np.uint8)
-        
+
         # Preprocessing: Gaussian Blur helps reduce noise/scanlines
-        img_blurred = cv2.GaussianBlur(img_8bit, (9, 9), 2)
+        img_blurred = cv2.GaussianBlur(img_8bit, (5, 5), 1)
         
         from voyager_flyby import config
         circles = cv2.HoughCircles(
@@ -466,16 +465,15 @@ def analyze_target_images_centering_revised():
         with open(pkl_path, "rb") as f:
             arr = pickle.load(f)
             
-        sample = arr[::10, ::10]
-        p1, p99 = np.percentile(sample, (1, 99))
+        p1, p99 = np.percentile(arr, (1, 99))
         if p99 > p1:
             arr_adj = np.clip(arr, p1, p99)
             arr_adj = (arr_adj - p1) / (p99 - p1) * 255.0
         else:
             arr_adj = arr.copy()
-            
+
         img_8bit = arr_adj.astype(np.uint8)
-        img_blurred = cv2.GaussianBlur(img_8bit, (9, 9), 2)
+        img_blurred = cv2.GaussianBlur(img_8bit, (5, 5), 1)
         
         circles = cv2.HoughCircles(
             img_blurred, 
