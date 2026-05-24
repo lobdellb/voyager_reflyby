@@ -49,8 +49,9 @@ def build_soft_mask(crop_width, saturn_radius):
     cx, cy = crop_width / 2.0, crop_width / 2.0
     r = np.sqrt((x - cx)**2 + (y - cy)**2)
     
-    inner_r = 1.2 * saturn_radius
-    outer_r = 2.0 * saturn_radius
+    from voyager_flyby import config
+    inner_r = config.TEMPORAL_MASK_INNER_FACTOR * saturn_radius
+    outer_r = config.TEMPORAL_MASK_OUTER_FACTOR * saturn_radius
     
     if outer_r <= inner_r:
         outer_r = inner_r + 1
@@ -115,7 +116,8 @@ def run_temporal_stabilization_stage(diagnostics_dir="data/temporal_diagnostics"
         
     print(f"\n[Stage] Running Temporal Stabilization on {len(records)} sequenced target images...")
     
-    K = 3 # Rolling buffer size
+    from voyager_flyby import config
+    K = config.TEMPORAL_ROLLING_BUFFER_SIZE # Rolling buffer size
     rolling_buffer = []
     results_for_json = []
 
@@ -139,7 +141,7 @@ def run_temporal_stabilization_stage(diagnostics_dir="data/temporal_diagnostics"
         if cx is None or cy is None or r is None or r <= 0:
             continue
             
-        crop_width = int(6.0 * r)
+        crop_width = int(config.TEMPORAL_CROP_WIDTH_FACTOR * r)
         if crop_width % 2 != 0:
             crop_width += 1
             
@@ -169,10 +171,10 @@ def run_temporal_stabilization_stage(diagnostics_dir="data/temporal_diagnostics"
             shift_x, shift_y = shift
             score = response
             
-            max_total_shift_px = 1000.0 # too big, but we'll bring it in eventually
+            max_total_shift_px = config.TEMPORAL_MAX_SHIFT_PX # too big, but we'll bring it in eventually
             total_shift = np.sqrt(shift_x**2 + shift_y**2)
             
-            if total_shift <= max_total_shift_px and score > 0.01:
+            if total_shift <= max_total_shift_px and score > config.TEMPORAL_MIN_SCORE:
                 accepted = True
             else:
                 accepted = False

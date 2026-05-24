@@ -1,17 +1,24 @@
 import numpy as np
+from voyager_flyby import config
 
 def normalize_saturn_image(
     img,
     cx,
     cy,
     r,
-    saturn_inner_factor=0.85,
-    background_outer_factor=2.0,
-    black_percentile=98.0,
-    white_percentile=99.5,
-    invalid_value=0,
-    min_span=1e-6,
+    saturn_inner_factor=None,
+    background_outer_factor=None,
+    black_percentile=None,
+    white_percentile=None,
+    invalid_value=None,
+    min_span=None,
 ):
+    saturn_inner_factor = saturn_inner_factor if saturn_inner_factor is not None else config.NORM_SATURN_INNER_FACTOR
+    background_outer_factor = background_outer_factor if background_outer_factor is not None else config.NORM_BG_OUTER_FACTOR
+    black_percentile = black_percentile if black_percentile is not None else config.NORM_BLACK_PERCENTILE
+    white_percentile = white_percentile if white_percentile is not None else config.NORM_WHITE_PERCENTILE
+    invalid_value = invalid_value if invalid_value is not None else config.NORM_INVALID_VALUE
+    min_span = min_span if min_span is not None else config.NORM_MIN_SPAN
     """
     Implement a masked robust linear contrast stretch for grayscale Voyager Saturn images.
     """

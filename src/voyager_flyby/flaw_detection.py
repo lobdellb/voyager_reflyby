@@ -5,9 +5,10 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 import cv2
 
+from voyager_flyby import config
 # Threshold scaling factors
-K_SENSITIVE = 5.0
-K_STRICT = 6.0
+K_SENSITIVE = config.FLAW_K_SENSITIVE
+K_STRICT = config.FLAW_K_STRICT
 
 def mad(arr, axis=None, keepdims=False):
     """Robust spread estimator."""
@@ -26,8 +27,9 @@ def valid_saturn_geometry(cx, cy, r, shape):
         return False
     return True
 
-def make_padded_saturn_mask(shape, cx, cy, r, scale=2.5):
+def make_padded_saturn_mask(shape, cx, cy, r, scale=None):
     """Creates a boolean mask for the padded Saturn region."""
+    scale = scale if scale is not None else config.FLAW_MASK_SCALE
     pad_r = r * scale
     y, x = np.ogrid[:shape[0], :shape[1]]
     dist_sq = (x - cx)**2 + (y - cy)**2
@@ -63,9 +65,9 @@ def extract_frame_metrics(img, saturn_geom=None):
     # Let's normalize to 8-bit or just check max value. Actually, vicar data is often natively 8-bit (0-255)
     # in the 16-bit arrays. I will use 250, 2, 220 as requested.
     
-    metrics['high_clip_frac'] = float(np.mean(img_f >= 250))
-    metrics['low_clip_frac'] = float(np.mean(img_f <= 2))
-    metrics['bright_frac'] = float(np.mean(img_f >= 220))
+    metrics['high_clip_frac'] = float(np.mean(img_f >= config.FLAW_HIGH_CLIP))
+    metrics['low_clip_frac'] = float(np.mean(img_f <= config.FLAW_LOW_CLIP))
+    metrics['bright_frac'] = float(np.mean(img_f >= config.FLAW_BRIGHT))
     
     if saturn_geom:
         cx, cy, r = saturn_geom
@@ -74,7 +76,7 @@ def extract_frame_metrics(img, saturn_geom=None):
             background_mask = ~saturn_mask
             
             if np.any(background_mask):
-                metrics['background_bright_frac'] = float(np.mean(img_f[background_mask] >= 220))
+                metrics['background_bright_frac'] = float(np.mean(img_f[background_mask] >= config.FLAW_BRIGHT))
             else:
                 metrics['background_bright_frac'] = None
                 

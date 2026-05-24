@@ -187,10 +187,11 @@ def should_skip_ingest(source_path: str) -> bool:
     """Checks if the raw ingestion stage can be skipped based on DB state."""
     print("Checking if ingestion can be skipped...")
     
-    # (a) count > 14,000
+    from voyager_flyby import config
+    # (a) count > config
     total_count = cache.get_processed_images_count()
-    if total_count <= 14000:
-        print(f"  - DB too small ({total_count} <= 14000).")
+    if total_count <= config.INGESTION_MIN_DB_SIZE:
+        print(f"  - DB too small ({total_count} <= {config.INGESTION_MIN_DB_SIZE}).")
         return False
         
     # (b) Every .tar.gz in source directory (excluding VGISS_5102) in DB
@@ -222,6 +223,8 @@ def export_centered_normalized_images_for_display(filename_format="numeric"):
     
     print(f"\n[Stage 3.6] Exporting centered normalized images for display to {display_dir}...")
     
+    from voyager_flyby import config
+                
     # We query all target images sorted by starts
     records = cache.get_images(filters.FILTER_ORDERED_TARGET_IMAGES, order_by="ORDER BY m.START_TIME ASC")
     
@@ -278,9 +281,8 @@ def export_centered_normalized_images_for_display(filename_format="numeric"):
         img = Image.fromarray(img_8bit).convert("RGB")
         
         W, H = img.size
-        # Expand frame by 500 pixels on each side
-        new_W = W + 1000
-        new_H = H + 1000
+        new_W = W + config.EXPORT_PADDING_PX
+        new_H = H + config.EXPORT_PADDING_PX
         
         cx = row['revised_saturn_center_x'] if 'revised_saturn_center_x' in row.keys() else None
         cy = row['revised_saturn_center_y'] if 'revised_saturn_center_y' in row.keys() else None
@@ -305,6 +307,26 @@ def export_centered_normalized_images_for_display(filename_format="numeric"):
         
         new_img = Image.new("RGB", (new_W, new_H), color=(0, 0, 0))
         new_img.paste(img, (offset_x, offset_y))
+        
+        if config.ANNOTATE_IMAGE_NUMBER:
+            from PIL import ImageFont
+            draw = ImageDraw.Draw(new_img)
+            
+            # Load a large font so it's clearly visible on the high-res image
+            try:
+                font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 60)
+            except IOError:
+                try:
+                    font = ImageFont.truetype("arial.ttf", 60)
+                except IOError:
+                    font = ImageFont.load_default()
+                
+            if filename.startswith("frame_") and filename.endswith(".jpg"):
+                img_num = filename[6:-4]
+            else:
+                img_num = filename.split('.')[0]
+                
+            draw.text(config.ANNOTATE_TEXT_POSITION, img_num, fill=config.ANNOTATE_TEXT_COLOR, font=font)
         
         new_img.save(export_path, format="JPEG")
 
@@ -339,22 +361,16 @@ def analyze_target_images_centering():
         # Preprocessing: Gaussian Blur helps reduce noise/scanlines
         img_blurred = cv2.GaussianBlur(img_8bit, (9, 9), 2)
         
-        # Hough Circle Transform
-        # dp: inverse ratio of accumulator resolution to image resolution
-        # minDist: min distance between centers of detected circles
-        # param1: higher threshold of Canny edge detector
-        # param2: accumulator threshold (smaller = more false circles)
+        from voyager_flyby import config
         circles = cv2.HoughCircles(
             img_blurred, 
             cv2.HOUGH_GRADIENT, 
-            dp=1.2, 
-            minDist=100, 
-            # param1:float = 50,  # best combo I could come up with
-            # param2:float = 44,
-            param1=50, 
-            param2=30, 
-            minRadius=20, 
-            maxRadius=600
+            dp=config.HOUGH_DP, 
+            minDist=config.HOUGH_MIN_DIST, 
+            param1=config.HOUGH_PARAM1, 
+            param2=config.HOUGH_PARAM2, 
+            minRadius=config.HOUGH_MIN_RADIUS, 
+            maxRadius=config.HOUGH_MAX_RADIUS
         )
         
         if circles is not None:
@@ -394,13 +410,14 @@ def analyze_target_images_centering_revised():
     print(f"\n[Stage 2.6] Analyzing {len(records)} images for revised centering...")
     
     from datetime import datetime, timezone
+    from voyager_flyby import config
     
     # Model: R(t) = A / sqrt((t - t0)^2 + B) + C
-    A = 6032.80
-    t0_days = 81.48
-    B = 24.86
-    C = -6.59
-    baseline_date = datetime(1980, 8, 23, tzinfo=timezone.utc)
+    A = config.RADIUS_MODEL_A
+    t0_days = config.RADIUS_MODEL_T0_DAYS
+    B = config.RADIUS_MODEL_B
+    C = config.RADIUS_MODEL_C
+    baseline_date = config.RADIUS_MODEL_BASELINE_DATE
     
     for row in tqdm(records, desc="Revised Centering"):
         pkl_path = row['pickle_path']
@@ -427,10 +444,10 @@ def analyze_target_images_centering_revised():
         if "WIDE ANGLE" in instrument_str:
             # ISS Wide Angle Camera focal length is 200mm, Narrow Angle is 1500mm
             # The planet appears approximately 7.5x smaller
-            predicted_r = predicted_r / ( 0.0037 / 0.0004496 )
+            predicted_r = predicted_r / ( config.CAMERA_WIDE_ANGLE_SCALE / config.CAMERA_NARROW_ANGLE_SCALE )
         
-        min_radius = max(10, int(predicted_r - 50))
-        max_radius = int(predicted_r + 50)
+        min_radius = max(10, int(predicted_r - config.HOUGH_REVISED_RADIUS_PADDING))
+        max_radius = int(predicted_r + config.HOUGH_REVISED_RADIUS_PADDING)
         
         with open(pkl_path, "rb") as f:
             arr = pickle.load(f)
@@ -449,10 +466,10 @@ def analyze_target_images_centering_revised():
         circles = cv2.HoughCircles(
             img_blurred, 
             cv2.HOUGH_GRADIENT, 
-            dp=1.2, 
-            minDist=100, 
-            param1=50, 
-            param2=30, 
+            dp=config.HOUGH_REVISED_DP, 
+            minDist=config.HOUGH_REVISED_MIN_DIST, 
+            param1=config.HOUGH_REVISED_PARAM1, 
+            param2=config.HOUGH_REVISED_PARAM2, 
             minRadius=min_radius, 
             maxRadius=max_radius
         )
