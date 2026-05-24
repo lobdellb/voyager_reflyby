@@ -93,3 +93,29 @@ def mark_dirty(c, stage, image=None):
             print(f"Marked all images as dirty for {stage}.")
     except ValueError as e:
         print(f"Error: {e}")
+
+@task(name="make-video")
+def make_video(c, fps=25):
+    """Creates an mp4 video from the centered and normalized images, postfixed with current timestamp."""
+    import datetime
+    import os
+    
+    timestamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    image_dir = "data/cache/display_images_centered_normalized"
+    output_filename = f"saturn_flyby_{timestamp}.mp4"
+    
+    if not os.path.isdir(image_dir):
+        print(f"Error: Directory {image_dir} does not exist.")
+        print("Please run 'inv export-centered-normalized' first to generate frames.")
+        return
+        
+    print(f"Rendering video from {image_dir} at {fps} FPS to {output_filename}...")
+    
+    cmd = (
+        f"ffmpeg -y -framerate {fps} "
+        f"-i {image_dir}/frame_%05d.jpg "
+        f"-c:v libx264 -crf 17 -pix_fmt yuv420p "
+        f"{output_filename}"
+    )
+    c.run(cmd)
+    print(f"\nVideo successfully rendered to {output_filename}")

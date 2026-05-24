@@ -573,17 +573,17 @@ def analyze_target_images_centering_revised():
             best_circle = circles[0]
             cache.update_image_analysis_fields(
                 row['img_member'], 
-                saturn_center_x=float(best_circle[0]), 
-                saturn_center_y=float(best_circle[1]), 
-                saturn_radius=float(best_circle[2]),
+                revised_saturn_center_x=float(best_circle[0]), 
+                revised_saturn_center_y=float(best_circle[1]), 
+                revised_saturn_radius=float(best_circle[2]),
                 dirty_centering_revised=0, dirty_histograms=1, dirty_normalization=1, dirty_temporal_stabilization=1
             )
         else:
             cache.update_image_analysis_fields(
                 row['img_member'], 
-                saturn_center_x=-1.0, 
-                saturn_center_y=-1.0, 
-                saturn_radius=-1.0,
+                revised_saturn_center_x=-1.0, 
+                revised_saturn_center_y=-1.0, 
+                revised_saturn_radius=-1.0,
                 dirty_centering_revised=0, dirty_histograms=1, dirty_normalization=1, dirty_temporal_stabilization=1
             )
 
