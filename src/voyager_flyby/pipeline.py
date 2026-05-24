@@ -11,7 +11,6 @@ from PIL import Image, ImageDraw
 import cv2
 from pathlib import Path
 from voyager_flyby import cache, filters
-from voyager_flyby import flaw_detection
 
 
 
@@ -214,127 +213,7 @@ def should_skip_ingest(source_path: str) -> bool:
     print(f"Ingestion skip conditions met (Total images: {total_count}). Skipping extraction stages.")
     return True
 
-def export_noncentered_nonnormalized_images_for_display():
-    """Stage 3: Export processed images with histogram adjustment for display/ffmpeg."""
-    display_dir = cache.DB_PATH.parent / "display_images"
-    display_dir.mkdir(parents=True, exist_ok=True)
-    
-    print(f"\n[Stage 3] Exporting images for display to {display_dir}...")
-    
-    records = cache.get_images(filters.FILTER_ORDERED_TARGET_IMAGES, order_by="ORDER BY m.START_TIME ASC")
-    if not records:
-        print("No target images found to export.")
-        return
-        
-    for index, row in enumerate(tqdm(records, desc="Exporting PNGs")):
-        pkl_path = row['pickle_path']
-        if not pkl_path or not os.path.exists(pkl_path):
-            continue
-            
-        with open(pkl_path, "rb") as f:
-            arr = pickle.load(f)
-            
-        # Histogram Adjustment: Percentile clipping
-        # Voyager images often have low contrast. We'll clip to [1st, 99th] and scale.
-        # Speed optimization: sample pixels for percentile calculation
-        sample = arr[::10, ::10]
-        p1, p99 = np.percentile(sample, (1, 99))
-        if p99 > p1:
-            arr_adj = np.clip(arr, p1, p99)
-            arr_adj = (arr_adj - p1) / (p99 - p1) * 255.0
-        else:
-            # Fallback if the image is flat
-            arr_adj = arr.copy()
-            
-        # Convert to 8-bit
-        img_8bit = arr_adj.astype(np.uint8)
-        
-        # Save as PNG
-        export_path = display_dir / f"frame_{index:05d}.png"
-        img = Image.fromarray(img_8bit)
-        
-        # Draw centering evaluation if available
-        if 'revised_saturn_center_x' in row.keys() and row['revised_saturn_center_x'] is not None and row['revised_saturn_center_x'] >= 0:
-            draw = ImageDraw.Draw(img)
-            x = row['revised_saturn_center_x']
-            y = row['revised_saturn_center_y']
-            r = row['revised_saturn_radius']
-            # Draw red circle (outline)
-            draw.ellipse([x-r, y-r, x+r, y+r], outline="red", width=3)
-            
-        img.save(export_path)
 
-def export_centered_nonnormalized_images_for_display():
-    """Stage 3.5: Export processed centered images for display/ffmpeg."""
-    display_dir = cache.DB_PATH.parent / "display_images_centered"
-    display_dir.mkdir(parents=True, exist_ok=True)
-    
-    print(f"\n[Stage 3.5] Exporting centered images for display to {display_dir}...")
-    
-    records = cache.get_images(filters.FILTER_ORDERED_TARGET_IMAGES, order_by="ORDER BY m.START_TIME ASC")
-    if not records:
-        print("No target images found to export.")
-        return
-        
-    for index, row in enumerate(tqdm(records, desc="Exporting Centered PNGs")):
-        pkl_path = row['pickle_path']
-        if not pkl_path or not os.path.exists(pkl_path):
-            continue
-            
-        with open(pkl_path, "rb") as f:
-            arr = pickle.load(f)
-            
-        # Histogram Adjustment: Percentile clipping
-        sample = arr[::10, ::10]
-        p1, p99 = np.percentile(sample, (1, 99))
-        if p99 > p1:
-            arr_adj = np.clip(arr, p1, p99)
-            arr_adj = (arr_adj - p1) / (p99 - p1) * 255.0
-        else:
-            arr_adj = arr.copy()
-            
-        # Convert to 8-bit
-        img_8bit = arr_adj.astype(np.uint8)
-        img = Image.fromarray(img_8bit).convert("RGB")
-        
-        W, H = img.size
-        # Expand frame by 500 pixels on each side
-        new_W = W + 1000
-        new_H = H + 1000
-        
-        cx = row['revised_saturn_center_x'] if 'revised_saturn_center_x' in row.keys() else None
-        cy = row['revised_saturn_center_y'] if 'revised_saturn_center_y' in row.keys() else None
-        
-        if cx is not None and cy is not None and cx >= 0 and cy >= 0:
-            cx = int(cx)
-            cy = int(cy)
-        else:
-            cx = W // 2
-            cy = H // 2
-            
-        target_cx = new_W // 2
-        target_cy = new_H // 2
-        
-        offset_x = target_cx - cx
-        offset_y = target_cy - cy
-        
-        new_img = Image.new("RGB", (new_W, new_H), color=(0, 0, 0))
-        new_img.paste(img, (offset_x, offset_y))
-        
-        # Save as PNG
-        export_path = display_dir / f"frame_{index:05d}.png"
-        
-        # Draw centering evaluation if available on the new canvas
-        # if 'revised_saturn_center_x' in row.keys() and row['revised_saturn_center_x'] is not None and row['revised_saturn_center_x'] >= 0:
-        #     draw = ImageDraw.Draw(new_img)
-        #     # The planet center is now placed at target_cx, target_cy
-        #     x = target_cx
-        #     y = target_cy
-        #     r = row['revised_saturn_radius']
-        #     # Draw red circle (outline)
-        #     draw.ellipse([x-r, y-r, x+r, y+r], outline="red", width=3)
-            
-        new_img.save(export_path)
 
 def export_centered_normalized_images_for_display(filename_format="numeric"):
     """Stage 3.6: Export processed centered images with linear contrast normalization for display/ffmpeg."""
@@ -352,6 +231,19 @@ def export_centered_normalized_images_for_display(filename_format="numeric"):
         
     for index, row in enumerate(tqdm(records, desc="Exporting Centered Normalized JPGs")):
         pkl_path = row['pickle_path']
+        
+        # Compute output path early so we can skip already-exported frames
+        if filename_format == "original":
+            base_name = os.path.basename(str(row['img_member']))
+            stem = base_name.rsplit('.', 1)[0]
+            filename = f"{stem}.jpg"
+        else:
+            filename = f"frame_{index:05d}.jpg"
+        export_path = display_dir / filename
+        
+        if export_path.exists():
+            continue
+        
         if not pkl_path or not os.path.exists(pkl_path):
             continue
             
@@ -408,15 +300,6 @@ def export_centered_normalized_images_for_display(filename_format="numeric"):
         new_img = Image.new("RGB", (new_W, new_H), color=(0, 0, 0))
         new_img.paste(img, (offset_x, offset_y))
         
-        # Save as JPG
-        if filename_format == "original":
-            base_name = os.path.basename(str(row['img_member']))
-            stem = base_name.rsplit('.', 1)[0]
-            filename = f"{stem}.jpg"
-        else:
-            filename = f"frame_{index:05d}.jpg"
-            
-        export_path = display_dir / filename
         new_img.save(export_path, format="JPEG")
 
 def analyze_target_images_centering():
@@ -672,95 +555,7 @@ def analyze_image_normalization():
         else:
             cache.update_image_analysis_fields(row['img_member'], norm_black_point=black_point, norm_white_point=white_point, norm_n_saturn=n_saturn, norm_n_bg=n_bg, dirty_normalization=0)
 
-def stage_calibrate_quality_baseline():
-    """Phase 1: load known-good frames, compute baseline, persist."""
-    existing_baseline = cache.get_quality_baseline()
-    if existing_baseline is not None:
-        print("\n[Phase 1 Quality] Quality baseline already calibrated. Skipping.")
-        return
-        
-    print("\n[Phase 1 Quality] Calibrating quality metrics baseline using known-good examples...")
-    
-    good_dir = Path("/home/lobdellb/garbage/saturn_goods")
-    if not good_dir.exists():
-        print("Good examples directory not found. Cannot calibrate quality baseline.")
-        return
-        
-    good_pngs = [p.name for p in good_dir.glob("frame_*.png")]
-    if not good_pngs:
-        print("No frame_*.png images found in good examples directory.")
-        return
-        
-    # Get the ordered frames so we can look up by index
-    records = cache.get_images(filters.FILTER_ORDERED_TARGET_IMAGES, order_by="ORDER BY m.START_TIME ASC")
-    
-    good_arrays = []
-    
-    for png_name in good_pngs:
-        # Extract integer from frame_XXXXX.png
-        idx_str = png_name.replace("frame_", "").replace(".png", "")
-        idx = int(idx_str)
-        
-        if idx >= len(records):
-            print(f"Index {idx} out of bounds for records. Skipping.")
-            continue
-            
-        row = records[idx]
-        pkl_path = row['pickle_path']
-        if pkl_path and os.path.exists(pkl_path):
-            with open(pkl_path, "rb") as f:
-                arr = pickle.load(f)
-                good_arrays.append(arr)
-                
-    if not good_arrays:
-        print("Failed to load any arrays for the good examples.")
-        return
-        
-    baseline = flaw_detection.calibrate_baseline(good_arrays)
-    cache.save_quality_baseline(baseline)
-    print("Baseline calibrated and saved.")
 
-def stage_frame_quality_detection():
-    """Phase 2: load frame, validate saturn, extract metrics, detect flaws."""
-    baseline = cache.get_quality_baseline()
-    if baseline is None:
-        print("\n[Phase 2 Quality] No quality baseline found. Run phase 1 first.")
-        return
-        
-    records = cache.get_images(filters.FILTER_UNPROCESSED_QUALITY)
-    if not records:
-        print("No new images to run quality detection on.")
-        return
-        
-    print(f"\n[Phase 2 Quality] Running quality flaw detection on {len(records)} images...")
-    
-    render_base_dir = cache.DB_PATH.parent.parent / "flaw_detection"
-    
-    for row in tqdm(records, desc="Detecting Flaws"):
-        pkl_path = row['pickle_path']
-        if not pkl_path or not os.path.exists(pkl_path):
-            continue
-            
-        with open(pkl_path, "rb") as f:
-            arr = pickle.load(f)
-            
-        cx = row['revised_saturn_center_x'] if 'revised_saturn_center_x' in row.keys() else None
-        cy = row['revised_saturn_center_y'] if 'revised_saturn_center_y' in row.keys() else None
-        r = row['revised_saturn_radius'] if 'revised_saturn_radius' in row.keys() else None
-        
-        saturn_geom = None
-        if cx is not None and cy is not None and r is not None and r > 0 and cx >= 0:
-            saturn_geom = (cx, cy, r)
-            
-        label, reasons, metrics = flaw_detection.detect_flaws(arr, baseline, saturn_geom)
-        
-        # Render
-        out_dir = render_base_dir / label
-        out_path = out_dir / Path(pkl_path).name.replace(".pkl", ".png")
-        render_path = flaw_detection.render_labeled_frame(arr, label, reasons, out_path)
-        
-        import json
-        cache.update_image_analysis_fields(row['img_member'], quality_label=label, quality_reasons=json.dumps(reasons), quality_row_structure_z=metrics.get('row_structure_z'), quality_row_jump_max=metrics.get('row_jump_max'), quality_row_jump_count=metrics.get('row_jump_count'), quality_global_std=metrics.get('global_std'), quality_robust_range=metrics.get('robust_range'), quality_high_clip_frac=metrics.get('high_clip_frac'), quality_low_clip_frac=metrics.get('low_clip_frac'), quality_bright_frac=metrics.get('bright_frac'), quality_background_bright_frac=metrics.get('background_bright_frac'), quality_saturn_robust_range=metrics.get('saturn_robust_range'), quality_flaw_render_path=str(render_path) if render_path else None)
 
 
 def flag_bad_images():

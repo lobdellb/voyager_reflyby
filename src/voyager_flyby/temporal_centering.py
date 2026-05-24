@@ -91,6 +91,12 @@ def preprocess_crop(crop, mask):
 def run_temporal_stabilization_stage(diagnostics_dir="data/temporal_diagnostics"):
     """
     Main sequence runner for temporal stabilization.
+    
+    # NOTE: Partial re-runs are not supported. This function processes only images returned by
+    # FILTER_TEMPORAL_CENTERING (unprocessed or dirty). Non-dirty images do not contribute to
+    # the rolling buffer, so a partial re-run will produce different results than a full one.
+    # Always mark the entire stage dirty before re-running:
+    #   uv run inv mark-dirty --stage analyze-temporal-stabilization
     """
     os.makedirs(diagnostics_dir, exist_ok=True)
     records = cache.get_images(filters.FILTER_TEMPORAL_CENTERING, order_by="ORDER BY m.START_TIME ASC")
@@ -105,10 +111,7 @@ def run_temporal_stabilization_stage(diagnostics_dir="data/temporal_diagnostics"
     rolling_buffer = []
     results_for_json = []
 
-    unprocessed_count = sum(1 for r in records if r['temporal_center_x'] is None)
-    if unprocessed_count == 0:
-        print("All images already temporally stabilized. Skipping.")
-        return
+
 
     for idx, row in enumerate(tqdm(records, desc="Temporal Stabilization")):
         img_member = row['img_member']
@@ -116,8 +119,6 @@ def run_temporal_stabilization_stage(diagnostics_dir="data/temporal_diagnostics"
         cx = row['revised_saturn_center_x']
         cy = row['revised_saturn_center_y']
         r = row['revised_saturn_radius']
-        
-        tx = row['temporal_center_x'] if 'temporal_center_x' in row.keys() else None
         
         if not pkl_path or not os.path.exists(pkl_path):
             continue
@@ -133,17 +134,6 @@ def run_temporal_stabilization_stage(diagnostics_dir="data/temporal_diagnostics"
             crop_width += 1
             
         mask = build_soft_mask(crop_width, r)
-
-        if tx is not None:
-            accepted = bool(row['temporal_accepted'])
-            if accepted:
-                ty = row['temporal_center_y']
-                stabilized_crop = extract_crop(arr, tx, ty, crop_width)
-                prep_crop = preprocess_crop(stabilized_crop, mask)
-                rolling_buffer.append(prep_crop)
-                if len(rolling_buffer) > K:
-                    rolling_buffer.pop(0)
-            continue
             
         raw_crop = extract_crop(arr, cx, cy, crop_width)
         prep_raw_crop = preprocess_crop(raw_crop, mask)

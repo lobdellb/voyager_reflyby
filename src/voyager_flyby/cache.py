@@ -5,6 +5,55 @@ from pathlib import Path
 DB_PATH = Path("data/cache/voyager_cache.sqlite")
 FILE_CACHE_DIR = Path("data/cache/images")
 
+# Explicit column list to avoid silent name collisions between image_metadata and image_analysis
+# (both have 'id' and 'img_member'). All callers that rely on the default select get this list.
+_DEFAULT_SELECT = """
+    m.id AS metadata_id,
+    m.img_member,
+    m.archive,
+    m.lbl_member,
+    m.pickle_path,
+    m.is_target,
+    m.target_name,
+    m.instrument_name,
+    m.START_TIME,
+    m.stop_time,
+    m.image_id,
+    m.image_number,
+    m.filter_name,
+    m.filter_number,
+    m.exposure_duration,
+    m.scan_mode_id,
+    m.gain_mode_id,
+    m.image_lines,
+    m.image_line_samples,
+    a.id AS analysis_id,
+    a.saturn_center_x,
+    a.saturn_center_y,
+    a.saturn_radius,
+    a.revised_saturn_center_x,
+    a.revised_saturn_center_y,
+    a.revised_saturn_radius,
+    a.norm_black_point,
+    a.norm_white_point,
+    a.norm_n_saturn,
+    a.norm_n_bg,
+    a.temporal_center_x,
+    a.temporal_center_y,
+    a.temporal_dx,
+    a.temporal_dy,
+    a.temporal_score,
+    a.temporal_accepted,
+    a.flagged_bad,
+    a.dirty_centering,
+    a.dirty_centering_revised,
+    a.dirty_histograms,
+    a.dirty_normalization,
+    a.dirty_temporal_stabilization,
+    a.quality_label,
+    a.quality_reasons
+"""
+
 
 class PVLJSONEncoder(json.JSONEncoder):
     """Custom JSON encoder for PVL types if they are deeply nested."""
@@ -29,7 +78,7 @@ def get_db_connection():
     conn.row_factory = sqlite3.Row
     return conn
 
-def get_images(where_clause: str, params: tuple = (), joins: str = "LEFT JOIN image_analysis a USING(img_member)", order_by: str = "", select: str = "m.*, a.*"):
+def get_images(where_clause: str, params: tuple = (), joins: str = "LEFT JOIN image_analysis a USING(img_member)", order_by: str = "", select: str = _DEFAULT_SELECT):
     """Generic function to retrieve images based on a filter."""
     conn = get_db_connection()
     c = conn.cursor()

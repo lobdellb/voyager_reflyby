@@ -23,7 +23,10 @@ def _(json, pd, sqlite3):
     except NameError:
         _root = Path.cwd().parent.parent if Path.cwd().name == "analysis" else Path.cwd()
     conn = sqlite3.connect(str(_root / "data/cache/voyager_cache.sqlite"))
-    df = pd.read_sql("SELECT * FROM processed_images", conn)
+    df = pd.read_sql(
+        "SELECT m.*, a.* FROM image_metadata m LEFT JOIN image_analysis a USING(img_member)",
+        conn
+    )
 
     def parse_reasons(x):
         if not x or pd.isna(x):

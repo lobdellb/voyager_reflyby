@@ -8,7 +8,6 @@ from voyager_flyby.pipeline import (
     should_skip_ingest,
     pass_1_metadata,
     pass_2_images,
-    export_noncentered_nonnormalized_images_for_display,
     analyze_target_images_centering
 )
 from voyager_flyby import cache
@@ -99,31 +98,7 @@ def test_pass_2_images(mock_update, mock_vicar, mock_tarfile, mock_wanted, tmp_p
     # Ensure pickle is dumped
     assert "image1.pkl" in args[1]
 
-@patch("voyager_flyby.pipeline.cache.get_images")
-def test_export_noncentered_nonnormalized_images_for_display(mock_get_target, tmp_path, monkeypatch):
-    monkeypatch.setattr(cache, "DB_PATH", tmp_path / "cache.sqlite")
-    
-    # Create fake pickle
-    pkl_path = tmp_path / "test.pkl"
-    arr = np.zeros((100, 100), dtype=np.uint8)
-    arr[50, 50] = 255 # tiny peak
-    import pickle
-    with open(pkl_path, "wb") as f:
-        pickle.dump(arr, f)
-        
-    mock_get_target.return_value = [{
-        "pickle_path": str(pkl_path),
-        "saturn_center_x": 50,
-        "saturn_center_y": 50,
-        "saturn_radius": 10
-    }]
-    
-    export_noncentered_nonnormalized_images_for_display()
-    
-    out_file = tmp_path / "display_images" / "frame_00000.png"
-    assert out_file.exists()
-    img = Image.open(out_file)
-    assert img.size == (100, 100)
+
 
 @patch("cv2.HoughCircles")
 @patch("voyager_flyby.pipeline.cache.get_images")

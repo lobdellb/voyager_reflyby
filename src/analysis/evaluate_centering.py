@@ -12,6 +12,7 @@ def _():
     from datetime import datetime, timedelta, timezone
     from scipy.optimize import curve_fit
     from pathlib import Path
+    from voyager_flyby.filters import TARGET_FILTER_SQL
     
     return sqlite3, pd, np, plt, datetime, timedelta, timezone, curve_fit, Path
 
@@ -25,23 +26,22 @@ def _(sqlite3, pd, np, datetime, timedelta, timezone, curve_fit):
     DB_PATH = "data/cache/voyager_cache.sqlite"
     conn = sqlite3.connect(DB_PATH)
     
-    TARGET_FILTER_SQL = "( (START_TIME >= '1980-10-20' AND START_TIME < '1980-12-01' AND instrument_name LIKE '%WIDE ANGLE%') OR ((START_TIME < '1980-10-20' OR START_TIME >= '1980-12-01') AND instrument_name NOT LIKE '%WIDE ANGLE%') )"
-    
     query = f"""
         SELECT 
-            START_TIME, 
-            saturn_radius,
-            saturn_center_x,
-            saturn_center_y,
-            revised_saturn_radius,
-            revised_saturn_center_x,
-            revised_saturn_center_y,
-            temporal_center_x,
-            temporal_center_y
-        FROM processed_images 
-        WHERE is_target = 1 
+            m.START_TIME, 
+            a.saturn_radius,
+            a.saturn_center_x,
+            a.saturn_center_y,
+            a.revised_saturn_radius,
+            a.revised_saturn_center_x,
+            a.revised_saturn_center_y,
+            a.temporal_center_x,
+            a.temporal_center_y
+        FROM image_metadata m
+        LEFT JOIN image_analysis a USING(img_member)
+        WHERE m.is_target = 1 
           AND {TARGET_FILTER_SQL}
-        ORDER BY start_time ASC
+        ORDER BY m.start_time ASC
     """
     df = pd.read_sql_query(query, conn)
     conn.close()

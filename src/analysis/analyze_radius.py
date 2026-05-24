@@ -24,12 +24,13 @@ def main():
     cursor = conn.cursor()
 
     query = """
-        SELECT start_time, saturn_radius 
-        FROM processed_images 
-        WHERE is_target = 1 
-          AND instrument_name NOT LIKE '%WIDE ANGLE%' 
-          AND saturn_radius IS NOT NULL
-        ORDER BY start_time ASC
+        SELECT m.start_time, a.saturn_radius 
+        FROM image_metadata m
+        LEFT JOIN image_analysis a USING(img_member)
+        WHERE m.is_target = 1 
+          AND m.instrument_name NOT LIKE '%WIDE ANGLE%' 
+          AND a.saturn_radius IS NOT NULL
+        ORDER BY m.start_time ASC
     """
     
     cursor.execute(query)
