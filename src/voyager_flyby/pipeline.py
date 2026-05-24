@@ -308,8 +308,9 @@ def export_centered_normalized_images_for_display(filename_format="numeric"):
         new_img = Image.new("RGB", (new_W, new_H), color=(0, 0, 0))
         new_img.paste(img, (offset_x, offset_y))
         
-        if config.ANNOTATE_IMAGE_NUMBER:
+        if config.ANNOTATE_IMAGE_NUMBER or config.ANNOTATE_IMAGE_DATE:
             from PIL import ImageFont
+            from datetime import datetime
             draw = ImageDraw.Draw(new_img)
             
             # Load a large font so it's clearly visible on the high-res image
@@ -321,12 +322,25 @@ def export_centered_normalized_images_for_display(filename_format="numeric"):
                 except IOError:
                     font = ImageFont.load_default()
                 
-            if filename.startswith("frame_") and filename.endswith(".jpg"):
-                img_num = filename[6:-4]
-            else:
-                img_num = filename.split('.')[0]
+            if config.ANNOTATE_IMAGE_NUMBER:
+                if filename.startswith("frame_") and filename.endswith(".jpg"):
+                    img_num = filename[6:-4]
+                else:
+                    img_num = filename.split('.')[0]
+                    
+                draw.text(config.ANNOTATE_TEXT_POSITION, img_num, fill=config.ANNOTATE_TEXT_COLOR, font=font)
                 
-            draw.text(config.ANNOTATE_TEXT_POSITION, img_num, fill=config.ANNOTATE_TEXT_COLOR, font=font)
+            if config.ANNOTATE_IMAGE_DATE:
+                start_time_str = row['START_TIME'] if 'START_TIME' in row.keys() else None
+                if start_time_str:
+                    try:
+                        if start_time_str.endswith('Z'):
+                            start_time_str = start_time_str[:-1] + '+00:00'
+                        obs_date = datetime.fromisoformat(start_time_str)
+                        date_str = obs_date.strftime("%Y-%m-%d %H:%M:%S")
+                        draw.text(config.ANNOTATE_DATE_POSITION, date_str, fill=config.ANNOTATE_TEXT_COLOR, font=font)
+                    except Exception as e:
+                        pass
         
         new_img.save(export_path, format="JPEG")
 

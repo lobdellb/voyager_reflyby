@@ -26,6 +26,14 @@ EXPORT_PADDING_PX = 1000
 ANNOTATE_TEXT_COLOR = (0, 0, 255)
 ANNOTATE_TEXT_POSITION = (50, 50)
 
+# Whether to annotate the exported image with the date it was taken.
+# Used in: src/voyager_flyby/pipeline.py (export_centered_normalized_images_for_display)
+ANNOTATE_IMAGE_DATE = True
+
+# Position for the date annotation (X, Y).
+# Used in: src/voyager_flyby/pipeline.py (export_centered_normalized_images_for_display)
+ANNOTATE_DATE_POSITION = (50, 120)
+
 # =============================================================================
 # Temporal Centering / Stabilization
 # =============================================================================
