@@ -1,4 +1,4 @@
-
+import os
 from invoke import task
 @task
 def test(c):
@@ -37,11 +37,11 @@ def analyze_flag_bad_images(c):
 
 @task(name="analyze-centering", pre=[analyze_flag_bad_images])
 def analyze_centering(c):
-    """Run Hough Circle Transform to find Saturn's initial center and radius."""
+    """Run unconstrained Hough Circle Transform to collect raw radius data (used to fit the radius model). Not part of the main pipeline — run manually when re-deriving model parameters. See claude_documentation.md: Radius Model Derivation."""
     from voyager_flyby import pipeline
     pipeline.analyze_target_images_centering()
 
-@task(name="analyze-centering-revised", pre=[analyze_centering])
+@task(name="analyze-centering-revised", pre=[analyze_flag_bad_images])
 def analyze_centering_revised(c):
     """Run constrained Hough Circle Transform based on learned trajectory model."""
     from voyager_flyby import pipeline
@@ -99,6 +99,29 @@ def mark_dirty(c, stage, image=None):
             print(f"Marked all images as dirty for {stage}.")
     except ValueError as e:
         print(f"Error: {e}")
+
+@task(name="reset-from-centering", pre=[init_db])
+def reset_from_centering(c):
+    """Delete exported frames and mark all stages from 2.6 (centering-revised) onward as dirty."""
+    import shutil
+    from voyager_flyby import cache
+
+    display_dir = "data/cache/display_images_centered_normalized"
+    if os.path.isdir(display_dir):
+        shutil.rmtree(display_dir)
+        print(f"Deleted {display_dir}.")
+    else:
+        print(f"{display_dir} does not exist, skipping.")
+
+    for stage in [
+        "analyze-centering-revised",
+        "analyze-histograms",
+        "analyze-normalization",
+        "analyze-temporal-stabilization",
+        "analyze-temporal-normalization",
+    ]:
+        cache.mark_stage_dirty(stage)
+        print(f"Marked all images dirty for {stage}.")
 
 @task(name="make-video")
 def make_video(c, fps=25):

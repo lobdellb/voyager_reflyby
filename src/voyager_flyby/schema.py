@@ -102,7 +102,11 @@ IMAGE_ANALYSIS_COLUMNS = {
     "dirty_temporal_stabilization": "INTEGER DEFAULT 0",
     "temporal_norm_black_point": "REAL",
     "temporal_norm_white_point": "REAL",
-    "dirty_temporal_normalization": "INTEGER DEFAULT 0"
+    "dirty_temporal_normalization": "INTEGER DEFAULT 0",
+    "hough_circle_count": "INTEGER",
+    "hough_radius_std": "REAL",
+    "hough_location_std": "REAL",
+    "display_frame_index": "INTEGER"
 }
 
 IMAGE_HISTOGRAMS_COLUMNS = {

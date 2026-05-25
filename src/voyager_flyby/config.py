@@ -34,6 +34,15 @@ ANNOTATE_IMAGE_DATE = True
 # Used in: src/voyager_flyby/pipeline.py (export_centered_normalized_images_for_display)
 ANNOTATE_DATE_POSITION = (50, 120)
 
+# Whether to annotate exported images with Hough circle detection diagnostics
+# (circle count, radius std, location std).
+# Used in: src/voyager_flyby/pipeline.py (export_centered_normalized_images_for_display)
+ANNOTATE_HOUGH_DIAGNOSTICS = True
+
+# Position for the Hough diagnostics annotation (X, Y).
+# Used in: src/voyager_flyby/pipeline.py (export_centered_normalized_images_for_display)
+ANNOTATE_HOUGH_POSITION = (50, 190)
+
 # =============================================================================
 # Temporal Centering / Stabilization
 # =============================================================================
@@ -65,7 +74,7 @@ TEMPORAL_MIN_SCORE = 0.01
 
 # OpenCV HoughCircles parameters for initial centering (Stage 2.5).
 # Used in: src/voyager_flyby/pipeline.py (analyze_target_images_centering)
-HOUGH_DP = 1.2
+HOUGH_DP = 1.0
 HOUGH_MIN_DIST = 100
 HOUGH_PARAM1 = 50
 HOUGH_PARAM2 = 30
@@ -74,19 +83,19 @@ HOUGH_MAX_RADIUS = 600
 
 # OpenCV HoughCircles parameters for revised centering (Stage 2.6).
 # Used in: src/voyager_flyby/pipeline.py (analyze_target_images_centering_revised)
-HOUGH_REVISED_DP = 1.2
-HOUGH_REVISED_MIN_DIST = 100
+HOUGH_REVISED_DP = 1.0
+HOUGH_REVISED_MIN_DIST = 50
 HOUGH_REVISED_PARAM1 = 50
-HOUGH_REVISED_PARAM2 = 30
+HOUGH_REVISED_PARAM2 = 5
 
 # The radius padding added and subtracted from the predicted radius to bound the Hough search.
 # Used in: src/voyager_flyby/pipeline.py (analyze_target_images_centering_revised)
-HOUGH_REVISED_RADIUS_PADDING = 50
+HOUGH_REVISED_RADIUS_PADDING = 35
 
 # =============================================================================
 # Radius Tracking Model
 # =============================================================================
-# Constants for the analytical model R(t) = A / sqrt((t - t0)^2 + B) + C
+# Constants for the analytical model R(t) = A / sqrt((t - t0)^2 + B) + CCan
 # Used in: src/voyager_flyby/pipeline.py (analyze_target_images_centering_revised)
 RADIUS_MODEL_A = 6032.80
 RADIUS_MODEL_T0_DAYS = 81.48

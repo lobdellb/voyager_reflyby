@@ -4,6 +4,7 @@ import pvl
 import io
 import pickle
 import numpy as np
+from datetime import datetime, timezone
 from pathlib import Path
 from tqdm import tqdm
 from vicar import VicarImage
@@ -11,6 +12,32 @@ from PIL import Image, ImageDraw
 import cv2
 from pathlib import Path
 from voyager_flyby import cache, filters
+
+
+def _parse_pvl_date(date_str):
+    """Parse PVL/PDS observation timestamps.
+
+    Tries ordinal (YYYY-DOY) formats first — the standard for Voyager PDS labels —
+    then falls back to ISO 8601. Returns None if all formats fail.
+    """
+    if not date_str:
+        return None
+    s = str(date_str).strip().rstrip('Z')
+    for fmt in (
+        "%Y-%jT%H:%M:%S.%f",
+        "%Y-%jT%H:%M:%S",
+        "%Y-%j %H:%M:%S.%f",
+        "%Y-%j %H:%M:%S",
+        "%Y-%j",
+    ):
+        try:
+            return datetime.strptime(s, fmt)
+        except ValueError:
+            pass
+    try:
+        return datetime.fromisoformat(s)
+    except ValueError:
+        return None
 
 
 
@@ -244,9 +271,11 @@ def export_centered_normalized_images_for_display(filename_format="numeric"):
             filename = f"frame_{index:05d}.jpg"
         export_path = display_dir / filename
         
+        cache.update_image_analysis_fields(row['img_member'], display_frame_index=index)
+
         if export_path.exists():
             continue
-        
+
         if not pkl_path or not os.path.exists(pkl_path):
             continue
             
@@ -308,39 +337,48 @@ def export_centered_normalized_images_for_display(filename_format="numeric"):
         new_img = Image.new("RGB", (new_W, new_H), color=(0, 0, 0))
         new_img.paste(img, (offset_x, offset_y))
         
-        if config.ANNOTATE_IMAGE_NUMBER or config.ANNOTATE_IMAGE_DATE:
+        if config.ANNOTATE_IMAGE_NUMBER or config.ANNOTATE_IMAGE_DATE or config.ANNOTATE_HOUGH_DIAGNOSTICS:
             from PIL import ImageFont
-            from datetime import datetime
             draw = ImageDraw.Draw(new_img)
-            
-            # Load a large font so it's clearly visible on the high-res image
-            try:
-                font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 60)
-            except IOError:
+
+            def _load_font(path, size):
                 try:
-                    font = ImageFont.truetype("arial.ttf", 60)
+                    return ImageFont.truetype(path, size)
                 except IOError:
-                    font = ImageFont.load_default()
-                
+                    return None
+
+            prop_font = (
+                _load_font("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 60)
+                or _load_font("arial.ttf", 60)
+                or ImageFont.load_default()
+            )
+            mono_font = (
+                _load_font("/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf", 55)
+                or prop_font
+            )
+
             if config.ANNOTATE_IMAGE_NUMBER:
                 if filename.startswith("frame_") and filename.endswith(".jpg"):
                     img_num = filename[6:-4]
                 else:
                     img_num = filename.split('.')[0]
-                    
-                draw.text(config.ANNOTATE_TEXT_POSITION, img_num, fill=config.ANNOTATE_TEXT_COLOR, font=font)
-                
+                draw.text(config.ANNOTATE_TEXT_POSITION, img_num, fill=config.ANNOTATE_TEXT_COLOR, font=prop_font)
+
             if config.ANNOTATE_IMAGE_DATE:
-                start_time_str = row['START_TIME'] if 'START_TIME' in row.keys() else None
-                if start_time_str:
-                    try:
-                        if start_time_str.endswith('Z'):
-                            start_time_str = start_time_str[:-1] + '+00:00'
-                        obs_date = datetime.fromisoformat(start_time_str)
-                        date_str = obs_date.strftime("%Y-%m-%d %H:%M:%S")
-                        draw.text(config.ANNOTATE_DATE_POSITION, date_str, fill=config.ANNOTATE_TEXT_COLOR, font=font)
-                    except Exception as e:
-                        pass
+                obs_date = _parse_pvl_date(row['START_TIME'] if 'START_TIME' in row.keys() else None)
+                if obs_date is not None:
+                    draw.text(config.ANNOTATE_DATE_POSITION, obs_date.strftime("%Y-%m-%d %H:%M:%S"),
+                              fill=config.ANNOTATE_TEXT_COLOR, font=prop_font)
+
+            if config.ANNOTATE_HOUGH_DIAGNOSTICS:
+                circle_count = row['hough_circle_count'] if 'hough_circle_count' in row.keys() else None
+                radius_std = row['hough_radius_std'] if 'hough_radius_std' in row.keys() else None
+                location_std = row['hough_location_std'] if 'hough_location_std' in row.keys() else None
+                if circle_count is not None:
+                    r_str = f"{radius_std:6.1f}" if radius_std is not None else "     -"
+                    l_str = f"{location_std:6.1f}" if location_std is not None else "     -"
+                    diag_str = f"c:{circle_count:<3d} rs:{r_str} ls:{l_str}"
+                    draw.text(config.ANNOTATE_HOUGH_POSITION, diag_str, fill=config.ANNOTATE_TEXT_COLOR, font=mono_font)
         
         new_img.save(export_path, format="JPEG")
 
@@ -422,33 +460,26 @@ def analyze_target_images_centering_revised():
         
     print(f"\n[Stage 2.6] Analyzing {len(records)} images for revised centering...")
     
-    from datetime import datetime, timezone
     from voyager_flyby import config
-    
+
     # Model: R(t) = A / sqrt((t - t0)^2 + B) + C
     A = config.RADIUS_MODEL_A
     t0_days = config.RADIUS_MODEL_T0_DAYS
     B = config.RADIUS_MODEL_B
     C = config.RADIUS_MODEL_C
     baseline_date = config.RADIUS_MODEL_BASELINE_DATE
-    
+
     for row in tqdm(records, desc="Revised Centering"):
         pkl_path = row['pickle_path']
         if not pkl_path or not os.path.exists(pkl_path):
             continue
-            
-        start_time_str = row['START_TIME']
+
         t_days = 0.0
-        if start_time_str:
-            if start_time_str.endswith('Z'):
-                start_time_str = start_time_str[:-1] + '+00:00'
-            try:
-                obs_date = datetime.fromisoformat(start_time_str)
-                if obs_date.tzinfo is None:
-                    obs_date = obs_date.replace(tzinfo=timezone.utc)
-                t_days = (obs_date - baseline_date).total_seconds() / 86400.0
-            except Exception:
-                pass
+        obs_date = _parse_pvl_date(row['START_TIME'])
+        if obs_date is not None:
+            if obs_date.tzinfo is None:
+                obs_date = obs_date.replace(tzinfo=timezone.utc)
+            t_days = (obs_date - baseline_date).total_seconds() / 86400.0
                 
         predicted_r = A / np.sqrt((t_days - t0_days)**2 + B) + C
         predicted_r = max(20.0, float(predicted_r))
@@ -489,19 +520,35 @@ def analyze_target_images_centering_revised():
         if circles is not None:
             circles = np.float32(circles[0])
             best_circle = circles[0]
+            n = len(circles)
+            if n > 1:
+                radius_std = float(np.std(circles[:, 2]))
+                mean_cx = float(np.mean(circles[:, 0]))
+                mean_cy = float(np.mean(circles[:, 1]))
+                dists = np.sqrt((circles[:, 0] - mean_cx)**2 + (circles[:, 1] - mean_cy)**2)
+                location_std = float(np.std(dists))
+            else:
+                radius_std = None
+                location_std = None
             cache.update_image_analysis_fields(
-                row['img_member'], 
-                revised_saturn_center_x=float(best_circle[0]), 
-                revised_saturn_center_y=float(best_circle[1]), 
+                row['img_member'],
+                revised_saturn_center_x=float(best_circle[0]),
+                revised_saturn_center_y=float(best_circle[1]),
                 revised_saturn_radius=float(best_circle[2]),
+                hough_circle_count=n,
+                hough_radius_std=radius_std,
+                hough_location_std=location_std,
                 dirty_centering_revised=0, dirty_histograms=1, dirty_normalization=1, dirty_temporal_stabilization=1
             )
         else:
             cache.update_image_analysis_fields(
-                row['img_member'], 
-                revised_saturn_center_x=-1.0, 
-                revised_saturn_center_y=-1.0, 
+                row['img_member'],
+                revised_saturn_center_x=-1.0,
+                revised_saturn_center_y=-1.0,
                 revised_saturn_radius=-1.0,
+                hough_circle_count=0,
+                hough_radius_std=None,
+                hough_location_std=None,
                 dirty_centering_revised=0, dirty_histograms=1, dirty_normalization=1, dirty_temporal_stabilization=1
             )
 

@@ -53,6 +53,10 @@ _DEFAULT_SELECT = """
     a.temporal_norm_black_point,
     a.temporal_norm_white_point,
     a.dirty_temporal_normalization,
+    a.hough_circle_count,
+    a.hough_radius_std,
+    a.hough_location_std,
+    a.display_frame_index,
     a.quality_label,
     a.quality_reasons
 """

@@ -39,15 +39,15 @@ This is a Python pipeline that processes **raw Voyager 1 Saturn flyby imagery** 
                           │
                           ▼
  ┌────────────────────────────────────────────────────┐
- │  STAGE 2.5 — CENTERING  (inv analyze-centering)    │
- │  Unconstrained Hough Circle Transform              │
- │  → Writes: saturn_center_x/y, saturn_radius        │
- │                                                    │
- │  STAGE 2.6 — REVISED CENTERING                     │
- │  (inv analyze-centering-revised)                   │
- │  Radius-model-constrained Hough                    │
+ │  STAGE 2.6 — CENTERING  (inv analyze-centering-   │
+ │                           revised)                 │
+ │  Radius-model-constrained Hough Circle Transform   │
  │  → Writes: revised_saturn_center_x/y/radius        │
  └────────────────────────┬───────────────────────────┘
+ 
+   [inv analyze-centering — MANUAL / OFF-PIPELINE]
+   Unconstrained Hough, run only when re-fitting the
+   radius model. See: Radius Model Derivation section.
                           │
         ┌─────────────────┼──────────────────┐
         ▼                 ▼                  ▼
@@ -147,8 +147,8 @@ schema.py  (imported by cache.py at init time)
 | `init-db` | — | `cache.init_cache()` |
 | `ingest` | `init-db` | Runs `process_archive()` for each `.tar.gz` |
 | `analyze-flag-bad-images` | `ingest` | `pipeline.flag_bad_images()` |
-| `analyze-centering` | `analyze-flag-bad-images` | `pipeline.analyze_target_images_centering()` |
-| `analyze-centering-revised` | `analyze-centering` | `pipeline.analyze_target_images_centering_revised()` |
+| `analyze-centering` | `analyze-flag-bad-images` | `pipeline.analyze_target_images_centering()` — **manual only**, not in main pipeline; used to collect data for radius model fitting |
+| `analyze-centering-revised` | `analyze-flag-bad-images` | `pipeline.analyze_target_images_centering_revised()` |
 | `analyze-histograms` | `analyze-centering-revised` | `pipeline.analyze_target_image_histograms()` |
 | `analyze-normalization` | `analyze-centering-revised` | `pipeline.analyze_image_normalization()` |
 | `analyze-temporal-stabilization` | `analyze-centering-revised` | `temporal_centering.run_temporal_stabilization_stage()` |
@@ -326,6 +326,136 @@ RADIUS_MODEL_BASELINE_DATE  = 1980-08-23 UTC
 These were fit by running `src/analysis/analyze_radius.py` against the stage 2.5 results and then manually copied to `config.py`. If the model is re-fit, update these constants.
 
 The Wide Angle Camera has a shorter focal length than the Narrow Angle Camera. The predicted radius is divided by `CAMERA_WIDE_ANGLE_SCALE / CAMERA_NARROW_ANGLE_SCALE` (~8.23×) for WAC images.
+
+---
+
+## Radius Model Derivation — How We Got Here and How to Redo It
+
+### Why constrained Hough?
+
+An unconstrained Hough Circle Transform with `minRadius=20, maxRadius=600` is unreliable on Voyager
+images. The images contain scan-line artifacts, cosmic ray hits, rings, and moons — all of which
+can produce false circle detections. Without a tight radius window, the algorithm frequently picks
+the wrong circle. The solution is to predict how large Saturn *should* appear in each frame based
+on the known geometry of the flyby, then restrict the search to a narrow band around that prediction.
+
+### The model
+
+Saturn's apparent radius in pixels follows a hyperbolic approach curve:
+
+```
+R(t) = A / sqrt((t - t0)² + B) + C
+```
+
+where `t` is days since a reference date. This is derived from the inverse-square relationship
+between distance and apparent size: as the spacecraft approaches closest approach at `t0`, the
+radius rises sharply, then falls symmetrically on departure.
+
+### How the current parameters were derived
+
+1. **Stage 2.5** (unconstrained Hough) was run across the full dataset. This produced rough but
+   mostly correct radius measurements in `image_analysis.saturn_radius`, stored alongside the
+   timestamps from `image_metadata.START_TIME`.
+
+2. **`src/analysis/analyze_radius.py`** was run to fit the model. It:
+   - Queries `saturn_radius` vs `start_time` for Narrow Angle Camera images only
+     (WAC images appear much smaller and would skew the fit)
+   - Applies a linear upper-envelope filter to exclude outlier detections (false circles
+     detected as larger than expected)
+   - Excludes the closest-approach window (1980-11-03 to 1980-11-23) where the unconstrained
+     Hough is least reliable and where Saturn fills or exceeds the frame
+   - Fits the model using `scipy.optimize.curve_fit` with the hyperbolic form above
+   - Prints the fitted parameters and saves `radius_vs_time.png`
+
+3. The printed parameters were manually copied into `config.py`:
+   ```python
+   RADIUS_MODEL_A             = 6032.80
+   RADIUS_MODEL_T0_DAYS       = 81.48
+   RADIUS_MODEL_B             = 24.86
+   RADIUS_MODEL_C             = -6.59
+   RADIUS_MODEL_BASELINE_DATE = datetime(1980, 8, 23, tzinfo=timezone.utc)
+   ```
+
+4. **Stage 2.6** uses these constants to compute a predicted radius per frame and constrains
+   the Hough search to `predicted_r ± HOUGH_REVISED_RADIUS_PADDING` (default ±50px).
+
+### WAC scaling
+
+The Wide Angle Camera focal length (200mm) vs Narrow Angle Camera (1500mm) gives a linear scale
+ratio of `200/1500 ≈ 0.133`. This is encoded in `config.py` as:
+```python
+CAMERA_WIDE_ANGLE_SCALE  = 0.0037      # WAC pixel angular size (radians)
+CAMERA_NARROW_ANGLE_SCALE = 0.0004496  # NAC pixel angular size (radians)
+```
+The radius model is fit on NAC images, so the predicted radius is divided by
+`CAMERA_WIDE_ANGLE_SCALE / CAMERA_NARROW_ANGLE_SCALE` (~8.23×) for WAC frames.
+
+### How to re-derive the model (e.g. after changing the dataset or improving detections)
+
+**Step 1 — Collect fresh unconstrained radius data**
+
+Stage 2.5 is no longer part of the main pipeline, but can still be run manually:
+```bash
+uv run inv analyze-centering
+```
+This runs the unconstrained Hough Transform and populates `image_analysis.saturn_center_x/y`
+and `saturn_radius`. It will only process images where `dirty_centering = 1` or
+`saturn_center_x IS NULL`. If you need to re-run everything from scratch:
+```bash
+uv run inv mark-dirty --stage analyze-centering
+uv run inv analyze-centering
+```
+
+**Step 2 — Fit the model**
+
+```bash
+uv run python src/analysis/analyze_radius.py
+```
+This prints the fitted parameters to stdout and saves `radius_vs_time.png`. Example output:
+```
+Fitted Model: R(t) = A / sqrt((t - t0)^2 + B) + C
+Parameters:
+  A  = 6032.80
+  t0 = 81.48 (days since 1980-08-23)
+  B  = 24.86
+  C  = -6.59
+```
+Inspect `radius_vs_time.png` to sanity-check the fit:
+- The red fitted curve should follow the bulk of the blue observed points
+- Gray excluded points (above the linear envelope or in the closest-approach window) should
+  look like genuine outliers, not good detections
+- The peak of the curve should align with the closest-approach date (~1980-11-12)
+
+**Step 3 — Update `config.py`**
+
+Copy the printed parameters into `src/voyager_flyby/config.py`:
+```python
+RADIUS_MODEL_A             = <new A>
+RADIUS_MODEL_T0_DAYS       = <new t0>
+RADIUS_MODEL_B             = <new B>
+RADIUS_MODEL_C             = <new C>
+RADIUS_MODEL_BASELINE_DATE = datetime(<year>, <month>, <day>, tzinfo=timezone.utc)
+```
+Note: `t0_days` is relative to `RADIUS_MODEL_BASELINE_DATE`. The baseline date printed in the
+script output is the date of the earliest image in the fitted dataset — check the script output
+to confirm what date `t0` is measured from, and update `RADIUS_MODEL_BASELINE_DATE` accordingly
+if it changes.
+
+**Step 4 — Re-run stage 2.6 and downstream**
+
+```bash
+uv run inv mark-dirty --stage analyze-centering-revised
+uv run inv mark-dirty --stage analyze-histograms
+uv run inv mark-dirty --stage analyze-normalization
+uv run inv mark-dirty --stage analyze-temporal-stabilization
+uv run inv mark-dirty --stage analyze-temporal-normalization
+uv run inv run-pipeline
+```
+
+Or just run the full pipeline — all dirty stages will be re-processed:
+```bash
+uv run inv run-pipeline
+```
 
 ---
 

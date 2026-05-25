@@ -49,12 +49,13 @@ not wired into the pipeline.
 
 ---
 
-### ~~6. Stage 2.5 centering filter omits `TARGET_FILTER_SQL` but stage 2.6 doesn't~~ STILL OPEN
+### ~~6. Stage 2.5 centering filter omits `TARGET_FILTER_SQL` but stage 2.6 doesn't~~ ✓ ADDRESSED
 
-`FILTER_UNPROCESSED_CENTERING` still omits `TARGET_FILTER_SQL`. Stage 2.5 still runs Hough circles
-on images that stage 2.6 won't pick up. The comment says "intentionally omits." If this is truly
-intentional (e.g., stage 2.5 results feed into the radius model analysis notebook), it should be
-documented more clearly. If not, the filter should be updated to match stage 2.6.
+Stage 2.5 (`analyze-centering`) has been removed from the main pipeline dependency chain. It is
+now a standalone manual task, run only when re-fitting the radius model. Its filter intentionally
+processes all target images (including WAC images outside the main window) to give the radius model
+fit as much data as possible. This is now documented. Stage 2.6 is the first centering stage in
+the live pipeline.
 
 ---
 
@@ -159,14 +160,11 @@ worse — `analyze-all` now has four prerequisites instead of three.
 
 ---
 
-### 17. Stage 2.5 is a bootstrap artifact with unclear lifecycle STILL OPEN
+### ~~17. Stage 2.5 is a bootstrap artifact with unclear lifecycle~~ ✓ ADDRESSED
 
-See Bug 6 above. Stage 2.5 runs Hough circles broadly, stage 2.6 uses a fitted model to constrain
-the search. The model was fit from stage 2.5 results and hardcoded (now in `config.py`). Once the
-model is fit and hardcoded, stage 2.5's only remaining purpose is to set dirty flags for stage 2.6,
-which is wasteful. If the model will never be re-fit from scratch, stage 2.5 could be simplified
-to just marking images for stage 2.6 processing. If it might be re-fit, that workflow should be
-documented.
+Stage 2.5 has been removed from the `pre=` chain of stage 2.6. It is now a manual-only task.
+The derivation workflow (when and why to run it, how to use the output to update `config.py`) is
+documented in `claude_documentation.md` under "Radius Model Derivation."
 
 ---
 
