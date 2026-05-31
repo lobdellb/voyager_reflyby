@@ -210,20 +210,20 @@ def update_image_analysis_fields(img_member: str, **kwargs):
     conn.close()
 
 def insert_image_histograms(img_member: str, saturn_hist: list, not_saturn_hist: list, is_saturn_detected: bool):
-    """Inserts the two histogram records for an image."""
+    """Replaces the two histogram records for an image."""
     conn = get_db_connection()
     cursor = conn.cursor()
-    
+
+    cursor.execute('DELETE FROM image_histograms WHERE img_member = ?', (img_member,))
     cursor.execute('''
         INSERT INTO image_histograms (img_member, region, histogram, is_saturn_detected)
         VALUES (?, ?, ?, ?)
     ''', (img_member, 'saturn', json.dumps(saturn_hist), is_saturn_detected))
-    
     cursor.execute('''
         INSERT INTO image_histograms (img_member, region, histogram, is_saturn_detected)
         VALUES (?, ?, ?, ?)
     ''', (img_member, 'not_saturn', json.dumps(not_saturn_hist), is_saturn_detected))
-    
+
     conn.commit()
     conn.close()
 

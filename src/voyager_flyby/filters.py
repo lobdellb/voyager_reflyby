@@ -34,8 +34,8 @@ FILTER_UNPROCESSED_CENTERING = f"{IS_TARGET_SQL} AND {HAS_PICKLE_SQL} AND (a.sat
 # Second-pass (revised) centering
 FILTER_UNPROCESSED_REVISED_CENTERING = f"{VALID_IMAGE_WITH_PICKLE_SQL} AND (a.revised_saturn_center_x IS NULL OR a.dirty_centering_revised = 1)"
 
-# Histogram generation (Note: Assumes image_histograms table is joined as 'h')
-FILTER_UNPROCESSED_HISTOGRAMS = f"{VALID_IMAGE_WITH_PICKLE_SQL} AND a.revised_saturn_center_x IS NOT NULL AND (h.id IS NULL OR a.dirty_histograms = 1)"
+# Histogram generation
+FILTER_UNPROCESSED_HISTOGRAMS = f"{VALID_IMAGE_WITH_PICKLE_SQL} AND a.revised_saturn_center_x IS NOT NULL AND (NOT EXISTS (SELECT 1 FROM image_histograms WHERE img_member = m.img_member) OR a.dirty_histograms = 1)"
 
 # Normalization parameters calculation
 FILTER_UNPROCESSED_NORMALIZATION = f"{VALID_IMAGE_WITH_PICKLE_SQL} AND a.revised_saturn_center_x IS NOT NULL AND (a.norm_black_point IS NULL OR a.dirty_normalization = 1)"

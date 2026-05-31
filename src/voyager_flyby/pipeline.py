@@ -243,26 +243,48 @@ def should_skip_ingest(source_path: str) -> bool:
 
 
 
-def export_centered_normalized_images_for_display(filename_format="numeric"):
-    """Stage 3.6: Export processed centered images with linear contrast normalization for display/ffmpeg."""
-    display_dir = cache.DB_PATH.parent / "display_images_centered_normalized"
-    display_dir.mkdir(parents=True, exist_ok=True)
-    
-    print(f"\n[Stage 3.6] Exporting centered normalized images for display to {display_dir}...")
-    
+def export_centered_normalized_images_for_display(filename_format="numeric", use_temporal=True):
+    """Export centered, normalized images for display/ffmpeg.
+
+    use_temporal=True (default, Stage 3.6): uses temporal center + temporal normalization.
+    use_temporal=False (Stage 3.5): uses Hough-only center + stage-2.8 normalization,
+    for pre/post temporal centering comparison.
+    """
     from voyager_flyby import config
-                
-    # We query all target images sorted by starts
+    from PIL import ImageFont
+
+    output_subdir = "display_images_centered_normalized" if use_temporal else "display_images_hough"
+    stage_label = "3.6" if use_temporal else "3.5"
+    desc = "Temporal" if use_temporal else "Hough"
+
+    display_dir = cache.DB_PATH.parent / output_subdir
+    display_dir.mkdir(parents=True, exist_ok=True)
+    print(f"\n[Stage {stage_label}] Exporting {desc}-centered normalized images to {display_dir}...")
+
+    def _load_font(path, size):
+        try:
+            return ImageFont.truetype(path, size)
+        except IOError:
+            return None
+
+    prop_font = (
+        _load_font("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 60)
+        or _load_font("arial.ttf", 60)
+        or ImageFont.load_default()
+    )
+    mono_font = (
+        _load_font("/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf", 55)
+        or prop_font
+    )
+
     records = cache.get_images(filters.FILTER_ORDERED_TARGET_IMAGES, order_by="ORDER BY m.START_TIME ASC")
-    
     if not records:
         print("No target images found to export.")
         return
-        
-    for index, row in enumerate(tqdm(records, desc="Exporting Centered Normalized JPGs")):
+
+    for index, row in enumerate(tqdm(records, desc=f"Exporting {desc} JPGs")):
         pkl_path = row['pickle_path']
-        
-        # Compute output path early so we can skip already-exported frames
+
         if filename_format == "original":
             base_name = os.path.basename(str(row['img_member']))
             stem = base_name.rsplit('.', 1)[0]
@@ -270,7 +292,7 @@ def export_centered_normalized_images_for_display(filename_format="numeric"):
         else:
             filename = f"frame_{index:05d}.jpg"
         export_path = display_dir / filename
-        
+
         cache.update_image_analysis_fields(row['img_member'], display_frame_index=index)
 
         if export_path.exists():
@@ -278,25 +300,24 @@ def export_centered_normalized_images_for_display(filename_format="numeric"):
 
         if not pkl_path or not os.path.exists(pkl_path):
             continue
-            
+
         with open(pkl_path, "rb") as f:
             arr = pickle.load(f)
-            
-        # Get normalization parameters — prefer temporal-center-based values when available
+
         bp = row['norm_black_point'] if 'norm_black_point' in row.keys() else None
         wp = row['norm_white_point'] if 'norm_white_point' in row.keys() else None
 
-        tnbp = row['temporal_norm_black_point'] if 'temporal_norm_black_point' in row.keys() else None
-        tnwp = row['temporal_norm_white_point'] if 'temporal_norm_white_point' in row.keys() else None
-        if tnbp is not None and tnbp >= 0 and tnwp is not None and tnwp >= 0:
-            bp = tnbp
-            wp = tnwp
-        
+        if use_temporal:
+            tnbp = row['temporal_norm_black_point'] if 'temporal_norm_black_point' in row.keys() else None
+            tnwp = row['temporal_norm_white_point'] if 'temporal_norm_white_point' in row.keys() else None
+            if tnbp is not None and tnbp >= 0 and tnwp is not None and tnwp >= 0:
+                bp = tnbp
+                wp = tnwp
+
         if bp is not None and wp is not None and bp >= 0 and wp >= 0:
             scale_span = max(float(wp) - float(bp), 1e-6)
             arr_adj = np.clip((arr.astype(float) - float(bp)) / scale_span, 0.0, 1.0) * 255.0
         else:
-            # Fallback Histogram Adjustment: Percentile clipping
             sample = arr[::10, ::10]
             p1, p99 = np.percentile(sample, (1, 99))
             if p99 > p1:
@@ -304,58 +325,36 @@ def export_centered_normalized_images_for_display(filename_format="numeric"):
                 arr_adj = (arr_adj - p1) / (p99 - p1) * 255.0
             else:
                 arr_adj = arr.copy()
-            
-        # Convert to 8-bit
+
         img_8bit = arr_adj.astype(np.uint8)
         img = Image.fromarray(img_8bit).convert("RGB")
-        
+
         W, H = img.size
         new_W = W + config.EXPORT_PADDING_PX
         new_H = H + config.EXPORT_PADDING_PX
-        
+
         cx = row['revised_saturn_center_x'] if 'revised_saturn_center_x' in row.keys() else None
         cy = row['revised_saturn_center_y'] if 'revised_saturn_center_y' in row.keys() else None
-        
-        # Temporal override
-        if 'temporal_accepted' in row.keys() and row['temporal_accepted']:
+
+        if use_temporal and 'temporal_accepted' in row.keys() and row['temporal_accepted']:
             cx = row['temporal_center_x']
             cy = row['temporal_center_y']
-        
+
         if cx is not None and cy is not None and cx >= 0 and cy >= 0:
             cx = int(cx)
             cy = int(cy)
         else:
             cx = W // 2
             cy = H // 2
-            
-        target_cx = new_W // 2
-        target_cy = new_H // 2
-        
-        offset_x = target_cx - cx
-        offset_y = target_cy - cy
-        
+
+        offset_x = new_W // 2 - cx
+        offset_y = new_H // 2 - cy
+
         new_img = Image.new("RGB", (new_W, new_H), color=(0, 0, 0))
         new_img.paste(img, (offset_x, offset_y))
-        
+
         if config.ANNOTATE_IMAGE_NUMBER or config.ANNOTATE_IMAGE_DATE or config.ANNOTATE_HOUGH_DIAGNOSTICS:
-            from PIL import ImageFont
             draw = ImageDraw.Draw(new_img)
-
-            def _load_font(path, size):
-                try:
-                    return ImageFont.truetype(path, size)
-                except IOError:
-                    return None
-
-            prop_font = (
-                _load_font("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 60)
-                or _load_font("arial.ttf", 60)
-                or ImageFont.load_default()
-            )
-            mono_font = (
-                _load_font("/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf", 55)
-                or prop_font
-            )
 
             if config.ANNOTATE_IMAGE_NUMBER:
                 if filename.startswith("frame_") and filename.endswith(".jpg"):
@@ -365,7 +364,7 @@ def export_centered_normalized_images_for_display(filename_format="numeric"):
                 draw.text(config.ANNOTATE_TEXT_POSITION, img_num, fill=config.ANNOTATE_TEXT_COLOR, font=prop_font)
 
             if config.ANNOTATE_IMAGE_DATE:
-                obs_date = _parse_pvl_date(row['START_TIME'] if 'START_TIME' in row.keys() else None)
+                obs_date = _parse_pvl_date(row['start_time'] if 'start_time' in row.keys() else None)
                 if obs_date is not None:
                     draw.text(config.ANNOTATE_DATE_POSITION, obs_date.strftime("%Y-%m-%d %H:%M:%S"),
                               fill=config.ANNOTATE_TEXT_COLOR, font=prop_font)
@@ -379,8 +378,13 @@ def export_centered_normalized_images_for_display(filename_format="numeric"):
                     l_str = f"{location_std:6.1f}" if location_std is not None else "     -"
                     diag_str = f"c:{circle_count:<3d} rs:{r_str} ls:{l_str}"
                     draw.text(config.ANNOTATE_HOUGH_POSITION, diag_str, fill=config.ANNOTATE_TEXT_COLOR, font=mono_font)
-        
+
         new_img.save(export_path, format="JPEG")
+
+
+def export_hough_centered_images_for_display(filename_format="numeric"):
+    """Stage 3.5: Export with Hough-only centering (pre-temporal stabilization), for comparison."""
+    export_centered_normalized_images_for_display(filename_format=filename_format, use_temporal=False)
 
 def analyze_target_images_centering():
     """Stage 2.5: Run Hough Circle Transform to find Saturn's center and radius."""
@@ -556,7 +560,7 @@ def analyze_target_image_histograms():
     """
     Stage 2.7: Calculate and store 256-bin histograms for Saturn and non-Saturn regions.
     """
-    records = cache.get_images(filters.FILTER_UNPROCESSED_HISTOGRAMS, joins="LEFT JOIN image_analysis a USING(img_member) LEFT JOIN image_histograms h ON m.img_member = h.img_member")
+    records = cache.get_images(filters.FILTER_UNPROCESSED_HISTOGRAMS)
     if not records:
         print("No new images to analyze for histograms.")
         return

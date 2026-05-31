@@ -71,10 +71,16 @@ def analyze_temporal_normalization(c):
     from voyager_flyby import pipeline
     pipeline.analyze_image_normalization_temporal()
 
-@task(name="analyze-all", pre=[analyze_histograms, analyze_normalization, analyze_temporal_stabilization, analyze_temporal_normalization])
+@task(name="analyze-all", pre=[analyze_normalization, analyze_temporal_stabilization, analyze_temporal_normalization])
 def analyze_all(c):
     """Run all analysis stages sequentially."""
     pass
+
+@task(name="export-hough-centering", pre=[analyze_normalization])
+def export_hough_centering(c, format="numeric"):
+    """Export images using Hough-only centering (pre-temporal stabilization) for comparison."""
+    from voyager_flyby import pipeline
+    pipeline.export_hough_centered_images_for_display(filename_format=format)
 
 @task(name="export-centered-normalized", pre=[analyze_all])
 def export_centered_normalized(c, format="numeric"):
@@ -106,12 +112,21 @@ def reset_from_centering(c):
     import shutil
     from voyager_flyby import cache
 
-    display_dir = "data/cache/display_images_centered_normalized"
-    if os.path.isdir(display_dir):
-        shutil.rmtree(display_dir)
-        print(f"Deleted {display_dir}.")
-    else:
-        print(f"{display_dir} does not exist, skipping.")
+    for display_dir in [
+        "data/cache/display_images_hough",
+        "data/cache/display_images_centered_normalized",
+    ]:
+        if os.path.isdir(display_dir):
+            shutil.rmtree(display_dir)
+            print(f"Deleted {display_dir}.")
+        else:
+            print(f"{display_dir} does not exist, skipping.")
+
+    conn = cache.get_db_connection()
+    conn.execute("DELETE FROM image_histograms")
+    conn.commit()
+    conn.close()
+    print("Cleared image_histograms table.")
 
     for stage in [
         "analyze-centering-revised",
@@ -123,23 +138,12 @@ def reset_from_centering(c):
         cache.mark_stage_dirty(stage)
         print(f"Marked all images dirty for {stage}.")
 
-@task(name="make-video")
-def make_video(c, fps=25):
-    """Creates an mp4 video from the centered and normalized images, postfixed with current timestamp."""
-    import datetime
+def _make_video(c, image_dir, output_filename, fps):
     import os
-    
-    timestamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    image_dir = "data/cache/display_images_centered_normalized"
-    output_filename = f"saturn_flyby_{timestamp}.mp4"
-    
     if not os.path.isdir(image_dir):
         print(f"Error: Directory {image_dir} does not exist.")
-        print("Please run 'inv export-centered-normalized' first to generate frames.")
         return
-        
     print(f"Rendering video from {image_dir} at {fps} FPS to {output_filename}...")
-    
     cmd = (
         f"ffmpeg -y -framerate {fps} "
         f"-i {image_dir}/frame_%05d.jpg "
@@ -148,3 +152,17 @@ def make_video(c, fps=25):
     )
     c.run(cmd)
     print(f"\nVideo successfully rendered to {output_filename}")
+
+@task(name="make-video-just-hough", pre=[export_hough_centering])
+def make_video_just_hough(c, fps=25):
+    """Creates an mp4 from Hough-only centered images (pre-temporal stabilization)."""
+    import datetime
+    timestamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    _make_video(c, "data/cache/display_images_hough", f"saturn_flyby_hough_{timestamp}.mp4", fps)
+
+@task(name="make-video-2phase-stabilized", pre=[export_centered_normalized])
+def make_video_2phase_stabilized(c, fps=25):
+    """Creates an mp4 from 2-phase stabilized images (Hough + temporal centering)."""
+    import datetime
+    timestamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    _make_video(c, "data/cache/display_images_centered_normalized", f"saturn_flyby_2phase_{timestamp}.mp4", fps)

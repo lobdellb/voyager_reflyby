@@ -121,9 +121,68 @@ def test_get_images_unprocessed_centering(init_db):
     cache.record_metadata("test.tar.gz", "t2.lbl", "t2.img", is_target=True)
     cache.update_pickle_path("t1.img", "done")
     cache.update_pickle_path("t2.img", "done")
-    
+
     cache.update_image_analysis_fields("t1.img", saturn_center_x=1.0, saturn_center_y=1.0, saturn_radius=1.0)
-    
+
     unprocessed = cache.get_images(filters.FILTER_UNPROCESSED_CENTERING)
     assert len(unprocessed) == 1
     assert unprocessed[0]['img_member'] == "t2.img"
+
+
+def _insert_valid_target(img_member="t1.img"):
+    """Insert a target image that passes VALID_IMAGE_WITH_PICKLE_SQL (wide-angle in the flyby window)."""
+    cache.record_metadata(
+        "test.tar.gz", f"{img_member}.lbl", img_member,
+        is_target=True,
+        instrument_name="IMAGING SCIENCE SUBSYSTEM - WIDE ANGLE CAMERA",
+        flat_fields={"START_TIME": "1980-11-01"},
+    )
+    cache.update_pickle_path(img_member, "/fake/path.pkl")
+    cache.update_image_analysis_fields(
+        img_member,
+        revised_saturn_center_x=100.0,
+        revised_saturn_center_y=100.0,
+        revised_saturn_radius=50.0,
+        dirty_histograms=1,
+    )
+
+
+def test_insert_image_histograms_is_idempotent(init_db):
+    """Calling insert_image_histograms twice must leave exactly 2 rows, not 4."""
+    _insert_valid_target()
+    hist = [0] * 256
+    cache.insert_image_histograms("t1.img", hist, hist, True)
+    cache.insert_image_histograms("t1.img", hist, hist, True)
+
+    conn = cache.get_db_connection()
+    count = conn.execute(
+        "SELECT COUNT(*) FROM image_histograms WHERE img_member = 't1.img'"
+    ).fetchone()[0]
+    conn.close()
+
+    assert count == 2, f"Expected 2 histogram rows after two inserts, got {count}"
+
+
+def test_histogram_filter_no_row_multiplication(init_db):
+    """FILTER_UNPROCESSED_HISTOGRAMS must return exactly one row per image
+    even when stale histogram records exist from previous runs."""
+    _insert_valid_target()
+
+    # Simulate two previous buggy runs — 4 stale histogram rows
+    conn = cache.get_db_connection()
+    for _ in range(2):
+        conn.execute(
+            "INSERT INTO image_histograms (img_member, region, histogram, is_saturn_detected) VALUES (?, ?, ?, ?)",
+            ("t1.img", "saturn", "[]", 1),
+        )
+        conn.execute(
+            "INSERT INTO image_histograms (img_member, region, histogram, is_saturn_detected) VALUES (?, ?, ?, ?)",
+            ("t1.img", "not_saturn", "[]", 1),
+        )
+    conn.commit()
+    conn.close()
+
+    rows = cache.get_images(filters.FILTER_UNPROCESSED_HISTOGRAMS)
+    matched = [r for r in rows if r["img_member"] == "t1.img"]
+
+    assert len(matched) == 1, f"Expected 1 row for t1.img, got {len(matched)} (row multiplication bug)"
