@@ -27,6 +27,7 @@ def _(json, pd, sqlite3):
         "SELECT m.*, a.* FROM image_metadata m LEFT JOIN image_analysis a USING(img_member)",
         conn
     )
+    df = df.loc[:, ~df.columns.duplicated()].copy()
 
     def parse_reasons(x):
         if not x or pd.isna(x):
@@ -59,7 +60,8 @@ def _(mo, reason_counts):
 @app.cell
 def _(plt, reason_counts):
     fig1, ax1 = plt.subplots(figsize=(10, 6))
-    reason_counts.plot(kind='bar', ax=ax1, color='lightcoral', edgecolor='black')
+    if not reason_counts.empty:
+        reason_counts.plot(kind='bar', ax=ax1, color='lightcoral', edgecolor='black')
     ax1.set_title("Frequency of Specific Quality Reasons")
     ax1.set_ylabel("Count")
     ax1.set_xlabel("Reason")
@@ -201,6 +203,7 @@ def _(df_eval, plt):
 
 @app.cell
 def _():
+    print("done")
     return
 
 

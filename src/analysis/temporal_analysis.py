@@ -33,6 +33,7 @@ def _(Path, json, mo, pd):
     except NameError:
         _root = Path.cwd().parent.parent if Path.cwd().name == "analysis" else Path.cwd()
     data_file = _root / "data/temporal_diagnostics/temporal_trajectory.json"
+    import numpy as np
     if data_file.exists():
         with open(data_file, "r") as f:
             raw_data = json.load(f)
@@ -40,7 +41,6 @@ def _(Path, json, mo, pd):
 
         # Calculate total shift magnitude if not present
         if not df.empty and 'dx' in df.columns:
-            import numpy as np
             df['shift_magnitude'] = np.sqrt(df['dx']**2 + df['dy']**2)
 
         data_status = mo.md(f"Successfully loaded `{len(df)}` records from `{data_file}`")

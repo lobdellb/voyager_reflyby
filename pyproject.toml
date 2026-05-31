@@ -13,7 +13,8 @@ dependencies = [
     "opencv-python>=4.11.0.86",
     "matplotlib>=3.10.8",
     "scipy>=1.17.1",
-    "marimo>=0.22.4",
+    "marimo>=0.23.8",
+    "altair>=5.0.0",
     "pandas>=3.0.2",
 ]
 

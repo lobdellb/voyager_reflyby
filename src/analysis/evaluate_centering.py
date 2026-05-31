@@ -13,22 +13,25 @@ def _():
     from scipy.optimize import curve_fit
     from pathlib import Path
     from voyager_flyby.filters import TARGET_FILTER_SQL
-    
-    return sqlite3, pd, np, plt, datetime, timedelta, timezone, curve_fit, Path
+
+    return sqlite3, pd, np, plt, datetime, timedelta, timezone, curve_fit, Path, TARGET_FILTER_SQL
 
 @app.cell
-def _(sqlite3, pd, np, datetime, timedelta, timezone, curve_fit):
+def _(sqlite3, pd, np, datetime, timedelta, timezone, curve_fit, Path, TARGET_FILTER_SQL):
     # Model function from analyze_radius.py
     def radius_model(t, A, t0, B, C):
         return A / np.sqrt((t - t0)**2 + B) + C
 
     # Load data from the database
-    DB_PATH = "data/cache/voyager_cache.sqlite"
-    conn = sqlite3.connect(DB_PATH)
+    try:
+        _root = Path(__file__).resolve().parent.parent.parent
+    except NameError:
+        _root = Path.cwd().parent.parent if Path.cwd().name == "analysis" else Path.cwd()
+    conn = sqlite3.connect(str(_root / "data/cache/voyager_cache.sqlite"))
     
     query = f"""
-        SELECT 
-            m.START_TIME, 
+        SELECT
+            m.start_time,
             a.saturn_radius,
             a.saturn_center_x,
             a.saturn_center_y,
@@ -56,7 +59,7 @@ def _(sqlite3, pd, np, datetime, timedelta, timezone, curve_fit):
         except:
             return pd.NaT
             
-    df['date'] = df['START_TIME'].apply(parse_date)
+    df['date'] = df['start_time'].apply(parse_date)
     df = df.dropna(subset=['date']).sort_values('date').reset_index(drop=True)
     
     # Calculate days since start for the model

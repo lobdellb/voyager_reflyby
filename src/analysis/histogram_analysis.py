@@ -11,14 +11,17 @@ def _():
     import numpy as np
     import matplotlib.pyplot as plt
     from pathlib import Path
-    return json, np, plt, sqlite3
+    return Path, json, np, plt, sqlite3
 
 
 @app.cell
-def _(json, np, sqlite3):
+def _(Path, json, np, sqlite3):
     # Load data
-    DB_PATH = "data/cache/voyager_cache.sqlite"
-    conn = sqlite3.connect(DB_PATH)
+    try:
+        _root = Path(__file__).resolve().parent.parent.parent
+    except NameError:
+        _root = Path.cwd().parent.parent if Path.cwd().name == "analysis" else Path.cwd()
+    conn = sqlite3.connect(str(_root / "data/cache/voyager_cache.sqlite"))
     cursor = conn.cursor()
 
     # We only care about images where Saturn was detected
@@ -123,33 +126,26 @@ def _(not_saturn_hists, np, plt, saturn_hists):
 
     how_many = 20
 
-    indices = np.linspace(0, num_hists - 1, how_many, dtype=int)
+    if num_hists == 0:
+        fig2, _ax = plt.subplots()
+        _ax.text(0.5, 0.5, "No histogram data available", ha='center', va='center', transform=_ax.transAxes)
+    else:
+        indices = np.linspace(0, num_hists - 1, how_many, dtype=int)
 
-    fig2, axes = plt.subplots(10, 2,figsize=(10, 30))
-    bins2 = np.arange(256)
+        fig2, axes = plt.subplots(10, 2, figsize=(10, 30))
+        bins2 = np.arange(256)
 
-    for i, idx in enumerate(indices):
+        for i, idx in enumerate(indices):
+            row = int(i / 2)
+            col = i % 2
+            ax = axes[row][col]
+            sat_hist = saturn_hists[idx]
+            nsat_hist = not_saturn_hists[idx]
+            ax.loglog(bins2, sat_hist, color='orange', label='Saturn')
+            ax.loglog(bins2, nsat_hist, color='blue', label='Not Saturn')
+            ax.set_xlim([0, 125])
 
-        row = int( i / 2 )
-        col = i % 2
-    
-        ax = axes[row][col]
-        sat_hist = saturn_hists[idx]
-        nsat_hist = not_saturn_hists[idx]
-
-        ax.loglog(bins2, sat_hist, color='orange', label='Saturn')
-        ax.loglog(bins2, nsat_hist, color='blue', label='Not Saturn')
-        ax.set_xlim([0,125])
-        # ax.set_title(f'Sample Image Sequence #{i+1} (Index {idx})')
-        # ax.set_xlabel('Pixel Value (8-bit)')
-        # ax.set_ylabel('Normalized Count')
-        # ax.grid(True, alpha=0.3)
-        # ax.legend()
-
-    # plt.tight_layout()
-    five_fig = fig2
     fig2
-
     return
 
 
