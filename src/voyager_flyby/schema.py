@@ -68,92 +68,88 @@ IMAGE_ANALYSIS_COLUMNS = {
     "saturn_center_x": "REAL",
     "saturn_center_y": "REAL",
     "saturn_radius": "REAL",
-    "revised_saturn_center_x": "REAL",
-    "revised_saturn_center_y": "REAL",
-    "revised_saturn_radius": "REAL",
-    "norm_black_point": "REAL",
-    "norm_white_point": "REAL",
-    "norm_n_saturn": "INTEGER",
-    "norm_n_bg": "INTEGER",
-    "quality_label": "TEXT",
-    "quality_reasons": "JSON",
-    "quality_row_structure_z": "REAL",
-    "quality_row_jump_max": "REAL",
-    "quality_row_jump_count": "INTEGER",
-    "quality_global_std": "REAL",
-    "quality_robust_range": "REAL",
-    "quality_high_clip_frac": "REAL",
-    "quality_low_clip_frac": "REAL",
-    "quality_bright_frac": "REAL",
-    "quality_background_bright_frac": "REAL",
-    "quality_saturn_robust_range": "REAL",
-    "quality_flaw_render_path": "TEXT",
     "flagged_bad": "INTEGER DEFAULT 0",
-    "temporal_center_x": "REAL",
-    "temporal_center_y": "REAL",
-    "temporal_dx": "REAL",
-    "temporal_dy": "REAL",
-    "temporal_score": "REAL",
-    "temporal_accepted": "INTEGER",
     "dirty_centering": "INTEGER DEFAULT 0",
-    "dirty_centering_revised": "INTEGER DEFAULT 0",
-    "dirty_histograms": "INTEGER DEFAULT 0",
-    "dirty_normalization": "INTEGER DEFAULT 0",
-    "dirty_temporal_stabilization": "INTEGER DEFAULT 0",
-    "temporal_norm_black_point": "REAL",
-    "temporal_norm_white_point": "REAL",
-    "dirty_temporal_normalization": "INTEGER DEFAULT 0",
-    "hough_circle_count": "INTEGER",
-    "hough_radius_std": "REAL",
-    "hough_location_std": "REAL",
-    "display_frame_index": "INTEGER"
-}
-
-IMAGE_HISTOGRAMS_COLUMNS = {
-    "id": "INTEGER PRIMARY KEY AUTOINCREMENT",
-    "img_member": "TEXT",
-    "region": "TEXT",
-    "histogram": "JSON",
-    "is_saturn_detected": "BOOLEAN"
-}
-
-QUALITY_BASELINE_COLUMNS = {
-    "id": "INTEGER PRIMARY KEY AUTOINCREMENT",
-    "created_at": "TIMESTAMP DEFAULT CURRENT_TIMESTAMP",
-    "baseline_data": "JSON"
+    "display_frame_index": "INTEGER",
 }
 
 TABLES = {
     "image_metadata": IMAGE_METADATA_COLUMNS,
     "image_analysis": IMAGE_ANALYSIS_COLUMNS,
-    "image_histograms": IMAGE_HISTOGRAMS_COLUMNS,
-    "quality_baseline": QUALITY_BASELINE_COLUMNS
 }
 
-def sync_schema(db_path: str):
+# Tables that should be dropped if they exist (removed from the schema).
+OBSOLETE_TABLES = {"image_histograms", "quality_baseline"}
+
+
+def _table_exists(conn, name):
+    return conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)
+    ).fetchone() is not None
+
+
+def _rebuild_table(conn, table_name, columns):
+    """Recreate a table keeping only the columns defined in `columns`.
+
+    Used when the live schema has columns that have been removed from the
+    definition — SQLite has no DROP COLUMN, so we CREATE/INSERT/DROP/RENAME.
+    Runs inside the caller's transaction.
     """
-    Synchronizes the database schema by creating missing tables or adding missing columns.
-    This is non-destructive (will not drop columns).
+    existing_cols = {
+        row[1] for row in conn.execute(f"PRAGMA table_info({table_name})").fetchall()
+    }
+    kept = [col for col in columns if col in existing_cols]
+
+    cols_def = ", ".join(f'"{col}" {dtype}' for col, dtype in columns.items())
+    kept_sql = ", ".join(f'"{col}"' for col in kept)
+
+    conn.execute(f'CREATE TABLE "{table_name}_new" ({cols_def})')
+    conn.execute(
+        f'INSERT INTO "{table_name}_new" ({kept_sql}) SELECT {kept_sql} FROM "{table_name}"'
+    )
+    conn.execute(f'DROP TABLE "{table_name}"')
+    conn.execute(f'ALTER TABLE "{table_name}_new" RENAME TO "{table_name}"')
+
+
+def sync_schema(db_path: str):
+    """Synchronize the live database schema with the definitions above.
+
+    - Drops obsolete tables (listed in OBSOLETE_TABLES).
+    - Creates missing tables.
+    - Removes columns that are no longer in the definition (via table rebuild).
+    - Adds columns that are missing from an existing table.
     """
     conn = sqlite3.connect(db_path)
-    c = conn.cursor()
+    conn.execute("PRAGMA foreign_keys = OFF")
 
-    for table_name, columns in TABLES.items():
-        # Check if table exists
-        c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name=?", (table_name,))
-        if not c.fetchone():
-            # Create table
-            cols_def = ", ".join([f'"{col}" {dtype}' for col, dtype in columns.items()])
-            c.execute(f"CREATE TABLE {table_name} ({cols_def})")
-        else:
-            # Check for missing columns
-            c.execute(f"PRAGMA table_info({table_name})")
-            existing_cols = {row[1].lower() for row in c.fetchall()}
-            
-            for col, dtype in columns.items():
-                if col.lower() not in existing_cols:
-                    # To be non-destructive, SQLite only supports ADD COLUMN for ALTER TABLE.
-                    c.execute(f"ALTER TABLE {table_name} ADD COLUMN \"{col}\" {dtype}")
-                    
-    conn.commit()
-    conn.close()
+    try:
+        with conn:
+            # Drop tables that have been removed from the schema
+            for table in OBSOLETE_TABLES:
+                if _table_exists(conn, table):
+                    conn.execute(f'DROP TABLE "{table}"')
+
+            for table_name, columns in TABLES.items():
+                if not _table_exists(conn, table_name):
+                    cols_def = ", ".join(f'"{col}" {dtype}' for col, dtype in columns.items())
+                    conn.execute(f"CREATE TABLE {table_name} ({cols_def})")
+                else:
+                    existing_cols = {
+                        row[1].lower()
+                        for row in conn.execute(f"PRAGMA table_info({table_name})").fetchall()
+                    }
+                    desired_cols = {col.lower() for col in columns}
+
+                    # Remove stale columns if any exist
+                    if existing_cols - desired_cols:
+                        _rebuild_table(conn, table_name, columns)
+                        # Refresh existing_cols after rebuild
+                        existing_cols = {col.lower() for col in columns}
+
+                    # Add any missing columns
+                    for col, dtype in columns.items():
+                        if col.lower() not in existing_cols:
+                            conn.execute(f'ALTER TABLE {table_name} ADD COLUMN "{col}" {dtype}')
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.close()

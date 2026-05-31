@@ -1,24 +1,14 @@
+# Todo
 
+## Done
+- All commands wired into invoke (`tasks.py`)
+- Filtering logic consolidated into `filters.py`
+- Schema sync moved to `schema.py`; `sync_schema` now bidirectional (drops stale tables/columns)
 
-* Find a better arrangement for the schema updates rather than in situ with the code.
-* Consolidate business logic around which data in the database is used for what, ie., so every query doesn't have it's own recapitulation of all the "which images do I use" logic.
-* Put all commands in an invoke setup.
+## Open
 
-
-
-
-# New todo on 2026-04-28
-
-* Consolidation of filtering logic: Any time we're filtering images or files or anything else, let's 
-    - Put all that logic in one place.
-    - Give it a name which references a query or function or both.
-* Split the ingestion phase, analysis phase, and image gen phase into three
-* Maybe make some of the data in the db tables versioned, with default version being the latest.
-
-
-
-
-# Things to check:
-
-* Make sure all filtering logic is consolidated.
-* Make sure the image metadata table is not altered after the ingestion phase.
+- **`lbl_data` column**: `image_metadata.lbl_data` stores the full JSON-encoded PVL label but is never queried. Dead storage. Needs a manual table rebuild to remove from existing databases (sync_schema handles new DBs).
+- **`get_images` abstraction**: Still accepts raw SQL strings for `where_clause`, `joins`, `order_by`. Leaky — callers must know the table aliases. Consider named query functions per use case.
+- **`image_metadata` mutability**: `pickle_path` is set after ingestion, technically mutating the metadata table. Low priority but worth noting.
+- **Centering**: Hough-based centering (stage 2.5) was stripped from the main pipeline. A better centering approach needs to be designed and implemented.
+- **Normalization**: `normalization.py` was deleted. Export currently uses simple percentile clipping. A physically motivated normalization approach needs to be rebuilt.

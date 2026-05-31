@@ -1,11 +1,17 @@
 # cache.py
 
-This module manages the caching layer and database interactions for the Voyager image processing pipeline. It acts as an abstraction over SQLite to provide structured data persistence.
+SQLite access layer for the Voyager pipeline. All database reads and writes go through this module.
 
-## Key Features
+## Key Functions
 
-- **Database Initialization & Connection**: Sets up the SQLite database and directory structure using `init_cache` and provides connections via `get_db_connection`.
-- **Metadata Management**: Handles fetching and inserting metadata records from PDS `.lbl` files using `record_metadata`, effectively converting flat or hierarchical PVL data to SQLite entries.
-- **State Tracking**: Uses a collection of helper functions (e.g., `is_metadata_processed`, `get_wanted_images`, `has_missing_pickles`) to track the progress of files through the ingestion and analysis stages.
-- **Image Analysis Updates**: Provides `upsert` style functions to store results from various processing stages, such as finding Saturn's center (`update_image_analysis`, `update_revised_image_analysis`), generating histograms (`insert_image_histograms`), contrast normalization (`update_normalization_parameters`), quality metrics (`update_quality_metrics`), and temporal stabilization (`update_temporal_centering`).
-- **Data Retrieval**: Supplies various getters (e.g., `get_ordered_target_images`, `get_unprocessed_centering_images`) to feed different stages of the pipeline with images meeting specific criteria, controlled heavily by the `TARGET_FILTER_SQL` query constraint.
+- **`init_cache()`**: Creates `data/cache/images/` and `data/cache/`, then calls `sync_schema` to create or migrate the database.
+- **`get_db_connection()`**: Returns a `sqlite3.Connection` with `row_factory = sqlite3.Row` set.
+- **`get_images(where_clause, params, joins, order_by, select)`**: Generic query over `image_metadata m LEFT JOIN image_analysis a`. Defaults to `_DEFAULT_SELECT` — an explicit column list that avoids silent name collisions between the two tables.
+- **`record_metadata(...)`**: Inserts a row into `image_metadata`, including all flattened PVL fields that match the schema.
+- **`is_metadata_processed(img_member)`**: Returns True if the image is already in `image_metadata`.
+- **`update_pickle_path(img_member, path)`**: Sets `pickle_path` on an `image_metadata` row after extraction.
+- **`update_image_analysis_fields(img_member, **kwargs)`**: Generic upsert into `image_analysis` for any column set.
+- **`update_flagged_bad_images(filenames)`**: Bulk upsert setting `flagged_bad=1` for images matching the given filenames.
+- **`get_processed_images_count()`**: Returns the total row count of `image_metadata`.
+- **`get_unique_archives()`**: Returns the set of distinct archive names in `image_metadata`.
+- **`mark_stage_dirty(stage, image?)`**: Sets `dirty_centering=1` for all images (or one image) for the `analyze-centering` stage.
