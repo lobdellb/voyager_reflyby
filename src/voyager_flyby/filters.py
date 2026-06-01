@@ -33,3 +33,9 @@ FILTER_UNPROCESSED_CENTERING = f"{IS_TARGET_SQL} AND {HAS_PICKLE_SQL} AND (a.sat
 
 # All valid target images in chronological order (export / final passes)
 FILTER_ORDERED_TARGET_IMAGES = f"{VALID_IMAGE_SQL}"
+
+# COG centering — images needing COG computation
+FILTER_UNPROCESSED_COG = f"{VALID_IMAGE_WITH_PICKLE_SQL} AND (a.cog_x IS NULL OR a.dirty_cog = 1)"
+
+# COG export — valid images where COG has been computed
+FILTER_VALID_COG = f"{VALID_IMAGE_WITH_PICKLE_SQL} AND a.cog_x IS NOT NULL"

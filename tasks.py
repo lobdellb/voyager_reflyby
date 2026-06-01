@@ -42,6 +42,13 @@ def analyze_centering(c):
     from voyager_flyby import pipeline
     pipeline.analyze_target_images_centering()
 
+@task(name="cog-centering", pre=[flag_bad_images])
+def cog_centering(c):
+    """Compute intensity-weighted centroid (COG) and export COG-centered images."""
+    from voyager_flyby import pipeline
+    pipeline.compute_image_center_of_gravity()
+    pipeline.export_cog_centered_images()
+
 @task(name="export", pre=[flag_bad_images])
 def export(c, format="numeric"):
     """Export processed images for display/video. Runs after any analysis step."""
@@ -76,6 +83,25 @@ def make_video(c, fps=25):
         return
     timestamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     output_filename = f"saturn_flyby_{timestamp}.mp4"
+    print(f"Rendering video from {image_dir} at {fps} FPS to {output_filename}...")
+    c.run(
+        f"ffmpeg -y -framerate {fps} "
+        f"-i {image_dir}/frame_%05d.jpg "
+        f"-c:v libx264 -crf 17 -pix_fmt yuv420p "
+        f"{output_filename}"
+    )
+    print(f"\nVideo successfully rendered to {output_filename}")
+
+@task(name="make-video-cog")
+def make_video_cog(c, fps=25):
+    """Creates an mp4 from COG-centered images."""
+    import datetime
+    image_dir = "data/cache/cog_centered_images"
+    if not os.path.isdir(image_dir):
+        print(f"Error: Directory {image_dir} does not exist. Run 'inv cog-centering' first.")
+        return
+    timestamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    output_filename = f"saturn_flyby_cog_{timestamp}.mp4"
     print(f"Rendering video from {image_dir} at {fps} FPS to {output_filename}...")
     c.run(
         f"ffmpeg -y -framerate {fps} "

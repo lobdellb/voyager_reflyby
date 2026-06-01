@@ -71,6 +71,10 @@ IMAGE_ANALYSIS_COLUMNS = {
     "flagged_bad": "INTEGER DEFAULT 0",
     "dirty_centering": "INTEGER DEFAULT 0",
     "display_frame_index": "INTEGER",
+    "cog_x": "REAL",
+    "cog_y": "REAL",
+    "cog_std": "REAL",
+    "dirty_cog": "INTEGER DEFAULT 0",
 }
 
 TABLES = {

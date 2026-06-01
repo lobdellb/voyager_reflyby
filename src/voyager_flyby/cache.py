@@ -31,7 +31,10 @@ _DEFAULT_SELECT = """
     a.saturn_radius,
     a.flagged_bad,
     a.dirty_centering,
-    a.display_frame_index
+    a.display_frame_index,
+    a.cog_x,
+    a.cog_y,
+    a.cog_std
 """
 
 
@@ -182,6 +185,7 @@ def mark_stage_dirty(stage: str, image: str = None):
     """Marks an image (or all images) as dirty for a given stage."""
     stage_to_column = {
         "analyze-centering": "dirty_centering",
+        "cog-centering": "dirty_cog",
     }
 
     if stage not in stage_to_column:

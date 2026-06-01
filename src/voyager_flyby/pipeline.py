@@ -396,3 +396,124 @@ def flag_bad_images():
     if bad_filenames:
         cache.update_flagged_bad_images(bad_filenames)
         print(f"Flagged {len(bad_filenames)} images as bad.")
+
+
+def compute_image_center_of_gravity():
+    """Compute intensity-weighted centroid (COG) for each image using raw pixel values."""
+    records = cache.get_images(filters.FILTER_UNPROCESSED_COG)
+    if not records:
+        print("No new images to compute COG for.")
+        return
+
+    print(f"\n[COG] Computing center of gravity for {len(records)} images...")
+
+    for row in tqdm(records, desc="Computing COG"):
+        pkl_path = row['pickle_path']
+        if not pkl_path or not os.path.exists(pkl_path):
+            continue
+
+        with open(pkl_path, "rb") as f:
+            arr = pickle.load(f).astype(np.float64)
+
+        # Shift so the darkest pixel = 0. Prevents negative calibrated values
+        # from pulling the centroid outside image bounds. Using the 1st percentile
+        # rather than the minimum makes this robust to single cold-pixel outliers.
+        arr = arr - np.percentile(arr, 1)
+
+        total = arr.sum()
+        if total <= 0:
+            cache.update_image_analysis_fields(
+                row['img_member'], cog_x=-1.0, cog_y=-1.0, cog_std=-1.0, dirty_cog=0
+            )
+            continue
+
+        h, w = arr.shape
+        ys, xs = np.mgrid[0:h, 0:w]
+
+        cog_x = float((xs * arr).sum() / total)
+        cog_y = float((ys * arr).sum() / total)
+
+        dist_sq = (xs - cog_x) ** 2 + (ys - cog_y) ** 2
+        cog_std = float(np.sqrt((arr * dist_sq).sum() / total))
+
+        cache.update_image_analysis_fields(
+            row['img_member'], cog_x=cog_x, cog_y=cog_y, cog_std=cog_std, dirty_cog=0
+        )
+
+
+def export_cog_centered_images():
+    """Export COG-centered images to data/cache/cog_centered_images/, annotated with frame number."""
+    from voyager_flyby import config
+    from PIL import ImageFont
+
+    output_dir = cache.DB_PATH.parent / "cog_centered_images"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    print(f"\n[COG Export] Writing images to {output_dir}...")
+
+    def _load_font(path, size):
+        try:
+            return ImageFont.truetype(path, size)
+        except IOError:
+            return None
+
+    prop_font = (
+        _load_font("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 60)
+        or _load_font("arial.ttf", 60)
+        or ImageFont.load_default()
+    )
+
+    records = cache.get_images(
+        filters.FILTER_VALID_COG,
+        order_by="ORDER BY m.START_TIME ASC"
+    )
+    if not records:
+        print("No COG-computed images found to export. Run cog-centering first.")
+        return
+
+    for index, row in enumerate(tqdm(records, desc="Exporting COG images")):
+        export_path = output_dir / f"frame_{index:05d}.jpg"
+        if export_path.exists():
+            continue
+
+        pkl_path = row['pickle_path']
+        if not pkl_path or not os.path.exists(pkl_path):
+            continue
+
+        with open(pkl_path, "rb") as f:
+            arr = pickle.load(f)
+
+        sample = arr[::10, ::10]
+        p1, p99 = np.percentile(sample, (1, 99))
+        if p99 > p1:
+            arr_adj = np.clip(arr, p1, p99)
+            arr_adj = (arr_adj - p1) / (p99 - p1) * 255.0
+        else:
+            arr_adj = arr.copy()
+
+        img = Image.fromarray(arr_adj.astype(np.uint8)).convert("RGB")
+        W, H = img.size
+        new_W = W + config.EXPORT_PADDING_PX
+        new_H = H + config.EXPORT_PADDING_PX
+
+        cog_x = row['cog_x']
+        cog_y = row['cog_y']
+        if cog_x is not None and cog_x >= 0 and cog_y is not None and cog_y >= 0:
+            cx, cy = int(round(cog_x)), int(round(cog_y))
+        else:
+            cx, cy = W // 2, H // 2
+
+        offset_x = new_W // 2 - cx
+        offset_y = new_H // 2 - cy
+
+        new_img = Image.new("RGB", (new_W, new_H), color=(0, 0, 0))
+        new_img.paste(img, (offset_x, offset_y))
+
+        draw = ImageDraw.Draw(new_img)
+        draw.text(config.ANNOTATE_TEXT_POSITION, f"{index:05d}", fill=config.ANNOTATE_TEXT_COLOR, font=prop_font)
+
+        obs_date = _parse_pvl_date(row['start_time'] if 'start_time' in row.keys() else None)
+        if obs_date is not None:
+            draw.text(config.ANNOTATE_DATE_POSITION, obs_date.strftime("%Y-%m-%d %H:%M:%S"),
+                      fill=config.ANNOTATE_TEXT_COLOR, font=prop_font)
+
+        new_img.save(export_path, format="JPEG")
