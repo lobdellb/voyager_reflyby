@@ -49,6 +49,13 @@ def cog_centering(c):
     pipeline.compute_image_center_of_gravity()
     pipeline.export_cog_centered_images()
 
+@task(name="temporal-registration", pre=[cog_centering, analyze_centering])
+def temporal_registration(c):
+    """Run temporal registration over consecutive frame pairs using 5 objective functions."""
+    from voyager_flyby import pipeline
+    pipeline.estimate_temporal_registration()
+
+
 @task(name="export", pre=[flag_bad_images])
 def export(c, format="numeric"):
     """Export processed images for display/video. Runs after any analysis step."""
@@ -110,3 +117,45 @@ def make_video_cog(c, fps=25):
         f"{output_filename}"
     )
     print(f"\nVideo successfully rendered to {output_filename}")
+
+
+@task(name="export-temporal", pre=[temporal_registration])
+def export_temporal(c, objective=None):
+    """Export temporally stabilized images for a specific objective, or all objectives if None."""
+    from voyager_flyby import pipeline
+    objectives = [
+        "zscore_intensity",
+        "gradient_magnitude",
+        "signed_gradient",
+        "soft_threshold_mask",
+        "softmax_objectness"
+    ]
+    if objective:
+        if objective not in objectives:
+            print(f"Error: Objective '{objective}' not recognized. Must be one of {objectives}")
+            return
+        pipeline.export_temporal_stabilized_images(objective)
+    else:
+        for obj in objectives:
+            pipeline.export_temporal_stabilized_images(obj)
+
+
+@task(name="make-video-temporal")
+def make_video_temporal(c, objective="signed_gradient", fps=25):
+    """Creates an mp4 from temporally stabilized images for a specific objective."""
+    import datetime
+    image_dir = f"data/cache/temporal_stabilized_images_{objective}"
+    if not os.path.isdir(image_dir):
+        print(f"Error: Directory {image_dir} does not exist. Run 'inv export-temporal --objective {objective}' first.")
+        return
+    timestamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    output_filename = f"saturn_flyby_temporal_{objective}_{timestamp}.mp4"
+    print(f"Rendering video from {image_dir} at {fps} FPS to {output_filename}...")
+    c.run(
+        f"ffmpeg -y -framerate {fps} "
+        f"-i {image_dir}/frame_%05d.jpg "
+        f"-c:v libx264 -crf 17 -pix_fmt yuv420p "
+        f"{output_filename}"
+    )
+    print(f"\nVideo successfully rendered to {output_filename}")
+

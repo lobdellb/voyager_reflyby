@@ -203,3 +203,78 @@ def mark_stage_dirty(stage: str, image: str = None):
         conn.commit()
     finally:
         conn.close()
+
+
+def store_temporal_registration_results(results: list[dict]):
+    """Bulk inserts/updates temporal registration records into database."""
+    if not results:
+        return
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    
+    # Using INSERT OR REPLACE to support updating/rerunning if parameters change
+    query = """
+        INSERT OR REPLACE INTO temporal_registration (
+            frame_n_id, frame_n_plus_1_id, objective_name, dx, dy, score,
+            second_best_score, score_gap, is_best_on_search_boundary,
+            search_radius_x, search_radius_y, use_center_of_gravity_prior,
+            roi_bounds, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """
+    
+    from datetime import datetime
+    now_str = datetime.utcnow().isoformat()
+    
+    tuples = [
+        (
+            r["frame_n_id"],
+            r["frame_n_plus_1_id"],
+            r["objective_name"],
+            r["dx"],
+            r["dy"],
+            r["score"],
+            r["second_best_score"],
+            r["score_gap"],
+            r["is_best_on_search_boundary"],
+            r["search_radius_x"],
+            r["search_radius_y"],
+            r["use_center_of_gravity_prior"],
+            r["roi_bounds"],
+            r.get("created_at", now_str)
+        )
+        for r in results
+    ]
+    
+    try:
+        cursor.executemany(query, tuples)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def has_temporal_registration(frame_n_id: str, frame_n_plus_1_id: str, objective_name: str) -> bool:
+    """Returns True if a registration record already exists for the given frame pair and objective."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        SELECT 1 FROM temporal_registration
+        WHERE frame_n_id = ? AND frame_n_plus_1_id = ? AND objective_name = ?
+        """,
+        (frame_n_id, frame_n_plus_1_id, objective_name)
+    )
+    row = cursor.fetchone()
+    conn.close()
+    return row is not None
+
+
+def clear_temporal_registration():
+    """Truncates/clears all records in temporal_registration."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute("DELETE FROM temporal_registration")
+        conn.commit()
+    finally:
+        conn.close()
+

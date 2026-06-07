@@ -79,3 +79,17 @@ inv mark-dirty --stage cog-centering   # re-run COG if needed first
 - Pairs where both frames are low-confidence may produce spurious matches; `score_gap` and `is_best_on_boundary` flags help identify these in the diagnostic notebook.
 - The template must fit within the image bounds; edge frames may have smaller effective ROIs.
 - This stage stores raw measurements only — integration into corrected centers is a separate, later step once the offset distribution has been inspected.
+
+## Qualitative Evaluation of Objective Functions
+
+Based on the temporal stabilization visual outputs and diagnostic evaluations, the objective functions are classified as follows:
+
+### Good / Recommended
+* **`zscore_intensity`** — 🥇 **[Best]** Produces the smoothest and most stable visual alignment sequence.
+* **`signed_gradient`** — Strong performance, highly distinct correlation peaks for edge alignment.
+* **`gradient_magnitude`** — Good edge alignment characteristics.
+* **`soft_threshold_mask`** — Stable performance.
+
+### Bad
+* **`softmax_objectness`** — ❌ Sucked pretty bad; produces highly unstable offsets and jumpy video transitions.
+

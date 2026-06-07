@@ -18,7 +18,20 @@ def _():
     from PIL import Image, ImageDraw
     import io
 
-    return Image, ImageDraw, Path, datetime, io, mo, np, pd, pickle, plt, sns, sqlite3
+    return (
+        Image,
+        ImageDraw,
+        Path,
+        datetime,
+        io,
+        mo,
+        np,
+        pd,
+        pickle,
+        plt,
+        sns,
+        sqlite3,
+    )
 
 
 @app.cell
@@ -31,6 +44,7 @@ def _(Path, datetime, pd, sqlite3):
     db_path = _root / "data/cache/voyager_cache.sqlite"
     if not db_path.exists():
         df = pd.DataFrame()
+        df_reg = pd.DataFrame()
         db_error = f"Database not found at {db_path}. Please run database initialization and ingestion first."
     else:
         db_error = None
@@ -86,7 +100,43 @@ def _(Path, datetime, pd, sqlite3):
         df = df.sort_values('date').reset_index(drop=True)
         df['frame_index'] = df.index
 
-    return db_error, df
+        # Query temporal_registration table
+        conn = sqlite3.connect(str(db_path))
+        reg_query = """
+            SELECT 
+                tr.frame_n_id,
+                tr.frame_n_plus_1_id,
+                tr.objective_name,
+                tr.dx,
+                tr.dy,
+                tr.score,
+                tr.second_best_score,
+                tr.score_gap,
+                tr.is_best_on_search_boundary,
+                m_n.start_time AS start_time_n,
+                m_n.pickle_path AS pickle_path_n,
+                m_n_plus_1.pickle_path AS pickle_path_n_plus_1
+            FROM temporal_registration tr
+            LEFT JOIN image_metadata m_n ON tr.frame_n_id = m_n.img_member
+            LEFT JOIN image_metadata m_n_plus_1 ON tr.frame_n_plus_1_id = m_n_plus_1.img_member
+        """
+        try:
+            df_reg = pd.read_sql_query(reg_query, conn)
+        except Exception:
+            df_reg = pd.DataFrame()
+        conn.close()
+
+        if not df_reg.empty:
+            df_reg['date'] = df_reg['start_time_n'].apply(parse_date)
+            df_reg = df_reg.sort_values('date').reset_index(drop=True)
+        else:
+            df_reg = pd.DataFrame(columns=[
+                'frame_n_id', 'frame_n_plus_1_id', 'objective_name', 
+                'dx', 'dy', 'score', 'second_best_score', 'score_gap', 
+                'is_best_on_search_boundary', 'start_time_n', 'date',
+                'pickle_path_n', 'pickle_path_n_plus_1'
+            ])
+    return db_error, df, df_reg
 
 
 @app.cell
@@ -98,7 +148,7 @@ def _(db_error, mo):
 
     show_hough_failures = mo.ui.checkbox(label="Show only Hough failures (saturn_radius <= 0 or N/A)")
     show_cog_failures = mo.ui.checkbox(label="Show only COG failures (cog_x <= 0 or N/A)")
-    return header, show_hough_failures, show_cog_failures
+    return header, show_cog_failures, show_hough_failures
 
 
 @app.cell
@@ -147,7 +197,18 @@ def _(hough_filtered_df, mo):
 
 
 @app.cell
-def _(Image, ImageDraw, Path, hough_filtered_df, hough_slider, io, np, pickle, pd, mo):
+def _(
+    Image,
+    ImageDraw,
+    Path,
+    hough_filtered_df,
+    hough_slider,
+    io,
+    mo,
+    np,
+    pd,
+    pickle,
+):
     if hough_filtered_df.empty or hough_slider is None:
         hough_inspect_view = mo.md("No frames to inspect.")
     else:
@@ -237,7 +298,18 @@ def _(cog_filtered_df, mo):
 
 
 @app.cell
-def _(Image, ImageDraw, Path, cog_filtered_df, cog_slider, io, np, pickle, pd, mo):
+def _(
+    Image,
+    ImageDraw,
+    Path,
+    cog_filtered_df,
+    cog_slider,
+    io,
+    mo,
+    np,
+    pd,
+    pickle,
+):
     if cog_filtered_df.empty or cog_slider is None:
         cog_inspect_view = mo.md("No frames to inspect.")
     else:
@@ -421,6 +493,12 @@ def _(header):
 
 
 @app.cell
+def _():
+    import os; [os.path.join(r, f) for r, d, fs in os.walk('.') for f in fs if f.endswith('.db') or 'voyager' in f]
+    return
+
+
+@app.cell
 def _(mo, stat_cards):
     mo.vstack([
         mo.md("---"),
@@ -483,6 +561,56 @@ def _(mo, telemetry_chart):
         mo.md("### 📡 Sensor Settings (Telemetry)"),
         telemetry_chart
     ])
+    return
+
+
+@app.cell
+def _(df_reg, mo, pd, plt):
+    if df_reg.empty:
+        reg_plots = mo.md("No temporal registration data loaded yet. Run `inv temporal-registration` first.")
+    else:
+        # Create trajectories plot of dx and dy for different objectives
+        _fig, (_ax1, _ax2, _ax3) = plt.subplots(3, 1, figsize=(14, 12), sharex=True)
+
+        objectives = df_reg['objective_name'].unique()
+        colors = ['#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd']
+
+        pivot_dx = df_reg.pivot(index='start_time_n', columns='objective_name', values='dx')
+        pivot_dy = df_reg.pivot(index='start_time_n', columns='objective_name', values='dy')
+
+        # Plot dx trajectories
+        for i, obj in enumerate(objectives):
+            subset = df_reg[df_reg['objective_name'] == obj]
+            _ax1.plot(subset['date'], subset['dx'], label=obj, color=colors[i % len(colors)], alpha=0.7)
+        _ax1.set_ylabel("dx (pixels)")
+        _ax1.set_title("X Alignment Offsets (dx) by Objective")
+        _ax1.legend(loc="upper left")
+        _ax1.grid(True, alpha=0.3)
+
+        # Plot dy trajectories
+        for i, obj in enumerate(objectives):
+            subset = df_reg[df_reg['objective_name'] == obj]
+            _ax2.plot(subset['date'], subset['dy'], label=obj, color=colors[i % len(colors)], alpha=0.7)
+        _ax2.set_ylabel("dy (pixels)")
+        _ax2.set_title("Y Alignment Offsets (dy) by Objective")
+        _ax2.legend(loc="upper left")
+        _ax2.grid(True, alpha=0.3)
+
+        # Plot std dev of dx and dy (disagreement between objectives)
+        dx_std = pivot_dx.std(axis=1)
+        dy_std = pivot_dy.std(axis=1)
+
+        _ax3.plot(pd.to_datetime(dx_std.index), dx_std, label="Std(dx) between objectives", color='#d62728', alpha=0.7)
+        _ax3.plot(pd.to_datetime(dy_std.index), dy_std, label="Std(dy) between objectives", color='#e377c2', alpha=0.7)
+        _ax3.set_ylabel("Disagreement (pixels)")
+        _ax3.set_xlabel("Observation Date")
+        _ax3.set_title("Objective Function Disagreement (Standard Deviation)")
+        _ax3.legend(loc="upper left")
+        _ax3.grid(True, alpha=0.3)
+
+        plt.tight_layout()
+        reg_plots = mo.as_html(_fig)
+        plt.close()
     return
 
 

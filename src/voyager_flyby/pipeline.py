@@ -517,3 +517,279 @@ def export_cog_centered_images():
                       fill=config.ANNOTATE_TEXT_COLOR, font=prop_font)
 
         new_img.save(export_path, format="JPEG")
+
+
+def estimate_temporal_registration():
+    """Stage: Run temporal registration over consecutive frame pairs."""
+    from voyager_flyby import cache, filters, config
+    from voyager_flyby.temporal_registration import estimate_best_offset_for_pair, estimate_all_offsets_for_pair
+    import os
+    import pickle
+    import numpy as np
+    from tqdm import tqdm
+    
+    # Ensure schema is synchronized
+    cache.init_cache()
+    
+    # Get ordered target images that have pickle paths
+    where_clause = f"{filters.VALID_IMAGE_WITH_PICKLE_SQL}"
+    records = cache.get_images(where_clause, order_by="ORDER BY m.start_time ASC")
+    
+    if len(records) < 2:
+        print("Not enough images to perform temporal registration.")
+        return
+        
+    print(f"\n[Temporal Registration] Processing {len(records) - 1} consecutive image pairs...")
+    
+    objectives = [
+        "zscore_intensity",
+        "gradient_magnitude",
+        "signed_gradient",
+        "soft_threshold_mask",
+        "softmax_objectness"
+    ]
+    
+    # Fetch all existing entries in memory to avoid query overhead
+    conn = cache.get_db_connection()
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SELECT frame_n_id, frame_n_plus_1_id, objective_name FROM temporal_registration")
+        rows = cursor.fetchall()
+        completed = {(r[0], r[1], r[2]) for r in rows}
+    except Exception as e:
+        print(f"Warning: Could not fetch existing temporal registrations: {e}")
+        completed = set()
+    finally:
+        conn.close()
+        
+    batch_results = []
+    
+    # Cache to avoid reloading the same pickle sequentially
+    cached_pkl_path = None
+    cached_img_arr = None
+    
+    for i in tqdm(range(len(records) - 1), desc="Registering pairs"):
+        ref_row = records[i]
+        mov_row = records[i + 1]
+        
+        ref_id = ref_row["img_member"]
+        mov_id = mov_row["img_member"]
+        
+        ref_pkl = ref_row["pickle_path"]
+        mov_pkl = mov_row["pickle_path"]
+        
+        if not ref_pkl or not os.path.exists(ref_pkl) or not mov_pkl or not os.path.exists(mov_pkl):
+            # Invalidate cache if there's a missing file gap
+            cached_pkl_path = None
+            cached_img_arr = None
+            continue
+            
+        all_computed = all((ref_id, mov_id, obj) in completed for obj in objectives)
+        if all_computed:
+            # Still update cache so if we resume processing we don't reload
+            if mov_pkl == cached_pkl_path:
+                pass
+            else:
+                try:
+                    with open(mov_pkl, "rb") as f:
+                        cached_img_arr = pickle.load(f)
+                    cached_pkl_path = mov_pkl
+                except:
+                    cached_pkl_path = None
+                    cached_img_arr = None
+            continue
+            
+        # Load ref image
+        if ref_pkl == cached_pkl_path and cached_img_arr is not None:
+            ref_img = cached_img_arr
+        else:
+            try:
+                with open(ref_pkl, "rb") as f:
+                    ref_img = pickle.load(f)
+            except Exception as e:
+                print(f"Error loading ref image data for pair {ref_id} -> {mov_id}: {e}")
+                cached_pkl_path = None
+                cached_img_arr = None
+                continue
+                
+        # Load mov image
+        try:
+            with open(mov_pkl, "rb") as f:
+                mov_img = pickle.load(f)
+        except Exception as e:
+            print(f"Error loading mov image data for pair {ref_id} -> {mov_id}: {e}")
+            cached_pkl_path = None
+            cached_img_arr = None
+            continue
+            
+        # Update cache with mov image
+        cached_pkl_path = mov_pkl
+        cached_img_arr = mov_img
+        
+        cx_ref, cy_ref = ref_row["cog_x"], ref_row["cog_y"]
+        cx_mov, cy_mov = mov_row["cog_x"], mov_row["cog_y"]
+        
+        objectives_to_run = [obj for obj in objectives if (ref_id, mov_id, obj) not in completed]
+        if objectives_to_run:
+            try:
+                offsets = estimate_all_offsets_for_pair(
+                    ref_img, mov_img,
+                    cx_ref, cy_ref,
+                    cx_mov, cy_mov,
+                    objectives_to_run,
+                    config
+                )
+                for obj, res in offsets.items():
+                    res.update({
+                        "frame_n_id": ref_id,
+                        "frame_n_plus_1_id": mov_id,
+                        "objective_name": obj,
+                        "search_radius_x": getattr(config, "TEMPORAL_MATCH_SEARCH_RADIUS_X", 200),
+                        "search_radius_y": getattr(config, "TEMPORAL_MATCH_SEARCH_RADIUS_Y", 200),
+                        "use_center_of_gravity_prior": int(getattr(config, "USE_CENTER_OF_GRAVITY_PRIOR", True))
+                    })
+                    batch_results.append(res)
+            except Exception as e:
+                print(f"Failed to match {ref_id} -> {mov_id} for objectives {objectives_to_run}: {e}")
+                
+        if len(batch_results) >= 50:
+            cache.store_temporal_registration_results(batch_results)
+            batch_results.clear()
+            
+    if batch_results:
+        cache.store_temporal_registration_results(batch_results)
+        batch_results.clear()
+        
+    print("[Temporal Registration] Complete.")
+
+
+def export_temporal_stabilized_images(objective_name: str):
+    """Export temporally stabilized images for a given objective function, annotated with frame number."""
+    from voyager_flyby import config, filters
+    from PIL import ImageFont, ImageDraw, Image
+    import pickle
+    
+    output_dir = cache.DB_PATH.parent / f"temporal_stabilized_images_{objective_name}"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    print(f"\n[Temporal Export: {objective_name}] Writing images to {output_dir}...")
+    
+    def _load_font(path, size):
+        try:
+            return ImageFont.truetype(path, size)
+        except IOError:
+            return None
+
+    prop_font = (
+        _load_font("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 60)
+        or _load_font("arial.ttf", 60)
+        or ImageFont.load_default()
+    )
+    
+    # Get ordered target images that have pickle paths
+    where_clause = f"{filters.VALID_IMAGE_WITH_PICKLE_SQL}"
+    records = cache.get_images(where_clause, order_by="ORDER BY m.start_time ASC")
+    
+    if not records:
+        print("No images found to export.")
+        return
+        
+    # Load offsets from database
+    conn = cache.get_db_connection()
+    try:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT frame_n_id, frame_n_plus_1_id, dx, dy FROM temporal_registration WHERE objective_name = ?",
+            (objective_name,)
+        )
+        rows = cursor.fetchall()
+        offsets = {(r[0], r[1]): (r[2], r[3]) for r in rows}
+    except Exception as e:
+        print(f"Error loading temporal offsets: {e}")
+        offsets = {}
+    finally:
+        conn.close()
+
+    # Track computed centers
+    centers = {}
+    
+    # First frame center setup
+    first_id = records[0]["img_member"]
+    cx = records[0]["cog_x"]
+    cy = records[0]["cog_y"]
+    if cx is None or cx < 0 or cy is None or cy < 0:
+        cx, cy = 500.0, 500.0
+    centers[first_id] = (cx, cy)
+    
+    # Compute absolute alignment centers sequentially
+    for i in range(1, len(records)):
+        ref_id = records[i - 1]["img_member"]
+        mov_id = records[i]["img_member"]
+        prev_cx, prev_cy = centers[ref_id]
+        
+        offset = offsets.get((ref_id, mov_id))
+        if offset is not None:
+            dx, dy = offset
+            cx = prev_cx - dx
+            cy = prev_cy - dy
+        else:
+            # Fallback to COG if registration is missing
+            cog_x = records[i]["cog_x"]
+            cog_y = records[i]["cog_y"]
+            if cog_x is not None and cog_x >= 0 and cog_y is not None and cog_y >= 0:
+                cx, cy = cog_x, cog_y
+            else:
+                cx, cy = prev_cx, prev_cy
+        centers[mov_id] = (cx, cy)
+
+    # Export images
+    for index, row in enumerate(tqdm(records, desc=f"Exporting {objective_name}")):
+        export_path = output_dir / f"frame_{index:05d}.jpg"
+        if export_path.exists():
+            continue
+            
+        pkl_path = row["pickle_path"]
+        if not pkl_path or not os.path.exists(pkl_path):
+            continue
+            
+        try:
+            with open(pkl_path, "rb") as f:
+                arr = pickle.load(f)
+        except Exception as e:
+            print(f"Error loading image pickle: {e}")
+            continue
+            
+        # Adjust contrast
+        sample = arr[::10, ::10]
+        p1, p99 = np.percentile(sample, (1, 99))
+        if p99 > p1:
+            arr_adj = np.clip(arr, p1, p99)
+            arr_adj = (arr_adj - p1) / (p99 - p1) * 255.0
+        else:
+            arr_adj = arr.copy()
+            
+        img = Image.fromarray(arr_adj.astype(np.uint8)).convert("RGB")
+        W, H = img.size
+        new_W = W + getattr(config, "EXPORT_PADDING_PX", 400)
+        new_H = H + getattr(config, "EXPORT_PADDING_PX", 400)
+        
+        cx, cy = centers[row["img_member"]]
+        cx, cy = int(round(cx)), int(round(cy))
+        
+        offset_x = new_W // 2 - cx
+        offset_y = new_H // 2 - cy
+        
+        new_img = Image.new("RGB", (new_W, new_H), color=(0, 0, 0))
+        new_img.paste(img, (offset_x, offset_y))
+        
+        # Add annotations
+        draw = ImageDraw.Draw(new_img)
+        draw.text(getattr(config, "ANNOTATE_TEXT_POSITION", (50, 50)), f"{index:05d}", fill=getattr(config, "ANNOTATE_TEXT_COLOR", (255, 255, 255)), font=prop_font)
+        
+        obs_date = _parse_pvl_date(row["start_time"])
+        if obs_date is not None:
+            draw.text(getattr(config, "ANNOTATE_DATE_POSITION", (50, 950)), obs_date.strftime("%Y-%m-%d %H:%M:%S"),
+                      fill=getattr(config, "ANNOTATE_TEXT_COLOR", (255, 255, 255)), font=prop_font)
+                      
+        new_img.save(export_path, format="JPEG")
+
+
