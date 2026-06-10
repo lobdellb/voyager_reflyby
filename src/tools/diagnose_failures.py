@@ -33,7 +33,8 @@ def estimate_temporal_registration_2step(recompute=False):
         "gradient_magnitude",
         "signed_gradient",
         "soft_threshold_mask",
-        "softmax_objectness"
+        "softmax_objectness",
+        "stacked_fusion"
     ]
     
     # Fetch all existing entries in memory to avoid query overhead
@@ -145,7 +146,8 @@ def estimate_temporal_registration_backward(recompute=False):
         "gradient_magnitude",
         "signed_gradient",
         "soft_threshold_mask",
-        "softmax_objectness"
+        "softmax_objectness",
+        "stacked_fusion"
     ]
     
     # Fetch all existing entries in memory
@@ -362,7 +364,8 @@ def compute_diagnostics():
         "gradient_magnitude",
         "signed_gradient",
         "soft_threshold_mask",
-        "softmax_objectness"
+        "softmax_objectness",
+        "stacked_fusion"
     ]
     
     print("\n" + "=" * 125)

@@ -128,7 +128,8 @@ def export_temporal(c, objective=None):
         "gradient_magnitude",
         "signed_gradient",
         "soft_threshold_mask",
-        "softmax_objectness"
+        "softmax_objectness",
+        "stacked_fusion"
     ]
     if objective:
         if objective not in objectives:
@@ -155,7 +156,8 @@ def make_video_temporal(c, objective="signed_gradient", fps=25):
         f"ffmpeg -y -framerate {fps} "
         f"-i {image_dir}/frame_%05d.jpg "
         f"-c:v libx264 -crf 17 -pix_fmt yuv420p "
-        f"{output_filename}"
+        f"{output_filename}",
+        in_stream=False
     )
     print(f"\nVideo successfully rendered to {output_filename}")
 
@@ -164,6 +166,6 @@ def make_video_temporal(c, objective="signed_gradient", fps=25):
 def diagnose_failures(c, recompute=False):
     """Run registration failure detection and output diagnostics."""
     recompute_flag = " --recompute" if recompute else ""
-    c.run(f"PYTHONPATH=src /usr/bin/python3 src/tools/diagnose_failures.py{recompute_flag}")
+    c.run(f"PYTHONPATH=src:.venv/lib/python3.12/site-packages /usr/bin/python3 src/tools/diagnose_failures.py{recompute_flag}", in_stream=False)
 
 

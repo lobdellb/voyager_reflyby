@@ -199,6 +199,16 @@ def should_skip_ingest(source_path: str) -> bool:
 
     from voyager_flyby import config
     total_count = cache.get_processed_images_count()
+    
+    if not os.path.exists(source_path):
+        print(f"  - Source path {source_path} does not exist.")
+        if total_count > config.INGESTION_MIN_DB_SIZE:
+            print(f"  - DB is sufficiently populated ({total_count} images). Skipping ingestion.")
+            return True
+        else:
+            print(f"  - DB too small ({total_count} images) and no source files found to ingest.")
+            return False
+
     if total_count <= config.INGESTION_MIN_DB_SIZE:
         print(f"  - DB too small ({total_count} <= {config.INGESTION_MIN_DB_SIZE}).")
         return False
@@ -546,7 +556,8 @@ def estimate_temporal_registration():
         "gradient_magnitude",
         "signed_gradient",
         "soft_threshold_mask",
-        "softmax_objectness"
+        "softmax_objectness",
+        "stacked_fusion"
     ]
     
     # Fetch all existing entries in memory to avoid query overhead

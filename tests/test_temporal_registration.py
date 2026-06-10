@@ -101,7 +101,7 @@ def test_offset_recovery():
         
     # We expect translation offsets:
     # dx = 3, dy = -5 (to shift mov back to ref)
-    for obj in ["zscore_intensity", "gradient_magnitude", "signed_gradient", "soft_threshold_mask", "softmax_objectness"]:
+    for obj in ["zscore_intensity", "gradient_magnitude", "signed_gradient", "soft_threshold_mask", "softmax_objectness", "stacked_fusion"]:
         res = estimate_best_offset_for_pair(
             ref_img, mov_img,
             cx_ref=50.0, cy_ref=50.0,

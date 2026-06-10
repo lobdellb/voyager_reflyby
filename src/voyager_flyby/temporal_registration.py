@@ -187,6 +187,19 @@ def estimate_best_offset_for_pair(
         mov_repr = build_softmax_objectness(mov_clean)
         score_map = cv2.matchTemplate(mov_repr, ref_repr, cv2.TM_CCOEFF_NORMED)
         
+    elif objective_name == "stacked_fusion":
+        ref_repr_z = build_zscore_intensity(ref_clean)
+        mov_repr_z = build_zscore_intensity(mov_clean)
+        score_map_z = cv2.matchTemplate(mov_repr_z, ref_repr_z, cv2.TM_CCOEFF_NORMED)
+        
+        ref_repr_g = build_signed_gradient(ref_clean)
+        mov_repr_g = build_signed_gradient(mov_clean)
+        res_x = cv2.matchTemplate(mov_repr_g[..., 0], ref_repr_g[..., 0], cv2.TM_CCOEFF_NORMED)
+        res_y = cv2.matchTemplate(mov_repr_g[..., 1], ref_repr_g[..., 1], cv2.TM_CCOEFF_NORMED)
+        score_map_g = (res_x + res_y) / 2.0
+        
+        score_map = (score_map_z + score_map_g) / 2.0
+        
     else:
         raise ValueError(f"Unknown objective name: {objective_name}")
         
@@ -293,38 +306,46 @@ def estimate_all_offsets_for_pair(
     roi_bounds = f"ref:[{ymin_ref}:{ymax_ref},{xmin_ref}:{xmax_ref}],mov:[{ymin_mov}:{ymax_mov},{xmin_mov}:{xmax_mov}]"
     
     results = {}
-    
-    for objective_name in objectives_to_run:
-        # Generate objective representations and compute matching maps
-        if objective_name == "zscore_intensity":
+    computed_maps = {}
+
+    def get_score_map(obj_name):
+        if obj_name in computed_maps:
+            return computed_maps[obj_name]
+
+        if obj_name == "zscore_intensity":
             ref_repr = build_zscore_intensity(ref_clean)
             mov_repr = build_zscore_intensity(mov_clean)
             score_map = cv2.matchTemplate(mov_repr, ref_repr, cv2.TM_CCOEFF_NORMED)
-            
-        elif objective_name == "gradient_magnitude":
+        elif obj_name == "gradient_magnitude":
             ref_repr = build_gradient_magnitude(ref_clean)
             mov_repr = build_gradient_magnitude(mov_clean)
             score_map = cv2.matchTemplate(mov_repr, ref_repr, cv2.TM_CCOEFF_NORMED)
-            
-        elif objective_name == "signed_gradient":
+        elif obj_name == "signed_gradient":
             ref_repr = build_signed_gradient(ref_clean)
             mov_repr = build_signed_gradient(mov_clean)
             res_x = cv2.matchTemplate(mov_repr[..., 0], ref_repr[..., 0], cv2.TM_CCOEFF_NORMED)
             res_y = cv2.matchTemplate(mov_repr[..., 1], ref_repr[..., 1], cv2.TM_CCOEFF_NORMED)
             score_map = (res_x + res_y) / 2.0
-            
-        elif objective_name == "soft_threshold_mask":
+        elif obj_name == "soft_threshold_mask":
             ref_repr = build_soft_threshold_mask(ref_clean, config)
             mov_repr = build_soft_threshold_mask(mov_clean, config)
             score_map = cv2.matchTemplate(mov_repr, ref_repr, cv2.TM_CCOEFF_NORMED)
-            
-        elif objective_name == "softmax_objectness":
+        elif obj_name == "softmax_objectness":
             ref_repr = build_softmax_objectness(ref_clean)
             mov_repr = build_softmax_objectness(mov_clean)
             score_map = cv2.matchTemplate(mov_repr, ref_repr, cv2.TM_CCOEFF_NORMED)
-            
+        elif obj_name == "stacked_fusion":
+            score_map_z = get_score_map("zscore_intensity")
+            score_map_g = get_score_map("signed_gradient")
+            score_map = (score_map_z + score_map_g) / 2.0
         else:
-            raise ValueError(f"Unknown objective name: {objective_name}")
+            raise ValueError(f"Unknown objective name: {obj_name}")
+
+        computed_maps[obj_name] = score_map
+        return score_map
+
+    for objective_name in objectives_to_run:
+        score_map = get_score_map(objective_name)
             
         # Find the peak translation
         _, max_val, _, max_loc = cv2.minMaxLoc(score_map)

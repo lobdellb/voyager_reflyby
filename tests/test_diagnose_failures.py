@@ -87,6 +87,28 @@ def test_compute_diagnostics_math(tmp_path):
             VALUES ('img_001', 'img_002', 'zscore_intensity', 3, 4)
         """)
         
+        # Case 1b: Perfectly consistent alignment for stacked_fusion
+        conn.execute("""
+            INSERT INTO temporal_registration (frame_n_id, frame_n_plus_1_id, objective_name, dx, dy)
+            VALUES ('img_000', 'img_001', 'stacked_fusion', -2, -3)
+        """)
+        conn.execute("""
+            INSERT INTO temporal_registration (frame_n_id, frame_n_plus_1_id, objective_name, dx, dy)
+            VALUES ('img_001', 'img_002', 'stacked_fusion', -3, -4)
+        """)
+        conn.execute("""
+            INSERT INTO temporal_registration_2step (frame_n_id, frame_n_plus_2_id, objective_name, dx, dy)
+            VALUES ('img_000', 'img_002', 'stacked_fusion', -5, -7)
+        """)
+        conn.execute("""
+            INSERT INTO temporal_registration_backward (frame_n_id, frame_n_plus_1_id, objective_name, dx, dy)
+            VALUES ('img_000', 'img_001', 'stacked_fusion', 2, 3)
+        """)
+        conn.execute("""
+            INSERT INTO temporal_registration_backward (frame_n_id, frame_n_plus_1_id, objective_name, dx, dy)
+            VALUES ('img_001', 'img_002', 'stacked_fusion', 3, 4)
+        """)
+        
         # Case 2: Inconsistent alignment for gradient_magnitude
         # Forward: dx = 20, dy = -3 (cog error = 22 > 10) -> COG Failure!
         # 2-step: dx = 10, dy = 10 (loop error = 18.38 > 1.5) -> Loop Failure!
@@ -123,6 +145,12 @@ def test_compute_diagnostics_math(tmp_path):
         assert summary["zscore_intensity"]["loop_failures"] == 0
         assert summary["zscore_intensity"]["fb_failures"] == 0
         assert summary["zscore_intensity"]["unique_failures"] == 0
+        
+        # Verify Case 1b (stacked_fusion): 0 failures
+        assert summary["stacked_fusion"]["cog_failures"] == 0
+        assert summary["stacked_fusion"]["loop_failures"] == 0
+        assert summary["stacked_fusion"]["fb_failures"] == 0
+        assert summary["stacked_fusion"]["unique_failures"] == 0
         
         # Verify Case 2 (gradient_magnitude): failures detected
         assert summary["gradient_magnitude"]["cog_failures"] == 1
