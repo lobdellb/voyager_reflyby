@@ -278,3 +278,119 @@ def clear_temporal_registration():
     finally:
         conn.close()
 
+
+def store_temporal_registration_2step_results(results: list[dict]):
+    """Bulk inserts/updates temporal registration 2step records into database."""
+    if not results:
+        return
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    
+    query = """
+        INSERT OR REPLACE INTO temporal_registration_2step (
+            frame_n_id, frame_n_plus_2_id, objective_name, dx, dy, score,
+            second_best_score, score_gap, is_best_on_search_boundary,
+            search_radius_x, search_radius_y, use_center_of_gravity_prior,
+            roi_bounds, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """
+    
+    from datetime import datetime
+    now_str = datetime.utcnow().isoformat()
+    
+    tuples = [
+        (
+            r["frame_n_id"],
+            r["frame_n_plus_2_id"],
+            r["objective_name"],
+            r["dx"],
+            r["dy"],
+            r["score"],
+            r["second_best_score"],
+            r["score_gap"],
+            r["is_best_on_search_boundary"],
+            r["search_radius_x"],
+            r["search_radius_y"],
+            r["use_center_of_gravity_prior"],
+            r["roi_bounds"],
+            r.get("created_at", now_str)
+        )
+        for r in results
+    ]
+    
+    try:
+        cursor.executemany(query, tuples)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def clear_temporal_registration_2step():
+    """Truncates/clears all records in temporal_registration_2step."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute("DELETE FROM temporal_registration_2step")
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def store_temporal_registration_backward_results(results: list[dict]):
+    """Bulk inserts/updates temporal registration backward records into database."""
+    if not results:
+        return
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    
+    query = """
+        INSERT OR REPLACE INTO temporal_registration_backward (
+            frame_n_id, frame_n_plus_1_id, objective_name, dx, dy, score,
+            second_best_score, score_gap, is_best_on_search_boundary,
+            search_radius_x, search_radius_y, use_center_of_gravity_prior,
+            roi_bounds, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """
+    
+    from datetime import datetime
+    now_str = datetime.utcnow().isoformat()
+    
+    tuples = [
+        (
+            r["frame_n_id"],
+            r["frame_n_plus_1_id"],
+            r["objective_name"],
+            r["dx"],
+            r["dy"],
+            r["score"],
+            r["second_best_score"],
+            r["score_gap"],
+            r["is_best_on_search_boundary"],
+            r["search_radius_x"],
+            r["search_radius_y"],
+            r["use_center_of_gravity_prior"],
+            r["roi_bounds"],
+            r.get("created_at", now_str)
+        )
+        for r in results
+    ]
+    
+    try:
+        cursor.executemany(query, tuples)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def clear_temporal_registration_backward():
+    """Truncates/clears all records in temporal_registration_backward."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute("DELETE FROM temporal_registration_backward")
+        conn.commit()
+    finally:
+        conn.close()
+
+
+

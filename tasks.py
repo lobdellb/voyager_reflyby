@@ -159,3 +159,11 @@ def make_video_temporal(c, objective="signed_gradient", fps=25):
     )
     print(f"\nVideo successfully rendered to {output_filename}")
 
+
+@task(name="diagnose-failures", help={"recompute": "Recompute 2-step registration cache"})
+def diagnose_failures(c, recompute=False):
+    """Run registration failure detection and output diagnostics."""
+    recompute_flag = " --recompute" if recompute else ""
+    c.run(f"PYTHONPATH=src /usr/bin/python3 src/tools/diagnose_failures.py{recompute_flag}")
+
+

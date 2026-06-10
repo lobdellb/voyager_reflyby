@@ -6,6 +6,8 @@ import marimo
 import src.analysis.diagnostics_dashboard as dd
 import src.analysis.temporal_registration_analysis as tra
 
+import src.analysis.registration_failure_dashboard as rfd
+
 def test_dashboard_imports_and_app():
     # Verify that the dashboard modules import successfully
     # and have valid marimo App instances.
@@ -14,6 +16,56 @@ def test_dashboard_imports_and_app():
     
     assert hasattr(tra, "app")
     assert isinstance(tra.app, marimo.App)
+
+    assert hasattr(rfd, "app")
+    assert isinstance(rfd.app, marimo.App)
+
+def test_dashboard_filtering_logic():
+    # Construct a mock DataFrame representing processed_df
+    df = pd.DataFrame([
+        {"objective_name": "signed_gradient", "loop_error": 0.5, "fb_error": 0.2},  # Pass both
+        {"objective_name": "signed_gradient", "loop_error": 2.0, "fb_error": 0.2},  # Fail loop only
+        {"objective_name": "signed_gradient", "loop_error": 0.5, "fb_error": 1.5},  # Fail FB only
+        {"objective_name": "signed_gradient", "loop_error": 2.5, "fb_error": 1.8},  # Fail both
+        {"objective_name": "other_objective", "loop_error": 2.5, "fb_error": 1.8},  # Different objective
+    ])
+    
+    # Helper to mimic the filtering logic in cell 237 of registration_failure_dashboard.py
+    def apply_filter(df_in, obj_val, filter_val):
+        df_obj = df_in[df_in["objective_name"] == obj_val].reset_index(drop=True)
+        if filter_val == "Loop Failures (>1.5px)":
+            return df_obj[df_obj["loop_error"] > 1.5].reset_index(drop=True)
+        elif filter_val == "FB Failures (>1px)":
+            return df_obj[df_obj["fb_error"] > 1.0].reset_index(drop=True)
+        elif filter_val == "Both Loop & FB":
+            return df_obj[(df_obj["loop_error"] > 1.5) & (df_obj["fb_error"] > 1.0)].reset_index(drop=True)
+        elif filter_val == "Any Failure (Loop or FB)":
+            return df_obj[(df_obj["loop_error"] > 1.5) | (df_obj["fb_error"] > 1.0)].reset_index(drop=True)
+        else:
+            return df_obj
+
+    # Test Loop Failures only filter
+    res = apply_filter(df, "signed_gradient", "Loop Failures (>1.5px)")
+    assert len(res) == 2
+    assert all(res["loop_error"] > 1.5)
+
+    # Test FB Failures only filter
+    res = apply_filter(df, "signed_gradient", "FB Failures (>1px)")
+    assert len(res) == 2
+    assert all(res["fb_error"] > 1.0)
+
+    # Test Both Loop & FB filter
+    res = apply_filter(df, "signed_gradient", "Both Loop & FB")
+    assert len(res) == 1
+    assert res.loc[0, "loop_error"] == 2.5 and res.loc[0, "fb_error"] == 1.8
+
+    # Test Any Failure filter
+    res = apply_filter(df, "signed_gradient", "Any Failure (Loop or FB)")
+    assert len(res) == 3
+
+    # Test Show All Pairs filter
+    res = apply_filter(df, "signed_gradient", "Show All Pairs")
+    assert len(res) == 4
 
 def test_dashboard_schema_queries(tmp_path):
     # Set up a mock database to test queries

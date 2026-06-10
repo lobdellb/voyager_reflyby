@@ -95,10 +95,30 @@ TEMPORAL_REGISTRATION_COLUMNS = {
     "created_at": "TEXT"
 }
 
+TEMPORAL_REGISTRATION_2STEP_COLUMNS = {
+    "id": "INTEGER PRIMARY KEY AUTOINCREMENT",
+    "frame_n_id": "TEXT",
+    "frame_n_plus_2_id": "TEXT",
+    "objective_name": "TEXT",
+    "dx": "INTEGER",
+    "dy": "INTEGER",
+    "score": "REAL",
+    "second_best_score": "REAL",
+    "score_gap": "REAL",
+    "is_best_on_search_boundary": "INTEGER",
+    "search_radius_x": "INTEGER",
+    "search_radius_y": "INTEGER",
+    "use_center_of_gravity_prior": "INTEGER",
+    "roi_bounds": "TEXT",
+    "created_at": "TEXT"
+}
+
 TABLES = {
     "image_metadata": IMAGE_METADATA_COLUMNS,
     "image_analysis": IMAGE_ANALYSIS_COLUMNS,
     "temporal_registration": TEMPORAL_REGISTRATION_COLUMNS,
+    "temporal_registration_2step": TEMPORAL_REGISTRATION_2STEP_COLUMNS,
+    "temporal_registration_backward": TEMPORAL_REGISTRATION_COLUMNS,
 }
 
 # Tables that should be dropped if they exist (removed from the schema).
