@@ -129,7 +129,8 @@ def export_temporal(c, objective=None):
         "signed_gradient",
         "soft_threshold_mask",
         "softmax_objectness",
-        "stacked_fusion"
+        "stacked_fusion",
+        "stacked_fusion_v2"
     ]
     if objective:
         if objective not in objectives:

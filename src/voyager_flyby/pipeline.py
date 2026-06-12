@@ -557,7 +557,8 @@ def estimate_temporal_registration():
         "signed_gradient",
         "soft_threshold_mask",
         "softmax_objectness",
-        "stacked_fusion"
+        "stacked_fusion",
+        "stacked_fusion_v2"
     ]
     
     # Fetch all existing entries in memory to avoid query overhead

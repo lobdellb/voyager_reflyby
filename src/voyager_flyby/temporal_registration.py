@@ -200,6 +200,23 @@ def estimate_best_offset_for_pair(
         
         score_map = (score_map_z + score_map_g) / 2.0
         
+    elif objective_name == "stacked_fusion_v2":
+        ref_repr_z = build_zscore_intensity(ref_clean)
+        mov_repr_z = build_zscore_intensity(mov_clean)
+        score_map_z = cv2.matchTemplate(mov_repr_z, ref_repr_z, cv2.TM_CCOEFF_NORMED)
+        
+        ref_repr_g = build_signed_gradient(ref_clean)
+        mov_repr_g = build_signed_gradient(mov_clean)
+        res_x = cv2.matchTemplate(mov_repr_g[..., 0], ref_repr_g[..., 0], cv2.TM_CCOEFF_NORMED)
+        res_y = cv2.matchTemplate(mov_repr_g[..., 1], ref_repr_g[..., 1], cv2.TM_CCOEFF_NORMED)
+        score_map_g = (res_x + res_y) / 2.0
+        
+        ref_repr_m = build_gradient_magnitude(ref_clean)
+        mov_repr_m = build_gradient_magnitude(mov_clean)
+        score_map_m = cv2.matchTemplate(mov_repr_m, ref_repr_m, cv2.TM_CCOEFF_NORMED)
+        
+        score_map = (score_map_z + score_map_g + score_map_m) / 3.0
+        
     else:
         raise ValueError(f"Unknown objective name: {objective_name}")
         
@@ -338,6 +355,11 @@ def estimate_all_offsets_for_pair(
             score_map_z = get_score_map("zscore_intensity")
             score_map_g = get_score_map("signed_gradient")
             score_map = (score_map_z + score_map_g) / 2.0
+        elif obj_name == "stacked_fusion_v2":
+            score_map_z = get_score_map("zscore_intensity")
+            score_map_g = get_score_map("signed_gradient")
+            score_map_m = get_score_map("gradient_magnitude")
+            score_map = (score_map_z + score_map_g + score_map_m) / 3.0
         else:
             raise ValueError(f"Unknown objective name: {obj_name}")
 
