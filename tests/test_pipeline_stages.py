@@ -134,3 +134,70 @@ def test_analyze_target_images_centering_no_circle(mock_update, mock_get_unproc,
         saturn_center_x=-1.0, saturn_center_y=-1.0, saturn_radius=-1.0,
         dirty_centering=0,
     )
+
+
+@patch("voyager_flyby.pipeline.cache.get_images")
+@patch("voyager_flyby.pipeline.cache.get_db_connection")
+@patch("voyager_flyby.pipeline.cache.update_image_analysis_fields")
+def test_compute_spring_stabilization(mock_update, mock_get_conn, mock_get_images):
+    from voyager_flyby import config
+    config.SPRING_STABILIZATION_OBJECTIVE = "mock_obj"
+    config.SPRING_K = 0.5
+    config.SPRING_MAX_STEP_SIZE = 10.0
+    config.SPRING_DISCONTINUITY_THRESHOLD = 60.0
+    
+    mock_get_images.return_value = [
+        {"img_member": "frame0", "cog_x": 500.0, "cog_y": 500.0, "start_time": "1980-08-23 12:43:00"},
+        {"img_member": "frame1", "cog_x": 502.0, "cog_y": 498.0, "start_time": "1980-08-23 12:43:30"},
+        {"img_member": "frame2", "cog_x": 505.0, "cog_y": 495.0, "start_time": "1980-08-23 12:44:00"},
+    ]
+    
+    mock_conn = MagicMock()
+    mock_cursor = MagicMock()
+    mock_cursor.fetchone.return_value = [0]
+    mock_cursor.fetchall.return_value = [
+        ("frame0", "frame1", 2, -2),
+        ("frame1", "frame2", 1, -3),
+    ]
+    mock_conn.cursor.return_value = mock_cursor
+    mock_get_conn.return_value = mock_conn
+    
+    from voyager_flyby.pipeline import compute_spring_stabilization
+    compute_spring_stabilization(recompute=True)
+    
+    assert mock_update.call_count == 3
+    mock_update.assert_any_call("frame0", spring_center_x=500.0, spring_center_y=500.0, dirty_spring=0)
+    mock_update.assert_any_call("frame1", spring_center_x=500.0, spring_center_y=500.0, dirty_spring=0)
+    mock_update.assert_any_call("frame2", spring_center_x=502.0, spring_center_y=499.0, dirty_spring=0)
+
+
+@patch("voyager_flyby.pipeline.cache.get_images")
+@patch("voyager_flyby.pipeline.cache.get_db_connection")
+@patch("voyager_flyby.pipeline.cache.update_image_analysis_fields")
+def test_compute_spring_stabilization_clamping(mock_update, mock_get_conn, mock_get_images):
+    from voyager_flyby import config
+    config.SPRING_STABILIZATION_OBJECTIVE = "mock_obj"
+    config.SPRING_K = 0.5
+    config.SPRING_MAX_STEP_SIZE = 5.0
+    config.SPRING_DISCONTINUITY_THRESHOLD = 60.0
+    
+    mock_get_images.return_value = [
+        {"img_member": "frame0", "cog_x": 500.0, "cog_y": 500.0, "start_time": "1980-08-23 12:43:00"},
+        {"img_member": "frame1", "cog_x": 550.0, "cog_y": 500.0, "start_time": "1980-08-23 12:43:30"},
+    ]
+    
+    mock_conn = MagicMock()
+    mock_cursor = MagicMock()
+    mock_cursor.fetchone.return_value = [0]
+    mock_cursor.fetchall.return_value = [
+        ("frame0", "frame1", 0, 0),
+    ]
+    mock_conn.cursor.return_value = mock_cursor
+    mock_get_conn.return_value = mock_conn
+    
+    from voyager_flyby.pipeline import compute_spring_stabilization
+    compute_spring_stabilization(recompute=True)
+    
+    mock_update.assert_any_call("frame0", spring_center_x=500.0, spring_center_y=500.0, dirty_spring=0)
+    mock_update.assert_any_call("frame1", spring_center_x=505.0, spring_center_y=500.0, dirty_spring=0)
+

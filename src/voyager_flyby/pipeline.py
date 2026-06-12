@@ -804,3 +804,329 @@ def export_temporal_stabilized_images(objective_name: str):
         new_img.save(export_path, format="JPEG")
 
 
+def compute_spring_stabilization(recompute=False):
+    """Compute spring-stabilized center coordinates for all target images using sequence-based resets."""
+    from voyager_flyby import cache, filters, config
+    cache.init_cache()
+    
+    where_clause = f"{filters.VALID_IMAGE_WITH_PICKLE_SQL}"
+    records = cache.get_images(where_clause, order_by="ORDER BY m.start_time ASC")
+    
+    if not records:
+        print("No target images to perform spring stabilization.")
+        return
+        
+    conn = cache.get_db_connection()
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SELECT COUNT(*) FROM image_analysis WHERE spring_center_x IS NOT NULL AND dirty_spring = 0")
+        computed_count = cursor.fetchone()[0]
+    except Exception:
+        computed_count = 0
+    finally:
+        conn.close()
+        
+    if computed_count == len(records) and not recompute:
+        print("Spring stabilization already computed for all images. Skipping...")
+        return
+        
+    objective = getattr(config, "SPRING_STABILIZATION_OBJECTIVE", "stacked_fusion")
+    k = getattr(config, "SPRING_K", 0.05)
+    max_step = getattr(config, "SPRING_MAX_STEP_SIZE", 15.0)
+    discontinuity_threshold = getattr(config, "SPRING_DISCONTINUITY_THRESHOLD", 1000000.0)
+    
+    print(f"\n[Spring Stabilization] Computing trajectories using objective '{objective}', k={k}, max_step={max_step}...")
+    
+    # Load temporal registration offsets from database
+    conn = cache.get_db_connection()
+    try:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT frame_n_id, frame_n_plus_1_id, dx, dy FROM temporal_registration WHERE objective_name = ?",
+            (objective,)
+        )
+        rows = cursor.fetchall()
+        offsets = {(r[0], r[1]): (r[2], r[3]) for r in rows}
+    except Exception as e:
+        print(f"Error loading temporal offsets: {e}")
+        offsets = {}
+    finally:
+        conn.close()
+        
+    # Sequential spring update
+    # 1. Initialize center of first frame
+    first_row = records[0]
+    first_id = first_row["img_member"]
+    
+    cx = first_row["cog_x"]
+    cy = first_row["cog_y"]
+    if cx is None or cx < 0 or cy is None or cy < 0:
+        cx, cy = 500.0, 500.0
+        
+    spring_centers = {first_id: (cx, cy)}
+    raw_centers = {first_id: (cx, cy)}
+    
+    # Compute sequentially
+    for i in range(1, len(records)):
+        ref_row = records[i - 1]
+        mov_row = records[i]
+        ref_id = ref_row["img_member"]
+        mov_id = mov_row["img_member"]
+        
+        prev_spring_x, prev_spring_y = spring_centers[ref_id]
+        prev_raw_x, prev_raw_y = raw_centers[ref_id]
+        
+        offset = offsets.get((ref_id, mov_id))
+        
+        # Parse times and compute gap
+        t_ref = _parse_pvl_date(ref_row["start_time"])
+        t_mov = _parse_pvl_date(mov_row["start_time"])
+        if t_ref and t_mov:
+            time_gap = abs((t_mov - t_ref).total_seconds())
+        else:
+            time_gap = 999999.0
+            
+        # Determine sequence discontinuity
+        is_discontinuous = (time_gap > discontinuity_threshold) or (offset is None)
+        
+        cog_x = mov_row["cog_x"]
+        cog_y = mov_row["cog_y"]
+        cog_valid = (cog_x is not None and cog_x >= 0 and cog_y is not None and cog_y >= 0)
+        
+        if is_discontinuous:
+            # Reset center tracking to local COG at sequence boundary or registration failure
+            if cog_valid:
+                spring_x = cog_x
+                spring_y = cog_y
+                raw_x = cog_x
+                raw_y = cog_y
+            else:
+                spring_x = prev_spring_x
+                spring_y = prev_spring_y
+                raw_x = prev_raw_x
+                raw_y = prev_raw_y
+        else:
+            # Continuous sequence: apply registration updates
+            dx, dy = offset
+            tentative_x = prev_spring_x - dx
+            tentative_y = prev_spring_y - dy
+            
+            raw_x = prev_raw_x - dx
+            raw_y = prev_raw_y - dy
+            
+            if cog_valid:
+                # Apply spring pull toward COG
+                spring_x = tentative_x + k * (cog_x - tentative_x)
+                spring_y = tentative_y + k * (cog_y - tentative_y)
+            else:
+                spring_x = tentative_x
+                spring_y = tentative_y
+                
+        # Clamp step size to prevent sudden jumps only during continuous sequence tracking
+        # We compute the step relative to the registration prediction (tentative_x, tentative_y)
+        # to ensure we do not clamp the camera/spacecraft motion (dx, dy).
+        if not is_discontinuous:
+            dx_step = spring_x - tentative_x
+            dy_step = spring_y - tentative_y
+            step_len = np.sqrt(dx_step**2 + dy_step**2)
+            if step_len > max_step and step_len > 0:
+                spring_x = tentative_x + (dx_step / step_len) * max_step
+                spring_y = tentative_y + (dy_step / step_len) * max_step
+            
+        spring_centers[mov_id] = (spring_x, spring_y)
+        raw_centers[mov_id] = (raw_x, raw_y)
+
+    # Save to SQLite database
+    print("Saving spring-stabilized center coordinates to database...")
+    for row in tqdm(records, desc="Saving coordinates"):
+        img_id = row["img_member"]
+        sx, sy = spring_centers[img_id]
+        cache.update_image_analysis_fields(
+            img_id,
+            spring_center_x=sx,
+            spring_center_y=sy,
+            dirty_spring=0
+        )
+        
+    print("[Spring Stabilization] Trajectory computation complete.")
+
+
+def export_spring_stabilized_images():
+    """Export spring-stabilized images centering them using spring coordinates, with sequence-based reset alignment."""
+    from voyager_flyby import cache, filters, config
+    from PIL import ImageFont, ImageDraw, Image
+    import pickle
+    import numpy as np
+    import os
+    
+    output_dir = cache.DB_PATH.parent / "spring_stabilized_images"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    print(f"\n[Spring Export] Writing images to {output_dir}...")
+    
+    def _load_font(path, size):
+        try:
+            return ImageFont.truetype(path, size)
+        except IOError:
+            return None
+
+    prop_font = (
+        _load_font("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 60)
+        or _load_font("arial.ttf", 60)
+        or ImageFont.load_default()
+    )
+    
+    # Get ordered target images
+    where_clause = f"{filters.VALID_IMAGE_WITH_PICKLE_SQL}"
+    records = cache.get_images(where_clause, order_by="ORDER BY m.start_time ASC")
+    
+    if not records:
+        print("No target images to export.")
+        return
+        
+    objective = getattr(config, "SPRING_STABILIZATION_OBJECTIVE", "stacked_fusion")
+    discontinuity_threshold = getattr(config, "SPRING_DISCONTINUITY_THRESHOLD", 1000000.0)
+    
+    # Load temporal registration offsets from database
+    conn = cache.get_db_connection()
+    try:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT frame_n_id, frame_n_plus_1_id, dx, dy FROM temporal_registration WHERE objective_name = ?",
+            (objective,)
+        )
+        rows = cursor.fetchall()
+        offsets = {(r[0], r[1]): (r[2], r[3]) for r in rows}
+    except Exception as e:
+        print(f"Error loading temporal offsets: {e}")
+        offsets = {}
+    finally:
+        conn.close()
+        
+    # Reconstruct raw accumulated registration centers for diagnostic visualization
+    raw_centers = {}
+    first_id = records[0]["img_member"]
+    first_cx = records[0]["cog_x"]
+    first_cy = records[0]["cog_y"]
+    if first_cx is None or first_cx < 0 or first_cy is None or first_cy < 0:
+        first_cx, first_cy = 500.0, 500.0
+    raw_centers[first_id] = (first_cx, first_cy)
+    
+    for i in range(1, len(records)):
+        ref_row = records[i - 1]
+        mov_row = records[i]
+        ref_id = ref_row["img_member"]
+        mov_id = mov_row["img_member"]
+        
+        prev_raw_x, prev_raw_y = raw_centers[ref_id]
+        offset = offsets.get((ref_id, mov_id))
+        
+        t_ref = _parse_pvl_date(ref_row["start_time"])
+        t_mov = _parse_pvl_date(mov_row["start_time"])
+        if t_ref and t_mov:
+            time_gap = abs((t_mov - t_ref).total_seconds())
+        else:
+            time_gap = 999999.0
+            
+        is_discontinuous = (time_gap > discontinuity_threshold) or (offset is None)
+        
+        if is_discontinuous:
+            cog_x = mov_row["cog_x"]
+            cog_y = mov_row["cog_y"]
+            if cog_x is not None and cog_x >= 0 and cog_y is not None and cog_y >= 0:
+                raw_x = cog_x
+                raw_y = cog_y
+            else:
+                raw_x = prev_raw_x
+                raw_y = prev_raw_y
+        else:
+            dx, dy = offset
+            raw_x = prev_raw_x - dx
+            raw_y = prev_raw_y - dy
+            
+        raw_centers[mov_id] = (raw_x, raw_y)
+        
+    annotate_diagnostics = getattr(config, "SPRING_ANNOTATE_DIAGNOSTICS", True)
+    
+    # Export images
+    for index, row in enumerate(tqdm(records, desc="Exporting spring images")):
+        export_path = output_dir / f"frame_{index:05d}.jpg"
+        if export_path.exists():
+            continue
+            
+        pkl_path = row["pickle_path"]
+        if not pkl_path or not os.path.exists(pkl_path):
+            continue
+            
+        try:
+            with open(pkl_path, "rb") as f:
+                arr = pickle.load(f)
+        except Exception as e:
+            print(f"Error loading image pickle: {e}")
+            continue
+            
+        # Adjust contrast
+        sample = arr[::10, ::10]
+        p1, p99 = np.percentile(sample, (1, 99))
+        if p99 > p1:
+            arr_adj = np.clip(arr, p1, p99)
+            arr_adj = (arr_adj - p1) / (p99 - p1) * 255.0
+        else:
+            arr_adj = arr.copy()
+            
+        img = Image.fromarray(arr_adj.astype(np.uint8)).convert("RGB")
+        W, H = img.size
+        new_W = W + getattr(config, "EXPORT_PADDING_PX", 400)
+        new_H = H + getattr(config, "EXPORT_PADDING_PX", 400)
+        
+        # Load spring center
+        spring_x = row["spring_center_x"]
+        spring_y = row["spring_center_y"]
+        if spring_x is None or spring_x < 0 or spring_y is None or spring_y < 0:
+            spring_x, spring_y = row["cog_x"], row["cog_y"]
+            if spring_x is None or spring_x < 0 or spring_y is None or spring_y < 0:
+                spring_x, spring_y = 500.0, 500.0
+                
+        cx, cy = int(round(spring_x)), int(round(spring_y))
+        
+        offset_x = new_W // 2 - cx
+        offset_y = new_H // 2 - cy
+        
+        new_img = Image.new("RGB", (new_W, new_H), color=(0, 0, 0))
+        new_img.paste(img, (offset_x, offset_y))
+        
+        draw = ImageDraw.Draw(new_img)
+        draw.text(getattr(config, "ANNOTATE_TEXT_POSITION", (50, 50)), f"{index:05d}", fill=getattr(config, "ANNOTATE_TEXT_COLOR", (255, 255, 255)), font=prop_font)
+        
+        obs_date = _parse_pvl_date(row["start_time"])
+        if obs_date is not None:
+            draw.text(getattr(config, "ANNOTATE_DATE_POSITION", (50, 950)), obs_date.strftime("%Y-%m-%d %H:%M:%S"),
+                      fill=getattr(config, "ANNOTATE_TEXT_COLOR", (255, 255, 255)), font=prop_font)
+                      
+        # Diagnostic overlay drawing
+        if annotate_diagnostics:
+            # Spring Center (green circle & crosshair)
+            spring_canvas_x = new_W // 2
+            spring_canvas_y = new_H // 2
+            draw.ellipse([spring_canvas_x - 12, spring_canvas_y - 12, spring_canvas_x + 12, spring_canvas_y + 12], outline=(0, 255, 0), width=3)
+            draw.line([spring_canvas_x - 25, spring_canvas_y, spring_canvas_x + 25, spring_canvas_y], fill=(0, 255, 0), width=2)
+            draw.line([spring_canvas_x, spring_canvas_y - 25, spring_canvas_x, spring_canvas_y + 25], fill=(0, 255, 0), width=2)
+            
+            # COG Center (red crosshair)
+            cog_x = row["cog_x"]
+            cog_y = row["cog_y"]
+            if cog_x is not None and cog_x >= 0 and cog_y is not None and cog_y >= 0:
+                cog_canvas_x = int(round(cog_x + offset_x))
+                cog_canvas_y = int(round(cog_y + offset_y))
+                draw.line([cog_canvas_x - 15, cog_canvas_y, cog_canvas_x + 15, cog_canvas_y], fill=(255, 0, 0), width=2)
+                draw.line([cog_canvas_x, cog_canvas_y - 15, cog_canvas_x, cog_canvas_y + 15], fill=(255, 0, 0), width=2)
+                
+            # Raw Registration Center (blue crosshair)
+            raw_x, raw_y = raw_centers[row["img_member"]]
+            raw_canvas_x = int(round(raw_x + offset_x))
+            raw_canvas_y = int(round(raw_y + offset_y))
+            draw.line([raw_canvas_x - 15, raw_canvas_y, raw_canvas_x + 15, raw_canvas_y], fill=(0, 100, 255), width=2)
+            draw.line([raw_canvas_x, raw_canvas_y - 15, raw_canvas_x, raw_canvas_y + 15], fill=(0, 100, 255), width=2)
+            
+        new_img.save(export_path, format="JPEG")
+        
+    print("[Spring Export] Image export complete.")

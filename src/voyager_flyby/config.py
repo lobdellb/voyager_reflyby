@@ -46,3 +46,15 @@ USE_CENTER_OF_GRAVITY_PRIOR = True
 SOFT_THRESHOLD_PERCENTILE = 70
 SOFT_THRESHOLD_SOFTNESS_STD_FRACTION = 0.25
 
+# =============================================================================
+# Spring Stabilization
+# =============================================================================
+
+SPRING_STABILIZATION_OBJECTIVE = "stacked_fusion"
+SPRING_K = 0.05
+SPRING_MAX_STEP_SIZE = 15.0
+SPRING_ANNOTATE_DIAGNOSTICS = True
+SPRING_DISCONTINUITY_THRESHOLD = 1000000.0
+
+
+

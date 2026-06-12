@@ -75,6 +75,9 @@ IMAGE_ANALYSIS_COLUMNS = {
     "cog_y": "REAL",
     "cog_std": "REAL",
     "dirty_cog": "INTEGER DEFAULT 0",
+    "spring_center_x": "REAL",
+    "spring_center_y": "REAL",
+    "dirty_spring": "INTEGER DEFAULT 0",
 }
 
 TEMPORAL_REGISTRATION_COLUMNS = {

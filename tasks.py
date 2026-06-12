@@ -166,6 +166,42 @@ def make_video_temporal(c, objective="signed_gradient", fps=25):
 def diagnose_failures(c, recompute=False):
     """Run registration failure detection and output diagnostics."""
     recompute_flag = " --recompute" if recompute else ""
-    c.run(f"PYTHONPATH=src:.venv/lib/python3.12/site-packages /usr/bin/python3 src/tools/diagnose_failures.py{recompute_flag}", in_stream=False)
+    c.run(f"uv run python src/tools/diagnose_failures.py{recompute_flag}", in_stream=False)
+
+
+@task(name="spring-stabilization", pre=[temporal_registration])
+def spring_stabilization_task(c, recompute=False):
+    """Compute spring-stabilized center coordinates for all images."""
+    from voyager_flyby import pipeline
+    pipeline.compute_spring_stabilization(recompute=recompute)
+
+
+@task(name="export-spring", pre=[spring_stabilization_task])
+def export_spring_task(c):
+    """Export spring-stabilized images (annotated by default)."""
+    from voyager_flyby import pipeline
+    pipeline.export_spring_stabilized_images()
+
+
+@task(name="make-video-spring")
+def make_video_spring_task(c, fps=25):
+    """Creates an mp4 from spring-stabilized images."""
+    import datetime
+    image_dir = "data/cache/spring_stabilized_images"
+    if not os.path.isdir(image_dir):
+        print(f"Error: Directory {image_dir} does not exist. Run 'inv export-spring' first.")
+        return
+    timestamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    output_filename = f"saturn_flyby_spring_stabilized_{timestamp}.mp4"
+    print(f"Rendering video from {image_dir} at {fps} FPS to {output_filename}...")
+    c.run(
+        f"ffmpeg -y -framerate {fps} "
+        f"-i {image_dir}/frame_%05d.jpg "
+        f"-c:v libx264 -crf 17 -pix_fmt yuv420p "
+        f"{output_filename}",
+        in_stream=False
+    )
+    print(f"\nVideo successfully rendered to {output_filename}")
+
 
 

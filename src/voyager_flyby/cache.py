@@ -34,7 +34,9 @@ _DEFAULT_SELECT = """
     a.display_frame_index,
     a.cog_x,
     a.cog_y,
-    a.cog_std
+    a.cog_std,
+    a.spring_center_x,
+    a.spring_center_y
 """
 
 
@@ -186,6 +188,7 @@ def mark_stage_dirty(stage: str, image: str = None):
     stage_to_column = {
         "analyze-centering": "dirty_centering",
         "cog-centering": "dirty_cog",
+        "spring-stabilization": "dirty_spring",
     }
 
     if stage not in stage_to_column:
