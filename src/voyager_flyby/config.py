@@ -57,4 +57,15 @@ SPRING_ANNOTATE_DIAGNOSTICS = True
 SPRING_DISCONTINUITY_THRESHOLD = 1000000.0
 
 
+# =============================================================================
+# Analysis by Synthesis
+# =============================================================================
+
+SYNTHESIS_RING_INNER_RATIO = 1.11
+SYNTHESIS_RING_OUTER_RATIO = 2.27
+SYNTHESIS_ROI_PADDING_RATIO = 2.5
+SYNTHESIS_AMBIENT_LIGHT = 0.05
+
+
+
 

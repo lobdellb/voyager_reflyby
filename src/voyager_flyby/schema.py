@@ -78,6 +78,18 @@ IMAGE_ANALYSIS_COLUMNS = {
     "spring_center_x": "REAL",
     "spring_center_y": "REAL",
     "dirty_spring": "INTEGER DEFAULT 0",
+    "synth_center_x": "REAL",
+    "synth_center_y": "REAL",
+    "synth_radius": "REAL",
+    "synth_ring_inclination": "REAL",
+    "synth_ring_roll": "REAL",
+    "synth_illum_azimuth": "REAL",
+    "synth_illum_phase": "REAL",
+    "synth_trunc_left": "REAL",
+    "synth_trunc_right": "REAL",
+    "synth_trunc_top": "REAL",
+    "synth_trunc_bottom": "REAL",
+    "dirty_synthesis": "INTEGER DEFAULT 0",
 }
 
 TEMPORAL_REGISTRATION_COLUMNS = {

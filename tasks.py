@@ -205,4 +205,100 @@ def make_video_spring_task(c, fps=25):
     print(f"\nVideo successfully rendered to {output_filename}")
 
 
+@task(name="analyze-by-synthesis", pre=[spring_stabilization_task])
+def analyze_by_synthesis_task(c, recompute=False, step=1, pass1_only=False):
+    """Runs Analysis by Synthesis to refine Saturn center coordinates, radius, and orientation."""
+    from voyager_flyby import pipeline
+    pipeline.analyze_by_synthesis(recompute=recompute, step=int(step), pass1_only=pass1_only)
+
+
+@task(name="export-synthesis", pre=[analyze_by_synthesis_task])
+def export_synthesis_task(c):
+    """Export synthesis-aligned images with Saturn body and ring overlays."""
+    from voyager_flyby import pipeline
+    pipeline.export_synthesis_images()
+
+
+@task(name="generate-synthesis-examples")
+def generate_synthesis_examples(c):
+    """Generates a large batch of diverse test renders demonstrating synthesis model parameters."""
+    from voyager_flyby.synthesis import render_saturn_model
+    from voyager_flyby import config
+    from PIL import Image
+    import numpy as np
+    from pathlib import Path
+    import shutil
+    
+    out_dir = Path("data/synthesis_examples")
+    if out_dir.exists():
+        shutil.rmtree(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    print(f"Generating ~840 synthesis examples under {out_dir}...")
+    
+    w, h = 400, 400
+    R = 80.0
+    xc, yc = 200.0, 200.0
+    
+    # Grid search sweep parameters: inclination 0 is face-on, near 90 is edge-on
+    inclinations = [0.0, 15.0, 30.0, 45.0, 60.0, 75.0, 85.0]
+    rolls = [0.0, 60.0, 120.0, 180.0, 240.0, 300.0]
+    azimuths = [-135.0, -45.0, 45.0, 135.0, 180.0]
+    phases = [10.0, 30.0, 50.0, 80.0]
+    
+    index = 0
+    for inc in inclinations:
+        for roll in rolls:
+            for az in azimuths:
+                for ph in phases:
+                    # Apply random truncation bounds to 1 in 5 images
+                    if index % 5 == 0:
+                        tl = float(np.random.randint(0, 120))
+                        tr = float(np.random.randint(280, 400))
+                        tt = float(np.random.randint(0, 120))
+                        tb = float(np.random.randint(280, 400))
+                    else:
+                        tl, tr, tt, tb = 0.0, 400.0, 0.0, 400.0
+                        
+                    params = [
+                        xc, yc, R,
+                        np.radians(inc), np.radians(roll),
+                        np.radians(az), np.radians(ph),
+                        tl, tr, tt, tb
+                    ]
+                    img_arr = render_saturn_model(params, w, h, config=config)
+                    img_8bit = (np.clip(img_arr, 0.0, 1.0) * 255.0).astype(np.uint8)
+                    img = Image.fromarray(img_8bit).convert("RGB")
+                    
+                    trunc_str = "_trunc" if (index % 5 == 0) else ""
+                    filename = f"ex_{index:03d}_inc{int(inc)}_roll{int(roll)}_az{int(az)}_ph{int(ph)}{trunc_str}.jpg"
+                    img.save(out_dir / filename, format="JPEG")
+                    index += 1
+                    
+                    if index % 100 == 0:
+                        print(f"  - Generated {index} / 840 images...")
+                        
+    print(f"Successfully generated {index} example renderings.")
+
+
+@task(name="make-video-synthesis")
+def make_video_synthesis_task(c, fps=25):
+    """Creates an mp4 from synthesis-aligned images."""
+    import datetime
+    image_dir = "data/cache/synthesis_images"
+    if not os.path.isdir(image_dir):
+        print(f"Error: Directory {image_dir} does not exist. Run 'inv export-synthesis' first.")
+        return
+    timestamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    output_filename = f"saturn_flyby_synthesis_{timestamp}.mp4"
+    print(f"Rendering video from {image_dir} at {fps} FPS to {output_filename}...")
+    c.run(
+        f"ffmpeg -y -framerate {fps} "
+        f"-i {image_dir}/frame_%05d.jpg "
+        f"-c:v libx264 -crf 17 -pix_fmt yuv420p "
+        f"{output_filename}",
+        in_stream=False
+    )
+    print(f"\nVideo successfully rendered to {output_filename}")
+
+
 

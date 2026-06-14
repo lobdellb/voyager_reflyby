@@ -1131,3 +1131,371 @@ def export_spring_stabilized_images():
         new_img.save(export_path, format="JPEG")
         
     print("[Spring Export] Image export complete.")
+
+
+def _fit_frame_pass1(args):
+    """Worker helper for Pass 1 synthesis fitting."""
+    pkl_path, prior_x, prior_y, prior_r = args
+    import pickle
+    from voyager_flyby.synthesis import fit_synthesis_to_frame
+    
+    try:
+        with open(pkl_path, "rb") as f:
+            arr = pickle.load(f)
+    except Exception as e:
+        return None, e
+        
+    try:
+        # Pass config=None so it defaults to module-imported global_config
+        fit = fit_synthesis_to_frame(arr, prior_x, prior_y, prior_r)
+        return fit, None
+    except Exception as e:
+        return None, e
+
+
+def _fit_frame_pass2(args):
+    """Worker helper for Pass 2 synthesis fitting."""
+    pkl_path, prior_x, prior_y, prior_r, fixed_angles = args
+    import pickle
+    from voyager_flyby.synthesis import fit_synthesis_to_frame
+    
+    try:
+        with open(pkl_path, "rb") as f:
+            arr = pickle.load(f)
+    except Exception as e:
+        return None, e
+        
+    try:
+        fit = fit_synthesis_to_frame(arr, prior_x, prior_y, prior_r, fixed_angles=fixed_angles)
+        return fit, None
+    except Exception as e:
+        return None, e
+
+
+def analyze_by_synthesis(recompute=False, step=1, pass1_only=False):
+    """Refines Saturn location, radius, rings, and solar angles using Analysis by Synthesis."""
+    from voyager_flyby import cache, filters, config
+    from voyager_flyby.synthesis import smooth_temporal_angles
+    import pickle
+    import numpy as np
+    from tqdm import tqdm
+    from concurrent.futures import ProcessPoolExecutor
+    import os
+
+    cache.init_cache()
+
+    where_clause = f"{filters.VALID_IMAGE_WITH_PICKLE_SQL}"
+    records = cache.get_images(where_clause, order_by="ORDER BY m.start_time ASC")
+
+    if not records:
+        print("No target images to perform analysis by synthesis.")
+        return
+
+    if step > 1:
+        records = records[::step]
+        print(f"[Synthesis] Subsampling dataset to every {step}-th image ({len(records)} frames).")
+
+    conn = cache.get_db_connection()
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SELECT COUNT(*) FROM image_analysis WHERE synth_center_x IS NOT NULL AND dirty_synthesis = 0")
+        computed_count = cursor.fetchone()[0]
+    except Exception:
+        computed_count = 0
+    finally:
+        conn.close()
+
+    if computed_count == len(records) and not recompute:
+        print("Analysis by synthesis already computed for all images. Skipping...")
+        return
+
+    # Prepare arguments for Pass 1
+    pass1_args = []
+    for row in records:
+        pkl_path = row["pickle_path"]
+        prior_x = row["spring_center_x"]
+        prior_y = row["spring_center_y"]
+        if prior_x is None or prior_x < 0 or prior_y is None or prior_y < 0:
+            prior_x = row["saturn_center_x"]
+            prior_y = row["saturn_center_y"]
+            if prior_x is None or prior_x < 0 or prior_y is None or prior_y < 0:
+                prior_x = row["cog_x"]
+                prior_y = row["cog_y"]
+                if prior_x is None or prior_x < 0 or prior_y is None or prior_y < 0:
+                    prior_x, prior_y = 500.0, 500.0
+
+        prior_r = row["saturn_radius"]
+        if prior_r is None or prior_r <= 0:
+            prior_r = 100.0
+            
+        pass1_args.append((pkl_path, prior_x, prior_y, prior_r))
+
+    # Use exactly 4 processes to balance CPU load (as requested)
+    max_workers = 4
+    print(f"\n[Synthesis] Starting Pass 1: 11-parameter fit on {len(records)} images using {max_workers} processes...")
+
+    pass1_fits = [None] * len(records)
+    with ProcessPoolExecutor(max_workers=max_workers) as executor:
+        from concurrent.futures import as_completed
+        futures = {executor.submit(_fit_frame_pass1, args): idx for idx, args in enumerate(pass1_args)}
+        
+        for future in tqdm(as_completed(futures), total=len(futures), desc="Synthesis Pass 1"):
+            idx = futures[future]
+            try:
+                fit, err = future.result()
+            except Exception as e:
+                fit, err = None, e
+                
+            row = records[idx]
+            if err is not None or fit is None:
+                if err is not None:
+                    print(f"Warning: Worker failed on {row['img_member']}: {err}")
+                fit = {
+                    "synth_center_x": pass1_args[idx][1],
+                    "synth_center_y": pass1_args[idx][2],
+                    "synth_radius": pass1_args[idx][3],
+                    "synth_ring_inclination": np.radians(15.0),
+                    "synth_ring_roll": 0.0,
+                    "synth_illum_azimuth": 0.0,
+                    "synth_illum_phase": np.radians(30.0),
+                    "synth_trunc_left": 0.0,
+                    "synth_trunc_right": 1000.0,
+                    "synth_trunc_top": 0.0,
+                    "synth_trunc_bottom": 1000.0,
+                    "score": 0.0
+                }
+            pass1_fits[idx] = fit
+            
+            # Write raw intermediate Pass 1 fit to database progressively!
+            cache.update_synthesis_results(
+                img_member=row["img_member"],
+                synth_center_x=fit["synth_center_x"],
+                synth_center_y=fit["synth_center_y"],
+                synth_radius=fit["synth_radius"],
+                synth_ring_inclination=fit["synth_ring_inclination"],
+                synth_ring_roll=fit["synth_ring_roll"],
+                synth_illum_azimuth=fit["synth_illum_azimuth"],
+                synth_illum_phase=fit["synth_illum_phase"],
+                synth_trunc_left=fit["synth_trunc_left"],
+                synth_trunc_right=fit["synth_trunc_right"],
+                synth_trunc_top=fit["synth_trunc_top"],
+                synth_trunc_bottom=fit["synth_trunc_bottom"],
+                dirty_synthesis=1 # Keep it dirty
+            )
+
+    # Enforce smooth temporal regularization using rolling median
+    print("\n[Synthesis] Enforcing temporal smoothing of ring and illumination angles...")
+    smooth_temporal_angles(pass1_fits, window_size=25)
+
+    if pass1_only:
+        print("\n[Synthesis] Writing Pass 1 fits to database and exiting early...")
+        for idx, row in enumerate(records):
+            img_member = row["img_member"]
+            fit = pass1_fits[idx]
+            cache.update_synthesis_results(
+                img_member=img_member,
+                synth_center_x=fit["synth_center_x"],
+                synth_center_y=fit["synth_center_y"],
+                synth_radius=fit["synth_radius"],
+                synth_ring_inclination=fit["synth_ring_inclination"],
+                synth_ring_roll=fit["synth_ring_roll"],
+                synth_illum_azimuth=fit["synth_illum_azimuth"],
+                synth_illum_phase=fit["synth_illum_phase"],
+                synth_trunc_left=fit["synth_trunc_left"],
+                synth_trunc_right=fit["synth_trunc_right"],
+                synth_trunc_top=fit["synth_trunc_top"],
+                synth_trunc_bottom=fit["synth_trunc_bottom"],
+                dirty_synthesis=1 # Keep it dirty so final Pass 2 can be run later
+            )
+        print("[Synthesis] Pass 1 complete.")
+        return
+
+    # Prepare arguments for Pass 2
+    pass2_args = []
+    for idx, row in enumerate(records):
+        pkl_path = row["pickle_path"]
+        smoothed_fit = pass1_fits[idx]
+        fixed_angles = [
+            smoothed_fit["synth_ring_inclination"],
+            smoothed_fit["synth_ring_roll"],
+            smoothed_fit["synth_illum_azimuth"],
+            smoothed_fit["synth_illum_phase"]
+        ]
+        prior_x = smoothed_fit["synth_center_x"]
+        prior_y = smoothed_fit["synth_center_y"]
+        prior_r = smoothed_fit["synth_radius"]
+        
+        pass2_args.append((pkl_path, prior_x, prior_y, prior_r, fixed_angles))
+
+    print(f"\n[Synthesis] Starting Pass 2: Refined 7-parameter fit with fixed angles using {max_workers} processes...")
+
+    final_fits = [None] * len(records)
+    with ProcessPoolExecutor(max_workers=max_workers) as executor:
+        from concurrent.futures import as_completed
+        futures_pass2 = {executor.submit(_fit_frame_pass2, args): idx for idx, args in enumerate(pass2_args)}
+        
+        for future in tqdm(as_completed(futures_pass2), total=len(futures_pass2), desc="Synthesis Pass 2"):
+            idx = futures_pass2[future]
+            try:
+                fit, err = future.result()
+            except Exception as e:
+                fit, err = None, e
+                
+            row = records[idx]
+            if err is not None or fit is None:
+                if err is not None:
+                    print(f"Warning: Worker failed in Pass 2 on {row['img_member']}: {err}")
+                fit = pass1_fits[idx]
+            final_fits[idx] = fit
+            
+            # Write final refined results progressively!
+            cache.update_synthesis_results(
+                img_member=row["img_member"],
+                synth_center_x=fit["synth_center_x"],
+                synth_center_y=fit["synth_center_y"],
+                synth_radius=fit["synth_radius"],
+                synth_ring_inclination=fit["synth_ring_inclination"],
+                synth_ring_roll=fit["synth_ring_roll"],
+                synth_illum_azimuth=fit["synth_illum_azimuth"],
+                synth_illum_phase=fit["synth_illum_phase"],
+                synth_trunc_left=fit["synth_trunc_left"],
+                synth_trunc_right=fit["synth_trunc_right"],
+                synth_trunc_top=fit["synth_trunc_top"],
+                synth_trunc_bottom=fit["synth_trunc_bottom"],
+                dirty_synthesis=0 # Fully complete
+            )
+
+    print("[Synthesis] Done.")
+
+
+def export_synthesis_images():
+    """Export synthesis-centered images with fitted Saturn body & ring boundary overlays."""
+    from voyager_flyby import cache, filters, config
+    from PIL import ImageFont, ImageDraw, Image
+    import pickle
+    import numpy as np
+    import os
+
+    output_dir = cache.DB_PATH.parent / "synthesis_images"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    print(f"\n[Synthesis Export] Writing images to {output_dir}...")
+
+    def _load_font(path, size):
+        try:
+            return ImageFont.truetype(path, size)
+        except IOError:
+            return None
+
+    prop_font = (
+        _load_font("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 60)
+        or _load_font("arial.ttf", 60)
+        or ImageFont.load_default()
+    )
+
+    where_clause = f"{filters.VALID_IMAGE_WITH_PICKLE_SQL}"
+    records = cache.get_images(where_clause, order_by="ORDER BY m.start_time ASC")
+
+    if not records:
+        print("No target images to export.")
+        return
+
+    for index, row in enumerate(tqdm(records, desc="Exporting synthesis images")):
+        export_path = output_dir / f"frame_{index:05d}.jpg"
+        if export_path.exists():
+            continue
+
+        pkl_path = row["pickle_path"]
+        if not pkl_path or not os.path.exists(pkl_path):
+            continue
+
+        try:
+            with open(pkl_path, "rb") as f:
+                arr = pickle.load(f)
+        except Exception as e:
+            print(f"Error loading image pickle: {e}")
+            continue
+
+        # Adjust contrast
+        sample = arr[::10, ::10]
+        p1, p99 = np.percentile(sample, (1, 99))
+        if p99 > p1:
+            arr_adj = np.clip(arr, p1, p99)
+            arr_adj = (arr_adj - p1) / (p99 - p1) * 255.0
+        else:
+            arr_adj = arr.copy()
+
+        img = Image.fromarray(arr_adj.astype(np.uint8)).convert("RGB")
+        W, H = img.size
+        new_W = W + getattr(config, "EXPORT_PADDING_PX", 1000)
+        new_H = H + getattr(config, "EXPORT_PADDING_PX", 1000)
+
+        cx_val = row["synth_center_x"]
+        cy_val = row["synth_center_y"]
+
+        if cx_val is None or cx_val < 0 or cy_val is None or cy_val < 0:
+            cx_val = row["spring_center_x"]
+            cy_val = row["spring_center_y"]
+            if cx_val is None or cx_val < 0 or cy_val is None or cy_val < 0:
+                cx_val, cy_val = row["cog_x"], row["cog_y"]
+                if cx_val is None or cx_val < 0 or cy_val is None or cy_val < 0:
+                    cx_val, cy_val = 500.0, 500.0
+
+        cx, cy = int(round(cx_val)), int(round(cy_val))
+
+        offset_x = new_W // 2 - cx
+        offset_y = new_H // 2 - cy
+
+        new_img = Image.new("RGB", (new_W, new_H), color=(0, 0, 0))
+        new_img.paste(img, (offset_x, offset_y))
+
+        draw = ImageDraw.Draw(new_img)
+        draw.text(getattr(config, "ANNOTATE_TEXT_POSITION", (50, 50)), f"{index:05d}", fill=getattr(config, "ANNOTATE_TEXT_COLOR", (255, 255, 255)), font=prop_font)
+
+        obs_date = _parse_pvl_date(row["start_time"])
+        if obs_date is not None:
+            draw.text(getattr(config, "ANNOTATE_DATE_POSITION", (50, 950)), obs_date.strftime("%Y-%m-%d %H:%M:%S"),
+                      fill=getattr(config, "ANNOTATE_TEXT_COLOR", (255, 255, 255)), font=prop_font)
+
+        # Draw overlays if radius is valid
+        rad = row["synth_radius"]
+        if rad is not None and rad > 0:
+            ccx = new_W // 2
+            ccy = new_H // 2
+
+            # Green circle for Saturn body
+            draw.ellipse([ccx - rad, ccy - rad, ccx + rad, ccy + rad], outline=(0, 255, 0), width=2)
+
+            ring_inc = row["synth_ring_inclination"]
+            ring_roll = row["synth_ring_roll"]
+
+            if ring_inc is not None and ring_roll is not None:
+                r_in = getattr(config, "SYNTHESIS_RING_INNER_RATIO", 1.11) * rad
+                r_out = getattr(config, "SYNTHESIS_RING_OUTER_RATIO", 2.27) * rad
+
+                def get_projected_ring_points(r_val):
+                    pts = []
+                    for theta in np.linspace(0, 2 * np.pi, 100):
+                        px = r_val * (np.cos(theta) * (-np.sin(ring_roll)) - np.sin(theta) * np.cos(ring_inc) * np.cos(ring_roll))
+                        py = r_val * (np.cos(theta) * np.cos(ring_roll) - np.sin(theta) * np.cos(ring_inc) * np.sin(ring_roll))
+                        pts.append((ccx + px, ccy + py))
+                    return pts
+
+                # Cyan rings
+                draw.polygon(get_projected_ring_points(r_out), outline=(0, 255, 255))
+                draw.polygon(get_projected_ring_points(r_in), outline=(0, 255, 255))
+
+            # Draw truncation boundary if active and within crop window bounds
+            tl = row["synth_trunc_left"]
+            tr = row["synth_trunc_right"]
+            tt = row["synth_trunc_top"]
+            tb = row["synth_trunc_bottom"]
+            if tl is not None and tr is not None and tt is not None and tb is not None:
+                tl_c = tl + offset_x
+                tr_c = tr + offset_x
+                tt_c = tt + offset_y
+                tb_c = tb + offset_y
+                draw.rectangle([tl_c, tt_c, tr_c, tb_c], outline=(255, 0, 0), width=2)
+
+        new_img.save(export_path, format="JPEG")
+
+    print("[Synthesis Export] Image export complete.")

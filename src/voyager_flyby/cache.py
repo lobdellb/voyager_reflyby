@@ -36,7 +36,19 @@ _DEFAULT_SELECT = """
     a.cog_y,
     a.cog_std,
     a.spring_center_x,
-    a.spring_center_y
+    a.spring_center_y,
+    a.synth_center_x,
+    a.synth_center_y,
+    a.synth_radius,
+    a.synth_ring_inclination,
+    a.synth_ring_roll,
+    a.synth_illum_azimuth,
+    a.synth_illum_phase,
+    a.synth_trunc_left,
+    a.synth_trunc_right,
+    a.synth_trunc_top,
+    a.synth_trunc_bottom,
+    a.dirty_synthesis
 """
 
 
@@ -189,6 +201,7 @@ def mark_stage_dirty(stage: str, image: str = None):
         "analyze-centering": "dirty_centering",
         "cog-centering": "dirty_cog",
         "spring-stabilization": "dirty_spring",
+        "synthesis": "dirty_synthesis",
     }
 
     if stage not in stage_to_column:
@@ -391,6 +404,65 @@ def clear_temporal_registration_backward():
     cursor = conn.cursor()
     try:
         cursor.execute("DELETE FROM temporal_registration_backward")
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def update_synthesis_results(
+    img_member: str,
+    synth_center_x: float,
+    synth_center_y: float,
+    synth_radius: float,
+    synth_ring_inclination: float,
+    synth_ring_roll: float,
+    synth_illum_azimuth: float,
+    synth_illum_phase: float,
+    synth_trunc_left: float,
+    synth_trunc_right: float,
+    synth_trunc_top: float,
+    synth_trunc_bottom: float,
+    dirty_synthesis: int = 0
+):
+    """Updates the synthesis results for an image in the database."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    query = """
+        UPDATE image_analysis 
+        SET 
+            synth_center_x = ?, 
+            synth_center_y = ?, 
+            synth_radius = ?, 
+            synth_ring_inclination = ?, 
+            synth_ring_roll = ?, 
+            synth_illum_azimuth = ?, 
+            synth_illum_phase = ?, 
+            synth_trunc_left = ?, 
+            synth_trunc_right = ?, 
+            synth_trunc_top = ?, 
+            synth_trunc_bottom = ?, 
+            dirty_synthesis = ?
+        WHERE img_member = ?
+    """
+    try:
+        cursor.execute(
+            query,
+            (
+                synth_center_x,
+                synth_center_y,
+                synth_radius,
+                synth_ring_inclination,
+                synth_ring_roll,
+                synth_illum_azimuth,
+                synth_illum_phase,
+                synth_trunc_left,
+                synth_trunc_right,
+                synth_trunc_top,
+                synth_trunc_bottom,
+                dirty_synthesis,
+                img_member
+            )
+        )
         conn.commit()
     finally:
         conn.close()

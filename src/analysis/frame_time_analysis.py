@@ -128,12 +128,10 @@ def _(df_images, mo):
             label="Max Frame Gap to Plot (Hours)"
         )
         
-        controls = mo.card(
-            mo.vstack([
-                mo.md("### ⚙️ Analysis and Visualization Settings"),
-                mo.hstack([n_slider, scale_select, max_gap_filter], justify="start", gap=4)
-            ])
-        )
+        controls = mo.vstack([
+            mo.md("### ⚙️ Analysis and Visualization Settings"),
+            mo.hstack([n_slider, scale_select, max_gap_filter], justify="start", gap=4)
+        ])
         
     controls
     return controls, max_gap_filter, n_slider, scale_select
@@ -208,22 +206,20 @@ def _(mo, processed_df):
         gaps_gt_12h = (dt_col > 12.0).sum()
         gaps_gt_24h = (dt_col > 24.0).sum()
         
-        stats_panel = mo.card(
-            mo.vstack([
-                mo.md("### 📊 Dataset Summary Statistics"),
-                mo.md(
-                    f"- **Total Good Frames Analyzed:** `{total_images:,}`\n"
-                    f"- **Flyby Time Span:** `{first_date.strftime('%Y-%m-%d')}` to `{last_date.strftime('%Y-%m-%d')}` (`{duration_days:.1f}` days)\n"
-                    f"- **Median Gap Between Frames:** `{median_gap_mins:.2f}` minutes\n"
-                    f"- **Mean Gap Between Frames:** `{mean_gap_mins:.2f}` minutes\n"
-                    f"- **Maximum Gap Between Frames:** `{max_gap_hours:.2f}` hours\n"
-                    f"- **Outlier Gaps Summary:**\n"
-                    f"  - Gaps > 1 hour: `{gaps_gt_1h}`\n"
-                    f"  - Gaps > 12 hours: `{gaps_gt_12h}`\n"
-                    f"  - Gaps > 24 hours: `{gaps_gt_24h}`"
-                )
-            ])
-        )
+        stats_panel = mo.vstack([
+            mo.md("### 📊 Dataset Summary Statistics"),
+            mo.md(
+                f"- **Total Good Frames Analyzed:** `{total_images:,}`\n"
+                f"- **Flyby Time Span:** `{first_date.strftime('%Y-%m-%d')}` to `{last_date.strftime('%Y-%m-%d')}` (`{duration_days:.1f}` days)\n"
+                f"- **Median Gap Between Frames:** `{median_gap_mins:.2f}` minutes\n"
+                f"- **Mean Gap Between Frames:** `{mean_gap_mins:.2f}` minutes\n"
+                f"- **Maximum Gap Between Frames:** `{max_gap_hours:.2f}` hours\n"
+                f"- **Outlier Gaps Summary:**\n"
+                f"  - Gaps > 1 hour: `{gaps_gt_1h}`\n"
+                f"  - Gaps > 12 hours: `{gaps_gt_12h}`\n"
+                f"  - Gaps > 24 hours: `{gaps_gt_24h}`"
+            )
+        ])
         
     stats_panel
     return (stats_panel,)

@@ -1,0 +1,331 @@
+import numpy as np
+import cv2
+import scipy.optimize
+from voyager_flyby import config as global_config
+
+def render_saturn_model(params, width, height, config=None):
+    """Renders a simplified 3D geometric model of Saturn and its rings.
+    
+    Parameters:
+        params: list of [x_c, y_c, R, ring_inc, ring_roll, illum_azimuth, illum_phase,
+                         trunc_left, trunc_right, trunc_top, trunc_bottom]
+        width, height: dimensions of output image.
+    """
+    if config is None:
+        config = global_config
+    x_c, y_c, R, ring_inc, ring_roll, illum_azimuth, illum_phase, trunc_left, trunc_right, trunc_top, trunc_bottom = params
+    
+    # 1. Setup coordinate grid
+    x = np.arange(width)
+    y = np.arange(height)
+    X, Y = np.meshgrid(x, y)
+    dx = X - x_c
+    dy = Y - y_c
+    
+    # 2. Sphere intersection (Saturn body)
+    d2 = dx**2 + dy**2
+    mask_sph = (d2 <= R**2)
+    
+    z_sph = np.zeros_like(dx)
+    z_sph[mask_sph] = -np.sqrt(R**2 - d2[mask_sph])
+    
+    # 3. Ring intersection
+    # Normal to the ring plane (pointing toward positive Z)
+    n_ring = np.array([
+        np.sin(ring_inc) * np.cos(ring_roll),
+        np.sin(ring_inc) * np.sin(ring_roll),
+        np.cos(ring_inc)
+    ])
+    
+    # Division by zero guard for edge-on rings
+    n_ring_z = n_ring[2] if np.abs(n_ring[2]) > 1e-8 else 1e-8
+    
+    # Depth where ray intersects ring plane: dx*nx + dy*ny + z*nz = 0
+    z_ring = -(dx * n_ring[0] + dy * n_ring[1]) / n_ring_z
+    
+    # 3D distance of ring intersection point from center
+    d_ring_3d_sq = dx**2 + dy**2 + z_ring**2
+    
+    # Ring bounds
+    r_in_ratio = getattr(config, "SYNTHESIS_RING_INNER_RATIO", 1.11)
+    r_out_ratio = getattr(config, "SYNTHESIS_RING_OUTER_RATIO", 2.27)
+    R_in = r_in_ratio * R
+    R_out = r_out_ratio * R
+    
+    mask_ring = (d_ring_3d_sq >= R_in**2) & (d_ring_3d_sq <= R_out**2)
+    
+    # 4. Z-Buffer Visibility
+    z_buffer = np.full_like(dx, np.inf)
+    visible_obj = np.zeros_like(dx, dtype=int)  # 0=bg, 1=sphere, 2=ring
+    
+    # Sphere visibility
+    z_buffer[mask_sph] = z_sph[mask_sph]
+    visible_obj[mask_sph] = 1
+    
+    # Ring visibility (closer than sphere)
+    ring_closer = mask_ring & (z_ring < z_buffer)
+    z_buffer[ring_closer] = z_ring[ring_closer]
+    visible_obj[ring_closer] = 2
+    
+    # 5. Shading and Shadows
+    # Solar illumination vector
+    L = np.array([
+        np.sin(illum_phase) * np.cos(illum_azimuth),
+        np.sin(illum_phase) * np.sin(illum_azimuth),
+        -np.cos(illum_phase)
+    ])
+    
+    ambient = getattr(config, "SYNTHESIS_AMBIENT_LIGHT", 0.05)
+    img = np.zeros_like(dx)
+    
+    # 5a. Sphere pixels
+    if np.any(visible_obj == 1):
+        sph_vis = (visible_obj == 1)
+        # Normal vectors
+        nx_s = dx[sph_vis] / R
+        ny_s = dy[sph_vis] / R
+        nz_s = z_sph[sph_vis] / R
+        
+        # Lambertian diffuse term
+        I_sph = nx_s * L[0] + ny_s * L[1] + nz_s * L[2]
+        I_sph = np.clip(I_sph, 0.0, 1.0)
+        I_sph = ambient + (1.0 - ambient) * I_sph
+        
+        # Ring-on-sphere shadow: point P_sph to sun ray intersects ring plane
+        P_sph_x = dx[sph_vis]
+        P_sph_y = dy[sph_vis]
+        P_sph_z = z_sph[sph_vis]
+        
+        L_dot_n = L[0]*n_ring[0] + L[1]*n_ring[1] + L[2]*n_ring[2]
+        L_dot_n = L_dot_n if np.abs(L_dot_n) > 1e-8 else 1e-8
+        
+        t_shadow = -(P_sph_x*n_ring[0] + P_sph_y*n_ring[1] + P_sph_z*n_ring[2]) / L_dot_n
+        
+        # If intersection is in front of the sphere towards the sun
+        in_sun_dir = (t_shadow > 1e-4)
+        P_sh_x = P_sph_x + t_shadow * L[0]
+        P_sh_y = P_sph_y + t_shadow * L[1]
+        P_sh_z = P_sph_z + t_shadow * L[2]
+        d_sh_sq = P_sh_x**2 + P_sh_y**2 + P_sh_z**2
+        
+        in_ring_bounds = (d_sh_sq >= R_in**2) & (d_sh_sq <= R_out**2)
+        shadowed = in_sun_dir & in_ring_bounds
+        
+        I_sph[shadowed] = ambient
+        img[sph_vis] = I_sph
+        
+    # 5b. Ring pixels
+    if np.any(visible_obj == 2):
+        ring_vis = (visible_obj == 2)
+        # Rings are flat, diffuse flat shading
+        I_ring = np.abs(n_ring[0]*L[0] + n_ring[1]*L[1] + n_ring[2]*L[2])
+        I_ring = ambient + (1.0 - ambient) * I_ring
+        I_ring_arr = np.full(np.sum(ring_vis), I_ring)
+        
+        # Sphere-on-ring shadow: line P_ring + t*L intersects sphere of radius R
+        P_ring_x = dx[ring_vis]
+        P_ring_y = dy[ring_vis]
+        P_ring_z = z_ring[ring_vis]
+        
+        b = P_ring_x * L[0] + P_ring_y * L[1] + P_ring_z * L[2]
+        c = P_ring_x**2 + P_ring_y**2 + P_ring_z**2 - R**2
+        disc = b**2 - c
+        
+        # Ray intersects sphere if discriminant > 0 and the roots t > 0
+        has_roots = (disc > 0)
+        t2 = -b + np.sqrt(np.maximum(0, disc))
+        in_shadow = has_roots & (t2 > 1e-4)
+        
+        I_ring_arr[in_shadow] = ambient
+        img[ring_vis] = I_ring_arr
+        
+    # 6. Apply truncation mask
+    trunc_mask = (X >= trunc_left) & (X <= trunc_right) & (Y >= trunc_top) & (Y <= trunc_bottom)
+    img[~trunc_mask] = 0.0
+    
+    return img
+
+def get_gradients(img):
+    """Computes Sobel horizontal and vertical gradients."""
+    gx = cv2.Sobel(img, cv2.CV_64F, 1, 0, ksize=3)
+    gy = cv2.Sobel(img, cv2.CV_64F, 0, 1, ksize=3)
+    return gx, gy
+
+def evaluate_synthesis_fit(params, real_crop, real_gx, real_gy, config=None):
+    """Objective function calculating negative gradient correlation."""
+    if config is None:
+        config = global_config
+    height, width = real_crop.shape
+    synth = render_saturn_model(params, width, height, config)
+    synth_gx, synth_gy = get_gradients(synth)
+    
+    num = np.sum(real_gx * synth_gx + real_gy * synth_gy)
+    den = np.sqrt(np.sum(real_gx**2 + real_gy**2) * np.sum(synth_gx**2 + synth_gy**2) + 1e-8)
+    
+    return - (num / den)
+
+def evaluate_synthesis_fit_fixed_angles(params_reduced, fixed_angles, real_crop, real_gx, real_gy, config=None):
+    """Evaluates fit optimizing only center, radius, and truncation, keeping angles fixed."""
+    # params_reduced: [x_c, y_c, R, trunc_left, trunc_right, trunc_top, trunc_bottom]
+    # fixed_angles: [ring_inc, ring_roll, illum_azimuth, illum_phase]
+    params = [
+        params_reduced[0], params_reduced[1], params_reduced[2],
+        fixed_angles[0], fixed_angles[1],
+        fixed_angles[2], fixed_angles[3],
+        params_reduced[3], params_reduced[4], params_reduced[5], params_reduced[6]
+    ]
+    return evaluate_synthesis_fit(params, real_crop, real_gx, real_gy, config)
+
+def fit_synthesis_to_frame(real_arr, prior_x, prior_y, prior_r, fixed_angles=None, config=None):
+    """Fits the 3D Saturn model parameters to a single frame using SciPy Powell minimizer."""
+    if config is None:
+        config = global_config
+    padding_ratio = getattr(config, "SYNTHESIS_ROI_PADDING_RATIO", 2.5)
+    padding = int(padding_ratio * prior_r)
+    h, w = real_arr.shape
+    
+    ymin = max(0, int(round(prior_y - padding)))
+    ymax = min(h, int(round(prior_y + padding)))
+    xmin = max(0, int(round(prior_x - padding)))
+    xmax = min(w, int(round(prior_x + padding)))
+    
+    real_crop = real_arr[ymin:ymax, xmin:xmax]
+    real_gx, real_gy = get_gradients(real_crop)
+    
+    crop_h, crop_w = real_crop.shape
+    if crop_h < 5 or crop_w < 5:
+        # Invalid small crop fallback
+        return None
+        
+    init_xc = prior_x - xmin
+    init_yc = prior_y - ymin
+    
+    if fixed_angles is not None:
+        # Pass 2: Optimize only center, radius, and truncation
+        init_params_reduced = [
+            init_xc, init_yc, prior_r,
+            0.0, float(crop_w), 0.0, float(crop_h)
+        ]
+        bounds_reduced = [
+            (init_xc - prior_r/2, init_xc + prior_r/2),
+            (init_yc - prior_r/2, init_yc + prior_r/2),
+            (prior_r * 0.7, prior_r * 1.3),
+            (0.0, float(crop_w)),
+            (0.0, float(crop_w)),
+            (0.0, float(crop_h)),
+            (0.0, float(crop_h))
+        ]
+        
+        res = scipy.optimize.minimize(
+            evaluate_synthesis_fit_fixed_angles,
+            init_params_reduced,
+            args=(fixed_angles, real_crop, real_gx, real_gy, config),
+            bounds=bounds_reduced,
+            method="Powell",
+            options={"maxiter": 80, "xtol": 1e-3, "ftol": 1e-4}
+        )
+        
+        best_params_reduced = res.x
+        abs_xc = best_params_reduced[0] + xmin
+        abs_yc = best_params_reduced[1] + ymin
+        
+        return {
+            "synth_center_x": abs_xc,
+            "synth_center_y": abs_yc,
+            "synth_radius": best_params_reduced[2],
+            "synth_ring_inclination": fixed_angles[0],
+            "synth_ring_roll": fixed_angles[1],
+            "synth_illum_azimuth": fixed_angles[2],
+            "synth_illum_phase": fixed_angles[3],
+            "synth_trunc_left": best_params_reduced[3] + xmin,
+            "synth_trunc_right": best_params_reduced[4] + xmin,
+            "synth_trunc_top": best_params_reduced[5] + ymin,
+            "synth_trunc_bottom": best_params_reduced[6] + ymin,
+            "score": -res.fun
+        }
+    else:
+        # Pass 1: Optimize all 11 parameters
+        init_ring_inc = np.radians(15.0)
+        init_ring_roll = 0.0
+        init_illum_azimuth = 0.0
+        init_illum_phase = np.radians(30.0)
+        
+        init_params = [
+            init_xc, init_yc, prior_r,
+            init_ring_inc, init_ring_roll,
+            init_illum_azimuth, init_illum_phase,
+            0.0, float(crop_w), 0.0, float(crop_h)
+        ]
+        
+        bounds = [
+            (init_xc - prior_r/2, init_xc + prior_r/2),
+            (init_yc - prior_r/2, init_yc + prior_r/2),
+            (prior_r * 0.7, prior_r * 1.3),
+            (0.0, np.radians(90.0)),
+            (-np.pi, np.pi),
+            (-np.pi, np.pi),
+            (0.0, np.radians(90.0)),
+            (0.0, float(crop_w)),
+            (0.0, float(crop_w)),
+            (0.0, float(crop_h)),
+            (0.0, float(crop_h))
+        ]
+        
+        res = scipy.optimize.minimize(
+            evaluate_synthesis_fit,
+            init_params,
+            args=(real_crop, real_gx, real_gy, config),
+            bounds=bounds,
+            method="Powell",
+            options={"maxiter": 100, "xtol": 1e-3, "ftol": 1e-4}
+        )
+        
+        best_params = res.x
+        abs_xc = best_params[0] + xmin
+        abs_yc = best_params[1] + ymin
+        
+        return {
+            "synth_center_x": abs_xc,
+            "synth_center_y": abs_yc,
+            "synth_radius": best_params[2],
+            "synth_ring_inclination": best_params[3],
+            "synth_ring_roll": best_params[4],
+            "synth_illum_azimuth": best_params[5],
+            "synth_illum_phase": best_params[6],
+            "synth_trunc_left": best_params[7] + xmin,
+            "synth_trunc_right": best_params[8] + xmin,
+            "synth_trunc_top": best_params[9] + ymin,
+            "synth_trunc_bottom": best_params[10] + ymin,
+            "score": -res.fun
+        }
+
+def smooth_temporal_angles(synthesis_fits, window_size=25):
+    """Smooths estimated ring and illumination angles using a rolling median filter."""
+    if len(synthesis_fits) < 3:
+        return
+        
+    ring_inc = np.array([f["synth_ring_inclination"] for f in synthesis_fits])
+    ring_roll = np.array([f["synth_ring_roll"] for f in synthesis_fits])
+    illum_az = np.array([f["synth_illum_azimuth"] for f in synthesis_fits])
+    illum_ph = np.array([f["synth_illum_phase"] for f in synthesis_fits])
+    
+    # 1D rolling median helper
+    def rolling_median(arr, w):
+        res = np.zeros_like(arr)
+        half = w // 2
+        for idx in range(len(arr)):
+            low = max(0, idx - half)
+            high = min(len(arr), idx + half + 1)
+            res[idx] = np.median(arr[low:high])
+        return res
+        
+    smoothed_inc = rolling_median(ring_inc, window_size)
+    smoothed_roll = rolling_median(ring_roll, window_size)
+    smoothed_az = rolling_median(illum_az, window_size)
+    smoothed_ph = rolling_median(illum_ph, window_size)
+    
+    for idx, fit in enumerate(synthesis_fits):
+        fit["synth_ring_inclination"] = smoothed_inc[idx]
+        fit["synth_ring_roll"] = smoothed_roll[idx]
+        fit["synth_illum_azimuth"] = smoothed_az[idx]
+        fit["synth_illum_phase"] = smoothed_ph[idx]
