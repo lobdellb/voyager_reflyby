@@ -152,7 +152,7 @@ def get_gradients(img):
     return gx, gy
 
 def evaluate_synthesis_fit(params, real_crop, real_gx, real_gy, config=None):
-    """Objective function calculating negative gradient correlation."""
+    """Objective function calculating negative gradient correlation with area-based truncation penalty."""
     if config is None:
         config = global_config
     height, width = real_crop.shape
@@ -162,7 +162,16 @@ def evaluate_synthesis_fit(params, real_crop, real_gx, real_gy, config=None):
     num = np.sum(real_gx * synth_gx + real_gy * synth_gy)
     den = np.sqrt(np.sum(real_gx**2 + real_gy**2) * np.sum(synth_gx**2 + synth_gy**2) + 1e-8)
     
-    return - (num / den)
+    # Truncation boundary area penalty: penalize shrinking of the box
+    t_left, t_right, t_top, t_bottom = params[7], params[8], params[9], params[10]
+    penalty = 15.0 * (
+        (t_left / width)**2 + 
+        ((width - t_right) / width)**2 + 
+        (t_top / height)**2 + 
+        ((height - t_bottom) / height)**2
+    )
+    
+    return - (num / den) + penalty
 
 def evaluate_synthesis_fit_fixed_angles(params_reduced, fixed_angles, real_crop, real_gx, real_gy, config=None):
     """Evaluates fit optimizing only center, radius, and truncation, keeping angles fixed."""
@@ -176,7 +185,7 @@ def evaluate_synthesis_fit_fixed_angles(params_reduced, fixed_angles, real_crop,
     ]
     return evaluate_synthesis_fit(params, real_crop, real_gx, real_gy, config)
 
-def fit_synthesis_to_frame(real_arr, prior_x, prior_y, prior_r, fixed_angles=None, config=None):
+def fit_synthesis_to_frame(real_arr, prior_x, prior_y, prior_r, fixed_angles=None, config=None, return_history=False):
     """Fits the 3D Saturn model parameters to a single frame using SciPy Powell minimizer."""
     if config is None:
         config = global_config
@@ -200,6 +209,9 @@ def fit_synthesis_to_frame(real_arr, prior_x, prior_y, prior_r, fixed_angles=Non
     init_xc = prior_x - xmin
     init_yc = prior_y - ymin
     
+    iteration_history = []
+    grid_results = []
+    
     if fixed_angles is not None:
         # Pass 2: Optimize only center, radius, and truncation
         init_params_reduced = [
@@ -209,12 +221,25 @@ def fit_synthesis_to_frame(real_arr, prior_x, prior_y, prior_r, fixed_angles=Non
         bounds_reduced = [
             (init_xc - prior_r/2, init_xc + prior_r/2),
             (init_yc - prior_r/2, init_yc + prior_r/2),
-            (prior_r * 0.7, prior_r * 1.3),
+            (prior_r * 0.90, prior_r * 1.10), # Tight radius bounds
             (0.0, float(crop_w)),
             (0.0, float(crop_w)),
             (0.0, float(crop_h)),
             (0.0, float(crop_h))
         ]
+        
+        def callback_pass2(xk):
+            full_p = [
+                xk[0], xk[1], xk[2],
+                fixed_angles[0], fixed_angles[1],
+                fixed_angles[2], fixed_angles[3],
+                xk[3], xk[4], xk[5], xk[6]
+            ]
+            loss = evaluate_synthesis_fit_fixed_angles(xk, fixed_angles, real_crop, real_gx, real_gy, config)
+            iteration_history.append({
+                "params": full_p,
+                "loss": loss
+            })
         
         res = scipy.optimize.minimize(
             evaluate_synthesis_fit_fixed_angles,
@@ -222,6 +247,7 @@ def fit_synthesis_to_frame(real_arr, prior_x, prior_y, prior_r, fixed_angles=Non
             args=(fixed_angles, real_crop, real_gx, real_gy, config),
             bounds=bounds_reduced,
             method="Powell",
+            callback=callback_pass2 if return_history else None,
             options={"maxiter": 80, "xtol": 1e-3, "ftol": 1e-4}
         )
         
@@ -229,7 +255,7 @@ def fit_synthesis_to_frame(real_arr, prior_x, prior_y, prior_r, fixed_angles=Non
         abs_xc = best_params_reduced[0] + xmin
         abs_yc = best_params_reduced[1] + ymin
         
-        return {
+        out_dict = {
             "synth_center_x": abs_xc,
             "synth_center_y": abs_yc,
             "synth_radius": best_params_reduced[2],
@@ -257,11 +283,34 @@ def fit_synthesis_to_frame(real_arr, prior_x, prior_y, prior_r, fixed_angles=Non
             0.0, float(crop_w), 0.0, float(crop_h)
         ]
         
+        # 18-point coarse grid sweep for starting basin: 6 rolls x 3 inclinations
+        test_rolls = np.radians([-150.0, -90.0, -30.0, 30.0, 90.0, 150.0])
+        test_incs = np.radians([30.0, 50.0, 70.0])
+        
+        best_start_loss = np.inf
+        best_start_params = init_params.copy()
+        
+        for roll in test_rolls:
+            for inc in test_incs:
+                test_params = init_params.copy()
+                test_params[3] = inc
+                test_params[4] = roll
+                loss = evaluate_synthesis_fit(test_params, real_crop, real_gx, real_gy, config)
+                grid_results.append({
+                    "roll": float(roll),
+                    "inc": float(inc),
+                    "loss": float(loss)
+                })
+                if loss < best_start_loss:
+                    best_start_loss = loss
+                    best_start_params = test_params
+        
+        # Apply strict physical bounds
         bounds = [
             (init_xc - prior_r/2, init_xc + prior_r/2),
             (init_yc - prior_r/2, init_yc + prior_r/2),
-            (prior_r * 0.7, prior_r * 1.3),
-            (0.0, np.radians(90.0)),
+            (prior_r * 0.90, prior_r * 1.10), # Tight radius bounds
+            (0.0, np.radians(80.0)),           # Limit inclination to equator flyby tilt
             (-np.pi, np.pi),
             (-np.pi, np.pi),
             (0.0, np.radians(90.0)),
@@ -271,12 +320,21 @@ def fit_synthesis_to_frame(real_arr, prior_x, prior_y, prior_r, fixed_angles=Non
             (0.0, float(crop_h))
         ]
         
+        def callback_pass1(xk):
+            full_p = list(xk)
+            loss = evaluate_synthesis_fit(xk, real_crop, real_gx, real_gy, config)
+            iteration_history.append({
+                "params": full_p,
+                "loss": loss
+            })
+            
         res = scipy.optimize.minimize(
             evaluate_synthesis_fit,
-            init_params,
+            best_start_params,
             args=(real_crop, real_gx, real_gy, config),
             bounds=bounds,
             method="Powell",
+            callback=callback_pass1 if return_history else None,
             options={"maxiter": 100, "xtol": 1e-3, "ftol": 1e-4}
         )
         
@@ -284,7 +342,7 @@ def fit_synthesis_to_frame(real_arr, prior_x, prior_y, prior_r, fixed_angles=Non
         abs_xc = best_params[0] + xmin
         abs_yc = best_params[1] + ymin
         
-        return {
+        out_dict = {
             "synth_center_x": abs_xc,
             "synth_center_y": abs_yc,
             "synth_radius": best_params[2],
@@ -298,6 +356,16 @@ def fit_synthesis_to_frame(real_arr, prior_x, prior_y, prior_r, fixed_angles=Non
             "synth_trunc_bottom": best_params[10] + ymin,
             "score": -res.fun
         }
+
+    if return_history:
+        history_dict = {
+            "iteration_history": iteration_history,
+            "grid_results": grid_results,
+            "crop_coords": (xmin, xmax, ymin, ymax)
+        }
+        return out_dict, history_dict
+        
+    return out_dict
 
 def smooth_temporal_angles(synthesis_fits, window_size=25):
     """Smooths estimated ring and illumination angles using a rolling median filter."""

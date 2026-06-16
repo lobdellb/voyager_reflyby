@@ -168,3 +168,65 @@ def test_temporal_smoothing():
     # Check that outlier is smoothed out by rolling median
     assert np.abs(fits[5]["synth_ring_inclination"] - 0.2) < 1e-4
     assert np.abs(fits[10]["synth_ring_roll"] - 0.5) < 1e-4
+
+
+def test_truncation_penalty():
+    from voyager_flyby.synthesis import evaluate_synthesis_fit
+    
+    # Create simple dummy crop and gradients
+    crop = np.zeros((100, 100))
+    gx = np.zeros((100, 100))
+    gy = np.zeros((100, 100))
+    
+    # 1. Fully open crop parameters
+    # [x_c, y_c, R, ring_inc, ring_roll, illum_azimuth, illum_phase, t_left, t_right, t_top, t_bottom]
+    open_params = [50.0, 50.0, 20.0, 0.0, 0.0, 0.0, 0.0, 0.0, 100.0, 0.0, 100.0]
+    
+    # 2. Shrunken crop parameters (cropped inward by 10 pixels on each side)
+    shrun_params = [50.0, 50.0, 20.0, 0.0, 0.0, 0.0, 0.0, 10.0, 90.0, 10.0, 90.0]
+    
+    # Evaluate fits
+    loss_open = evaluate_synthesis_fit(open_params, crop, gx, gy)
+    loss_shrun = evaluate_synthesis_fit(shrun_params, crop, gx, gy)
+    
+    # Fully open has 0 penalty
+    assert np.abs(loss_open) < 1e-6
+    
+    # Shrun has a positive penalty:
+    # 15 * ((10/100)**2 + ((100-90)/100)**2 + (10/100)**2 + ((100-90)/100)**2)
+    # = 15 * (0.01 + 0.01 + 0.01 + 0.01) = 15 * 0.04 = 0.60
+    assert np.abs(loss_shrun - 0.60) < 1e-4
+
+
+def test_grid_sweep_and_history():
+    # Generate a simple synthetic image
+    width, height = 100, 100
+    R_gt = 20.0
+    xc_gt, yc_gt = 50.0, 50.0
+    gt_params = [xc_gt, yc_gt, R_gt, 0.2, 0.1, 0.1, 0.3, 0.0, 100.0, 0.0, 100.0]
+    img = render_saturn_model(gt_params, width, height)
+    
+    # Fit with return_history=True
+    fit, history = fit_synthesis_to_frame(img, xc_gt - 1.0, yc_gt + 1.0, R_gt + 0.5, return_history=True)
+    
+    assert fit is not None
+    assert history is not None
+    
+    # Check that grid search evaluated exactly 18 roll/inclination combinations
+    assert "grid_results" in history
+    assert len(history["grid_results"]) == 18
+    
+    # Verify that grid results log structure is correct
+    for entry in history["grid_results"]:
+        assert "roll" in entry
+        assert "inc" in entry
+        assert "loss" in entry
+        
+    # Check that iteration history has been tracked
+    assert "iteration_history" in history
+    assert len(history["iteration_history"]) > 0
+    for step in history["iteration_history"]:
+        assert "params" in step
+        assert len(step["params"]) == 11
+        assert "loss" in step
+

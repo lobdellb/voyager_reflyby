@@ -1494,7 +1494,9 @@ def export_synthesis_images():
                 tr_c = tr + offset_x
                 tt_c = tt + offset_y
                 tb_c = tb + offset_y
-                draw.rectangle([tl_c, tt_c, tr_c, tb_c], outline=(255, 0, 0), width=2)
+                x0, x1 = min(tl_c, tr_c), max(tl_c, tr_c)
+                y0, y1 = min(tt_c, tb_c), max(tt_c, tb_c)
+                draw.rectangle([x0, y0, x1, y1], outline=(255, 0, 0), width=2)
 
         new_img.save(export_path, format="JPEG")
 
