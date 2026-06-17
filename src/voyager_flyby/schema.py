@@ -128,12 +128,57 @@ TEMPORAL_REGISTRATION_2STEP_COLUMNS = {
     "created_at": "TEXT"
 }
 
+IMAGES_COLUMNS = {
+    "image_id": "INTEGER PRIMARY KEY",
+    "file_path": "TEXT",
+    "product_id": "TEXT",
+    "opus_id": "TEXT",
+    "observation_time_utc": "TEXT",
+    "spacecraft": "TEXT",
+    "instrument": "TEXT",
+    "camera": "TEXT",
+    "filter_name": "TEXT",
+    "target_name": "TEXT",
+    "raw_image_metadata": "JSON"
+}
+
+IMAGE_GEOMETRY_COLUMNS = {
+    "id": "INTEGER PRIMARY KEY AUTOINCREMENT",
+    "image_id": "INTEGER",
+    "observation_time_utc": "TEXT",
+    "geometry_source": "TEXT",
+    "raw_geometry_metadata": "JSON",
+    "phase_angle_deg": "REAL",
+    "incidence_angle_deg": "REAL",
+    "emission_angle_deg": "REAL",
+    "ring_center_phase_angle_deg": "REAL",
+    "ring_center_incidence_angle_deg": "REAL",
+    "ring_center_emission_angle_deg": "REAL",
+    "solar_ring_elevation_deg": "REAL",
+    "observer_ring_elevation_deg": "REAL",
+    "solar_ring_opening_angle_deg": "REAL",
+    "observer_ring_opening_angle_deg": "REAL",
+    "ring_pole_position_angle_deg": "REAL",
+    "ring_pole_clock_angle_deg": "REAL",
+    "ring_center_x_px": "REAL",
+    "ring_center_y_px": "REAL",
+    "ring_diameter_px": "REAL",
+    "spacecraft_distance_km": "REAL",
+    "ring_center_distance_km": "REAL",
+    "resolution_km_per_px": "REAL",
+    "spacecraft_saturn_radius_rs": "REAL",
+    "spacecraft_saturn_longitude_deg": "REAL",
+    "spacecraft_saturn_latitude_deg": "REAL",
+}
+
 TABLES = {
     "image_metadata": IMAGE_METADATA_COLUMNS,
     "image_analysis": IMAGE_ANALYSIS_COLUMNS,
     "temporal_registration": TEMPORAL_REGISTRATION_COLUMNS,
     "temporal_registration_2step": TEMPORAL_REGISTRATION_2STEP_COLUMNS,
     "temporal_registration_backward": TEMPORAL_REGISTRATION_COLUMNS,
+    "images": IMAGES_COLUMNS,
+    "image_geometry": IMAGE_GEOMETRY_COLUMNS,
 }
 
 # Tables that should be dropped if they exist (removed from the schema).
