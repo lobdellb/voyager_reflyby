@@ -1,0 +1,2 @@
+/home/lobdellb/.config/matplotlib is not a writable directory
+Matplotlib created a temporary cache directory at /tmp/matplotlib-yry_hxur because there was an issue with the default path (/home/lobdellb/.config/matplotlib); it is highly recommended to set the MPLCONFIGDIR environment variable to a writable directory, in particular to speed up the import of Matplotlib and to better support multiprocessing.

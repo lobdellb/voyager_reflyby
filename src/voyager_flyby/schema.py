@@ -90,6 +90,19 @@ IMAGE_ANALYSIS_COLUMNS = {
     "synth_trunc_top": "REAL",
     "synth_trunc_bottom": "REAL",
     "dirty_synthesis": "INTEGER DEFAULT 0",
+    "synth3d_center_x": "REAL",
+    "synth3d_center_y": "REAL",
+    "synth3d_radius": "REAL",
+    "synth3d_ring_inclination": "REAL",
+    "synth3d_ring_roll": "REAL",
+    "synth3d_illum_azimuth": "REAL",
+    "synth3d_illum_phase": "REAL",
+    "synth3d_trunc_left": "REAL",
+    "synth3d_trunc_right": "REAL",
+    "synth3d_trunc_top": "REAL",
+    "synth3d_trunc_bottom": "REAL",
+    "score_3d": "REAL",
+    "dirty_synthesis_3d": "INTEGER DEFAULT 0",
 }
 
 TEMPORAL_REGISTRATION_COLUMNS = {

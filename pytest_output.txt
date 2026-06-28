@@ -1,0 +1,143 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.3, pytest-9.0.2, pluggy-1.6.0
+rootdir: /home/lobdellb/repos/voyager_flyby4
+configfile: pyproject.toml
+plugins: cov-7.1.0, anyio-4.13.0, mock-3.15.1
+collected 43 items / 7 errors
+
+==================================== ERRORS ====================================
+____________ ERROR collecting src/voyager_flyby/test_smoothness.py _____________
+src/voyager_flyby/test_smoothness.py:8: in <module>
+    with open("../../data/cache/images/VGISS_6112_C3480725_GEOMED.pkl", "rb") as f:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   FileNotFoundError: [Errno 2] No such file or directory: '../../data/cache/images/VGISS_6112_C3480725_GEOMED.pkl'
+_____________ ERROR collecting src/voyager_flyby/test_synthesis.py _____________
+src/voyager_flyby/test_synthesis.py:8: in <module>
+    with open("../../data/cache/images/VGISS_6112_C3480725_GEOMED.pkl", "rb") as f:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   FileNotFoundError: [Errno 2] No such file or directory: '../../data/cache/images/VGISS_6112_C3480725_GEOMED.pkl'
+____________ ERROR collecting src/voyager_flyby/test_synthesis2.py _____________
+src/voyager_flyby/test_synthesis2.py:8: in <module>
+    with open("../../data/cache/images/VGISS_6112_C3480725_GEOMED.pkl", "rb") as f:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   FileNotFoundError: [Errno 2] No such file or directory: '../../data/cache/images/VGISS_6112_C3480725_GEOMED.pkl'
+________________________ ERROR collecting test_db10.py _________________________
+test_db10.py:13: in <module>
+    print(df.iloc[0])
+          ^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pandas/core/indexing.py:1207: in __getitem__
+    return self._getitem_axis(maybe_callable, axis=axis)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pandas/core/indexing.py:1773: in _getitem_axis
+    self._validate_integer(key, axis)
+.venv/lib/python3.12/site-packages/pandas/core/indexing.py:1706: in _validate_integer
+    raise IndexError("single positional indexer is out-of-bounds")
+E   IndexError: single positional indexer is out-of-bounds
+________________________ ERROR collecting test_db11.py _________________________
+test_db11.py:13: in <module>
+    print(df.iloc[0])
+          ^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pandas/core/indexing.py:1207: in __getitem__
+    return self._getitem_axis(maybe_callable, axis=axis)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pandas/core/indexing.py:1773: in _getitem_axis
+    self._validate_integer(key, axis)
+.venv/lib/python3.12/site-packages/pandas/core/indexing.py:1706: in _validate_integer
+    raise IndexError("single positional indexer is out-of-bounds")
+E   IndexError: single positional indexer is out-of-bounds
+________________________ ERROR collecting test_db19.py _________________________
+.venv/lib/python3.12/site-packages/pandas/io/sql.py:2702: in execute
+    cur.execute(sql, *args)
+E   sqlite3.OperationalError: no such column: a.synth3d_center_x
+
+The above exception was the direct cause of the following exception:
+test_db19.py:46: in <module>
+    df = pd.read_sql_query(query, conn)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pandas/io/sql.py:497: in read_sql_query
+    return pandas_sql.read_query(
+.venv/lib/python3.12/site-packages/pandas/io/sql.py:2766: in read_query
+    cursor = self.execute(sql, params)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.12/site-packages/pandas/io/sql.py:2714: in execute
+    raise ex from exc
+E   pandas.errors.DatabaseError: Execution failed on sql '
+E               SELECT 
+E                   m.img_member,
+E                   m.start_time,
+E                   m.exposure_duration,
+E                   m.filter_name,
+E                   m.instrument_name,
+E                   m.image_lines,
+E                   m.image_line_samples,
+E                   m.pickle_path,
+E                   a.saturn_center_x,
+E                   a.saturn_center_y,
+E                   a.saturn_radius,
+E                   a.spring_center_x,
+E                   a.spring_center_y,
+E                   a.cog_x,
+E                   a.cog_y,
+E                   a.synth3d_center_x,
+E                   a.synth3d_center_y,
+E                   a.synth3d_radius,
+E                   a.synth3d_ring_inclination,
+E                   a.synth3d_ring_roll,
+E                   a.synth3d_illum_azimuth,
+E                   a.synth3d_illum_phase,
+E                   a.synth3d_trunc_left,
+E                   a.synth3d_trunc_right,
+E                   a.synth3d_trunc_top,
+E                   a.synth3d_trunc_bottom,
+E                   g.observer_ring_elevation_deg,
+E                   g.phase_angle_deg,
+E                   g.resolution_km_per_px
+E               FROM image_metadata m
+E               LEFT JOIN image_analysis a USING (img_member)
+E               LEFT JOIN images i ON i.file_path = m.img_member
+E               LEFT JOIN image_geometry g USING (image_id)
+E               WHERE m.is_target = 1
+E                 AND (
+E                   (m.start_time >= '1980-10-20' AND m.start_time < '1980-12-01' AND m.instrument_name LIKE '%WIDE ANGLE%')
+E                   OR
+E                   ((m.start_time < '1980-10-20' OR m.start_time >= '1980-12-01') AND m.instrument_name NOT LIKE '%WIDE ANGLE%')
+E                 )
+E   ': no such column: a.synth3d_center_x
+_____________________ ERROR collecting test_marimo_run.py ______________________
+ImportError while importing test module '/home/lobdellb/repos/voyager_flyby4/test_marimo_run.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+/usr/lib/python3.12/importlib/__init__.py:90: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+test_marimo_run.py:2: in <module>
+    from marimo._server.sessions import SessionManager
+E   ModuleNotFoundError: No module named 'marimo._server.sessions'
+=============================== warnings summary ===============================
+.venv/lib/python3.12/site-packages/pvl/collections.py:700
+  /home/lobdellb/repos/voyager_flyby4/.venv/lib/python3.12/site-packages/pvl/collections.py:700: PendingDeprecationWarning: The pvl.collections.Units object is deprecated, and may be removed at the next major patch. Please use pvl.collections.Quantity instead.
+    warnings.warn(
+
+.venv/lib/python3.12/site-packages/vicar/_LABEL_GRAMMAR.py:99
+  /home/lobdellb/repos/voyager_flyby4/.venv/lib/python3.12/site-packages/vicar/_LABEL_GRAMMAR.py:99: PyparsingDeprecationWarning: 'oneOf' deprecated - use 'one_of'
+    _BREAK = ((ZeroOrMore(White(' ')) + (FollowedBy(oneOf(', )'))
+
+.venv/lib/python3.12/site-packages/vicar/_LABEL_GRAMMAR.py:134
+  /home/lobdellb/repos/voyager_flyby4/.venv/lib/python3.12/site-packages/vicar/_LABEL_GRAMMAR.py:134: PyparsingDeprecationWarning: 'oneOf' deprecated - use 'one_of'
+    _OPT_SIGN = Optional(oneOf('+ -'))
+
+.venv/lib/python3.12/site-packages/vicar/_LABEL_GRAMMAR.py:173
+  /home/lobdellb/repos/voyager_flyby4/.venv/lib/python3.12/site-packages/vicar/_LABEL_GRAMMAR.py:173: PyparsingDeprecationWarning: 'oneOf' deprecated - use 'one_of'
+    _EXPO = Combine(Suppress(oneOf('e E d D')) + _OPT_SIGN + _INT)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+ERROR src/voyager_flyby/test_smoothness.py - FileNotFoundError: [Errno 2] No ...
+ERROR src/voyager_flyby/test_synthesis.py - FileNotFoundError: [Errno 2] No s...
+ERROR src/voyager_flyby/test_synthesis2.py - FileNotFoundError: [Errno 2] No ...
+ERROR test_db10.py - IndexError: single positional indexer is out-of-bounds
+ERROR test_db11.py - IndexError: single positional indexer is out-of-bounds
+ERROR test_db19.py - pandas.errors.DatabaseError: Execution failed on sql '
+ERROR test_marimo_run.py
+!!!!!!!!!!!!!!!!!!! Interrupted: 7 errors during collection !!!!!!!!!!!!!!!!!!!!
+================== 4 warnings, 7 errors in 858.13s (0:14:18) ===================

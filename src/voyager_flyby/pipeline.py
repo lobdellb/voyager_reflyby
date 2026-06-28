@@ -1172,6 +1172,25 @@ def _fit_frame_pass2(args):
         return None, e
 
 
+def _fit_frame_3d_pass(args):
+    """Worker helper for 3D synthesis fitting."""
+    pkl_path, prior_x, prior_y, prior_r, prior_inc, prior_roll, fixed_az, fixed_ph = args
+    import pickle
+    from voyager_flyby.synthesis import fit_synthesis_3d_to_frame
+    
+    try:
+        with open(pkl_path, "rb") as f:
+            arr = pickle.load(f)
+    except Exception as e:
+        return None, e
+        
+    try:
+        fit = fit_synthesis_3d_to_frame(arr, prior_x, prior_y, prior_r, prior_inc, prior_roll, fixed_az, fixed_ph)
+        return fit, None
+    except Exception as e:
+        return None, e
+
+
 def analyze_by_synthesis(recompute=False, step=1, pass1_only=False):
     """Refines Saturn location, radius, rings, and solar angles using Analysis by Synthesis."""
     from voyager_flyby import cache, filters, config
@@ -1366,6 +1385,154 @@ def analyze_by_synthesis(recompute=False, step=1, pass1_only=False):
             )
 
     print("[Synthesis] Done.")
+
+
+def analyze_by_3d_synthesis(recompute=False, step=1):
+    """Decoupled 3D Synthesis utilizing geometry priors."""
+    from voyager_flyby import cache, filters, config
+    from voyager_flyby.synthesis import smooth_temporal_angles
+    import pickle
+    import numpy as np
+    from tqdm import tqdm
+    from concurrent.futures import ProcessPoolExecutor
+    import os
+    import pandas as pd
+
+    cache.init_cache()
+
+    where_clause = f"{filters.VALID_IMAGE_WITH_PICKLE_SQL}"
+    records = cache.get_images(where_clause, order_by="ORDER BY m.start_time ASC")
+
+    if not records:
+        print("No target images to perform 3D analysis by synthesis.")
+        return
+
+    if step > 1:
+        records = records[::step]
+        print(f"[3D Synthesis] Subsampling dataset to every {step}-th image ({len(records)} frames).")
+
+    conn = cache.get_db_connection()
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SELECT COUNT(*) FROM image_analysis WHERE synth3d_center_x IS NOT NULL AND dirty_synthesis_3d = 0")
+        computed_count = cursor.fetchone()[0]
+    except Exception:
+        computed_count = 0
+    finally:
+        conn.close()
+
+    if computed_count == len(records) and not recompute:
+        print("3D Analysis by synthesis already computed for all images. Skipping...")
+        return
+        
+    # Fetch geometry priors keyed by img_member (the path string used in
+    # image_metadata). image_geometry.image_id joins to images.image_id, and
+    # images.file_path = image_metadata.img_member.
+    conn = cache.get_db_connection()
+    df_geom = pd.read_sql(
+        """
+        SELECT m.img_member, g.*
+        FROM image_metadata m
+        JOIN images i ON i.file_path = m.img_member
+        JOIN image_geometry g ON g.image_id = i.image_id
+        """,
+        conn,
+    )
+    conn.close()
+
+    geom_lookup = df_geom.set_index("img_member").to_dict("index")
+
+    pass_args = []
+    for row in records:
+        pkl_path = row["pickle_path"]
+        prior_x = row["spring_center_x"]
+        prior_y = row["spring_center_y"]
+        if prior_x is None or prior_x < 0 or prior_y is None or prior_y < 0:
+            prior_x = row["saturn_center_x"]
+            prior_y = row["saturn_center_y"]
+            if prior_x is None or prior_x < 0 or prior_y is None or prior_y < 0:
+                prior_x = row["cog_x"]
+                prior_y = row["cog_y"]
+                if prior_x is None or prior_x < 0 or prior_y is None or prior_y < 0:
+                    prior_x, prior_y = 500.0, 500.0
+
+        prior_r = row["saturn_radius"]
+        if prior_r is None or prior_r <= 0:
+            prior_r = 100.0
+            
+        geom = geom_lookup.get(row["img_member"])
+        if geom:
+            if not pd.isna(geom.get("resolution_km_per_px")) and geom["resolution_km_per_px"]:
+                prior_r = 60268.0 / geom["resolution_km_per_px"]
+            if not pd.isna(geom.get("observer_ring_elevation_deg")):
+                prior_inc = np.pi/2 - np.radians(geom["observer_ring_elevation_deg"])
+            else:
+                prior_inc = np.radians(75.0)
+            prior_roll = np.radians(geom["ring_pole_position_angle_deg"]) if not pd.isna(geom.get("ring_pole_position_angle_deg")) else 0.0
+            fixed_ph = np.radians(geom["phase_angle_deg"]) if not pd.isna(geom.get("phase_angle_deg")) else np.radians(30.0)
+            fixed_az = 0.0 # Default to 0 for now
+        else:
+            prior_inc = np.radians(75.0)
+            prior_roll = 0.0
+            fixed_ph = np.radians(30.0)
+            fixed_az = 0.0
+            
+        pass_args.append((pkl_path, prior_x, prior_y, prior_r, prior_inc, prior_roll, fixed_az, fixed_ph))
+
+    max_workers = 4
+    print(f"\n[3D Synthesis] Starting Decoupled 3D Fit on {len(records)} images using {max_workers} processes...")
+
+    fits = [None] * len(records)
+    with ProcessPoolExecutor(max_workers=max_workers) as executor:
+        from concurrent.futures import as_completed
+        futures = {executor.submit(_fit_frame_3d_pass, args): idx for idx, args in enumerate(pass_args)}
+        
+        for future in tqdm(as_completed(futures), total=len(futures), desc="3D Synthesis"):
+            idx = futures[future]
+            try:
+                fit, err = future.result()
+            except Exception as e:
+                fit, err = None, e
+                
+            row = records[idx]
+            if err is not None or fit is None:
+                if err is not None:
+                    print(f"Warning: Worker failed on {row['img_member']}: {err}")
+                fit = {
+                    "synth3d_center_x": pass_args[idx][1],
+                    "synth3d_center_y": pass_args[idx][2],
+                    "synth3d_radius": pass_args[idx][3],
+                    "synth3d_ring_inclination": pass_args[idx][4],
+                    "synth3d_ring_roll": pass_args[idx][5],
+                    "synth3d_illum_azimuth": pass_args[idx][6],
+                    "synth3d_illum_phase": pass_args[idx][7],
+                    "synth3d_trunc_left": 0.0,
+                    "synth3d_trunc_right": 1000.0,
+                    "synth3d_trunc_top": 0.0,
+                    "synth3d_trunc_bottom": 1000.0,
+                    "score_3d": 0.0
+                }
+            fits[idx] = fit
+            
+            # Write results
+            cache.update_image_analysis_fields(
+                row["img_member"],
+                synth3d_center_x=fit["synth3d_center_x"],
+                synth3d_center_y=fit["synth3d_center_y"],
+                synth3d_radius=fit["synth3d_radius"],
+                synth3d_ring_inclination=fit["synth3d_ring_inclination"],
+                synth3d_ring_roll=fit["synth3d_ring_roll"],
+                synth3d_illum_azimuth=fit["synth3d_illum_azimuth"],
+                synth3d_illum_phase=fit["synth3d_illum_phase"],
+                synth3d_trunc_left=fit["synth3d_trunc_left"],
+                synth3d_trunc_right=fit["synth3d_trunc_right"],
+                synth3d_trunc_top=fit["synth3d_trunc_top"],
+                synth3d_trunc_bottom=fit["synth3d_trunc_bottom"],
+                score_3d=fit["score_3d"],
+                dirty_synthesis_3d=0
+            )
+
+    print("[3D Synthesis] Complete.")
 
 
 def export_synthesis_images():

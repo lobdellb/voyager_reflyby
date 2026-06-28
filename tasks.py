@@ -212,6 +212,13 @@ def analyze_by_synthesis_task(c, recompute=False, step=1, pass1_only=False):
     pipeline.analyze_by_synthesis(recompute=recompute, step=int(step), pass1_only=pass1_only)
 
 
+@task(name="analyze-by-3d-synthesis", pre=[spring_stabilization_task])
+def analyze_by_3d_synthesis_task(c, recompute=False, step=100):
+    """Runs Decoupled 3D Analysis by Synthesis utilizing geometry priors."""
+    from voyager_flyby import pipeline
+    pipeline.analyze_by_3d_synthesis(recompute=recompute, step=int(step))
+
+
 @task(name="export-synthesis", pre=[analyze_by_synthesis_task])
 def export_synthesis_task(c):
     """Export synthesis-aligned images with Saturn body and ring overlays."""

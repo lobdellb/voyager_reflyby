@@ -3,6 +3,10 @@ import sqlite3
 import pandas as pd
 from pathlib import Path
 import marimo
+import sys
+from pathlib import Path
+sys.path.append(str(Path(__file__).parent.parent))
+
 import src.analysis.diagnostics_dashboard as dd
 import src.analysis.temporal_registration_analysis as tra
 

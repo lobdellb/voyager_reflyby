@@ -10,7 +10,7 @@ from typing import Dict, Any
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 
-def get_db_connection(db_path="data/voyager_cache.___sqlite"):
+def get_db_connection(db_path="data/cache/voyager_cache.sqlite"):
     """Returns a connection to the SQLite database."""
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
@@ -88,9 +88,9 @@ def fetch_opus_data():
     return df
 
 def seed_images_table(conn):
-    """Reads processed_images and inserts into images table if not already there."""
+    """Reads image_metadata and inserts into images table if not already there."""
     cursor = conn.cursor()
-    cursor.execute("SELECT id, img_member, lbl_data FROM processed_images")
+    cursor.execute("SELECT id, img_member, lbl_data FROM image_metadata")
     rows = cursor.fetchall()
     
     # Check what is already in images table
@@ -182,26 +182,24 @@ def import_opus(args):
     update_images = []
     
     for _, row in matched.iterrows():
-        if pd.isna(row["OPUS ID"]):
-            continue
-            
         image_id = row["image_id"]
-        update_images.append((row["OPUS ID"], image_id))
+        if not pd.isna(row["OPUS ID"]):
+            update_images.append((row["OPUS ID"], image_id))
         
-        # Helper to get midpoint
         def mp(col1, col2):
+            if pd.isna(row.get(col1)): return None
             return safe_midpoint(row.get(col1), row.get(col2))
             
         def sf(val):
-            if val is None or val == "" or pd.isna(val): return None
+            if pd.isna(val) or val is None or val == "": return None
             try: return float(val)
             except (ValueError, TypeError): return None
             
         geom = {
             "image_id": image_id,
             "observation_time_utc": row["observation_time_utc"],
-            "geometry_source": "OPUS",
-            "raw_geometry_metadata": row[df_opus.columns].to_json(),
+            "geometry_source": "OPUS" if not pd.isna(row["OPUS ID"]) else "INTERPOLATED",
+            "raw_geometry_metadata": row[df_opus.columns].to_json() if not pd.isna(row["OPUS ID"]) else None,
             
             "phase_angle_deg": mp("Observed Phase Angle (Min) [Saturn] (degrees)", "Observed Phase Angle (Max) [Saturn] (degrees)"),
             "incidence_angle_deg": mp("Observed Incidence Angle (Min) [Saturn] (degrees)", "Observed Incidence Angle (Max) [Saturn] (degrees)"),
@@ -393,6 +391,55 @@ def interpolate_spacecraft_trajectory(args):
     conn.commit()
     logging.info(f"Interpolated trajectory for {len(updates)} images.")
 
+def interpolate_geometry_data(args):
+    """
+    Interpolates missing geometry fields across time for images that did not match OPUS.
+    """
+    logging.info("Starting geometry interpolation...")
+    conn = get_db_connection(args.db)
+    
+    df = pd.read_sql("SELECT * FROM image_geometry ORDER BY observation_time_utc ASC", conn)
+    if len(df) == 0:
+        logging.error("No geometry data available to interpolate.")
+        return
+        
+    df['time_utc'] = pd.to_datetime(df['observation_time_utc'])
+    df = df.set_index('time_utc')
+    
+    # Columns to interpolate
+    cols_to_interp = [
+        "phase_angle_deg", "incidence_angle_deg", "emission_angle_deg",
+        "ring_center_phase_angle_deg", "ring_center_incidence_angle_deg", "ring_center_emission_angle_deg",
+        "solar_ring_elevation_deg", "observer_ring_elevation_deg",
+        "solar_ring_opening_angle_deg", "observer_ring_opening_angle_deg",
+        "ring_pole_position_angle_deg", "ring_pole_clock_angle_deg",
+        "ring_center_x_px", "ring_center_y_px", "ring_diameter_px",
+        "spacecraft_distance_km", "ring_center_distance_km", "resolution_km_per_px"
+    ]
+    
+    # Interpolate linearly over time
+    df[cols_to_interp] = df[cols_to_interp].astype(float)
+    df[cols_to_interp] = df[cols_to_interp].interpolate(method='time', limit_direction='both')
+    
+    # Write back to database
+    updates = []
+    for _, row in df.iterrows():
+        vals = [row[c] for c in cols_to_interp]
+        vals.append(row["image_id"])
+        updates.append(tuple(vals))
+        
+    set_clause = ", ".join([f"{c} = ?" for c in cols_to_interp])
+    
+    cursor = conn.cursor()
+    cursor.executemany(f"""
+        UPDATE image_geometry
+        SET {set_clause}
+        WHERE image_id = ?
+    """, updates)
+    
+    conn.commit()
+    logging.info(f"Interpolated missing OPUS geometry for {len(updates)} images.")
+
 def summarize(args):
     """
     1. Query database for totals, missingness, parameter ranges.
@@ -456,10 +503,11 @@ def summarize(args):
 
 def main():
     parser = argparse.ArgumentParser(description="Voyager 1 Saturn Geometry Data Collector")
-    parser.add_argument("--db", default="data/voyager_cache.___sqlite", help="Path to sqlite database")
+    parser.add_argument("--db", default="data/cache/voyager_cache.sqlite", help="Path to sqlite database")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     parser_opus = subparsers.add_parser("import-opus", help="Fetch OPUS metadata and match to images")
+    parser_interp_geom = subparsers.add_parser("interpolate-geometry", help="Interpolate missing geometry data")
     parser_trajectory = subparsers.add_parser("import-spacecraft-trajectory", help="Fetch JPL Horizons trajectory")
     parser_interpolate = subparsers.add_parser("interpolate-spacecraft-trajectory", help="Interpolate trajectory onto image timestamps")
     parser_summarize = subparsers.add_parser("summarize", help="Summarize the collected geometry data")
@@ -468,6 +516,8 @@ def main():
 
     if args.command == "import-opus":
         import_opus(args)
+    elif args.command == "interpolate-geometry":
+        interpolate_geometry_data(args)
     elif args.command == "import-spacecraft-trajectory":
         import_spacecraft_trajectory(args)
     elif args.command == "interpolate-spacecraft-trajectory":
