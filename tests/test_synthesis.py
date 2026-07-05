@@ -68,6 +68,35 @@ def test_truncation_masking():
     assert img[50, 50] > 0.0
 
 
+def test_truncation_swapping():
+    width, height = 100, 100
+    R = 20.0
+    xc, yc = 50.0, 50.0
+    
+    # Correctly ordered crop boundaries
+    params_ordered = [
+        xc, yc, R,
+        0.0, 0.0,
+        0.0, 0.0,
+        40.0, 60.0, 40.0, 60.0
+    ]
+    img_ordered = render_saturn_model(params_ordered, width, height)
+    
+    # Swapped crop boundaries
+    params_swapped = [
+        xc, yc, R,
+        0.0, 0.0,
+        0.0, 0.0,
+        60.0, 40.0, 60.0, 40.0
+    ]
+    img_swapped = render_saturn_model(params_swapped, width, height)
+    
+    # Both images should be identical
+    assert np.all(img_ordered == img_swapped)
+    assert img_swapped[50, 50] > 0.0
+
+
+
 def test_shadowing_mechanics():
     width, height = 100, 100
     R = 20.0
@@ -169,6 +198,40 @@ def test_temporal_smoothing():
     assert np.abs(fits[5]["synth_ring_inclination"] - 0.2) < 1e-4
     assert np.abs(fits[10]["synth_ring_roll"] - 0.5) < 1e-4
 
+    # Test circular-topology wrapping/unwrapping near +/- pi
+    # Scenario A: crossing pi (3.0 -> 3.1 -> -3.1 -> -3.0)
+    crossing_fits = [
+        {
+            "synth_ring_inclination": 0.2,
+            "synth_ring_roll": r,
+            "synth_illum_azimuth": r,
+            "synth_illum_phase": 0.3
+        }
+        for r in [3.0, 3.1, -3.1, -3.0]
+    ]
+    smooth_temporal_angles(crossing_fits, window_size=3)
+    expected_roll = [3.05, 3.1, -3.1, -3.05]
+    for idx, f in enumerate(crossing_fits):
+        assert np.abs(f["synth_ring_roll"] - expected_roll[idx]) < 1e-4
+        assert np.abs(f["synth_illum_azimuth"] - expected_roll[idx]) < 1e-4
+
+    # Scenario B: alternating near +/- pi (noise/outliers)
+    noise_fits = [
+        {
+            "synth_ring_inclination": 0.2,
+            "synth_ring_roll": 3.14 if i % 2 == 0 else -3.14,
+            "synth_illum_azimuth": 0.0,
+            "synth_illum_phase": 0.3
+        }
+        for i in range(10)
+    ]
+    smooth_temporal_angles(noise_fits, window_size=5)
+    # Check that all smoothed roll values are close to +/- pi (no 0.0 artifacts)
+    for f in noise_fits:
+        # Distance to pi on the circle is min(|val - pi|, |val + pi|)
+        dist_to_pi = min(np.abs(f["synth_ring_roll"] - np.pi), np.abs(f["synth_ring_roll"] + np.pi))
+        assert dist_to_pi < 0.015
+
 
 def test_truncation_penalty():
     from voyager_flyby.synthesis import evaluate_synthesis_fit
@@ -229,4 +292,44 @@ def test_grid_sweep_and_history():
         assert "params" in step
         assert len(step["params"]) == 11
         assert "loss" in step
+
+
+def test_evaluation_cache_functionality():
+    crop = np.zeros((50, 50))
+    gx = np.zeros((50, 50))
+    gy = np.zeros((50, 50))
+    
+    from voyager_flyby.synthesis import evaluate_synthesis_fit
+    cache = {"last_xk": None, "last_loss": None}
+    params = [25.0, 25.0, 10.0, 0.2, 0.1, 0.1, 0.3, 0.0, 50.0, 0.0, 50.0]
+    
+    loss = evaluate_synthesis_fit(params, crop, gx, gy, evaluation_cache=cache)
+    assert cache["last_xk"] is not None
+    assert np.allclose(cache["last_xk"], params)
+    assert cache["last_loss"] == loss
+
+    from voyager_flyby.synthesis import evaluate_synthesis_fit_3d
+    cache_3d = {"last_xk": None, "last_loss": None, "last_params_exact": None}
+    params_3d = [10.0, 0.1, 0.1, 0.0, 50.0, 0.0, 50.0, 0.2, 0.3]
+    real_mag_zero = np.zeros((50, 50), dtype=np.float32)
+    
+    loss_3d = evaluate_synthesis_fit_3d(params_3d, None, crop, gx, gy, real_mag_zero, evaluation_cache=cache_3d)
+    assert cache_3d["last_xk"] is not None
+    assert np.allclose(cache_3d["last_xk"], params_3d)
+    assert cache_3d["last_loss"] == loss_3d
+    assert cache_3d["last_params_exact"] is not None
+
+
+def test_pass1_center_pre_alignment():
+    width, height = 100, 100
+    R_gt = 20.0
+    xc_gt, yc_gt = 58.0, 43.0
+    gt_params = [xc_gt, yc_gt, R_gt, 0.2, 0.1, 0.1, 0.3, 0.0, 100.0, 0.0, 100.0]
+    img = render_saturn_model(gt_params, width, height)
+    
+    fit, history = fit_synthesis_to_frame(img, 50.0, 50.0, R_gt, return_history=True)
+    assert fit is not None
+    assert np.abs(fit["synth_center_x"] - xc_gt) < 1.5
+    assert np.abs(fit["synth_center_y"] - yc_gt) < 1.5
+
 

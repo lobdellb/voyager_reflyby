@@ -37,8 +37,8 @@ def render_saturn_model(params, width, height, config=None):
         np.cos(ring_inc)
     ])
     
-    # Division by zero guard for edge-on rings
-    n_ring_z = n_ring[2] if np.abs(n_ring[2]) > 1e-8 else 1e-8
+    # Division by zero guard for edge-on rings (preserving sign for small negative cosines)
+    n_ring_z = n_ring[2] if np.abs(n_ring[2]) > 1e-8 else (1e-8 if n_ring[2] >= 0 else -1e-8)
     
     # Depth where ray intersects ring plane: dx*nx + dy*ny + z*nz = 0
     z_ring = -(dx * n_ring[0] + dy * n_ring[1]) / n_ring_z
@@ -139,8 +139,10 @@ def render_saturn_model(params, width, height, config=None):
         I_ring_arr[in_shadow] = ambient
         img[ring_vis] = I_ring_arr
         
-    # 6. Apply truncation mask
-    trunc_mask = (X >= trunc_left) & (X <= trunc_right) & (Y >= trunc_top) & (Y <= trunc_bottom)
+    # 6. Apply truncation mask (ensuring bounds are ordered)
+    t_l, t_r = min(trunc_left, trunc_right), max(trunc_left, trunc_right)
+    t_t, t_b = min(trunc_top, trunc_bottom), max(trunc_top, trunc_bottom)
+    trunc_mask = (X >= t_l) & (X <= t_r) & (Y >= t_t) & (Y <= t_b)
     img[~trunc_mask] = 0.0
     
     return img
@@ -151,7 +153,7 @@ def get_gradients(img):
     gy = cv2.Sobel(img, cv2.CV_64F, 0, 1, ksize=3)
     return gx, gy
 
-def evaluate_synthesis_fit(params, real_crop, real_gx, real_gy, config=None, zncc_weight=None):
+def evaluate_synthesis_fit(params, real_crop, real_gx, real_gy, config=None, zncc_weight=None, evaluation_cache=None):
     """Objective function calculating negative gradient correlation with area-based truncation penalty."""
     if config is None:
         config = global_config
@@ -178,8 +180,9 @@ def evaluate_synthesis_fit(params, real_crop, real_gx, real_gy, config=None, znc
     
     total_corr = zncc_weight * corr_pixels + (1.0 - zncc_weight) * corr_edges
     
-    # Truncation boundary area penalty: penalize shrinking of the box
-    t_left, t_right, t_top, t_bottom = params[7], params[8], params[9], params[10]
+    # Truncation boundary area penalty: penalize shrinking of the box (ensuring bounds are ordered)
+    t_left, t_right = min(params[7], params[8]), max(params[7], params[8])
+    t_top, t_bottom = min(params[9], params[10]), max(params[9], params[10])
     penalty = 15.0 * (
         (t_left / width)**2 + 
         ((width - t_right) / width)**2 + 
@@ -187,9 +190,13 @@ def evaluate_synthesis_fit(params, real_crop, real_gx, real_gy, config=None, znc
         ((height - t_bottom) / height)**2
     )
     
-    return - total_corr + penalty
+    loss = - total_corr + penalty
+    if evaluation_cache is not None:
+        evaluation_cache["last_xk"] = np.copy(params)
+        evaluation_cache["last_loss"] = loss
+    return loss
 
-def evaluate_synthesis_fit_fixed_angles(params_reduced, fixed_angles, real_crop, real_gx, real_gy, config=None, zncc_weight=None):
+def evaluate_synthesis_fit_fixed_angles(params_reduced, fixed_angles, real_crop, real_gx, real_gy, config=None, zncc_weight=None, evaluation_cache=None):
     """Evaluates fit optimizing only center, radius, and truncation, keeping angles fixed."""
     # params_reduced: [x_c, y_c, R, trunc_left, trunc_right, trunc_top, trunc_bottom]
     # fixed_angles: [ring_inc, ring_roll, illum_azimuth, illum_phase]
@@ -199,7 +206,7 @@ def evaluate_synthesis_fit_fixed_angles(params_reduced, fixed_angles, real_crop,
         fixed_angles[2], fixed_angles[3],
         params_reduced[3], params_reduced[4], params_reduced[5], params_reduced[6]
     ]
-    return evaluate_synthesis_fit(params, real_crop, real_gx, real_gy, config, zncc_weight)
+    return evaluate_synthesis_fit(params, real_crop, real_gx, real_gy, config, zncc_weight, evaluation_cache)
 
 def fit_synthesis_to_frame(real_arr, prior_x, prior_y, prior_r, fixed_angles=None, config=None, return_history=False, zncc_weight=None):
     """Fits the 3D Saturn model parameters to a single frame using SciPy Powell minimizer."""
@@ -216,6 +223,7 @@ def fit_synthesis_to_frame(real_arr, prior_x, prior_y, prior_r, fixed_angles=Non
     
     real_crop = real_arr[ymin:ymax, xmin:xmax]
     real_gx, real_gy = get_gradients(real_crop)
+    real_mag = np.float32(np.sqrt(real_gx**2 + real_gy**2))
     
     crop_h, crop_w = real_crop.shape
     if crop_h < 5 or crop_w < 5:
@@ -244,6 +252,11 @@ def fit_synthesis_to_frame(real_arr, prior_x, prior_y, prior_r, fixed_angles=Non
             (0.0, float(crop_h))
         ]
         
+        evaluation_cache = {
+            "last_xk": None,
+            "last_loss": None
+        }
+
         def callback_pass2(xk):
             full_p = [
                 xk[0], xk[1], xk[2],
@@ -251,7 +264,10 @@ def fit_synthesis_to_frame(real_arr, prior_x, prior_y, prior_r, fixed_angles=Non
                 fixed_angles[2], fixed_angles[3],
                 xk[3], xk[4], xk[5], xk[6]
             ]
-            loss = evaluate_synthesis_fit_fixed_angles(xk, fixed_angles, real_crop, real_gx, real_gy, config, zncc_weight)
+            if evaluation_cache["last_xk"] is not None and np.allclose(full_p, evaluation_cache["last_xk"]):
+                loss = evaluation_cache["last_loss"]
+            else:
+                loss = evaluate_synthesis_fit_fixed_angles(xk, fixed_angles, real_crop, real_gx, real_gy, config, zncc_weight, None)
             iteration_history.append({
                 "params": full_p,
                 "loss": loss
@@ -260,7 +276,7 @@ def fit_synthesis_to_frame(real_arr, prior_x, prior_y, prior_r, fixed_angles=Non
         res = scipy.optimize.minimize(
             evaluate_synthesis_fit_fixed_angles,
             init_params_reduced,
-            args=(fixed_angles, real_crop, real_gx, real_gy, config, zncc_weight),
+            args=(fixed_angles, real_crop, real_gx, real_gy, config, zncc_weight, evaluation_cache),
             bounds=bounds_reduced,
             method="Powell",
             callback=callback_pass2 if return_history else None,
@@ -271,6 +287,12 @@ def fit_synthesis_to_frame(real_arr, prior_x, prior_y, prior_r, fixed_angles=Non
         abs_xc = best_params_reduced[0] + xmin
         abs_yc = best_params_reduced[1] + ymin
         
+        # Ensure final truncation bounds are ordered when writing to output
+        tl = min(best_params_reduced[3], best_params_reduced[4])
+        tr = max(best_params_reduced[3], best_params_reduced[4])
+        tt = min(best_params_reduced[5], best_params_reduced[6])
+        tb = max(best_params_reduced[5], best_params_reduced[6])
+
         out_dict = {
             "synth_center_x": abs_xc,
             "synth_center_y": abs_yc,
@@ -279,14 +301,36 @@ def fit_synthesis_to_frame(real_arr, prior_x, prior_y, prior_r, fixed_angles=Non
             "synth_ring_roll": fixed_angles[1],
             "synth_illum_azimuth": fixed_angles[2],
             "synth_illum_phase": fixed_angles[3],
-            "synth_trunc_left": best_params_reduced[3] + xmin,
-            "synth_trunc_right": best_params_reduced[4] + xmin,
-            "synth_trunc_top": best_params_reduced[5] + ymin,
-            "synth_trunc_bottom": best_params_reduced[6] + ymin,
+            "synth_trunc_left": tl + xmin,
+            "synth_trunc_right": tr + xmin,
+            "synth_trunc_top": tt + ymin,
+            "synth_trunc_bottom": tb + ymin,
             "score": -res.fun
         }
     else:
         # Pass 1: Optimize all 11 parameters
+        # Refine center prior using phase correlation on zero-mean gradient magnitudes of Saturn body (Issue #24)
+        class NoRingsConfig:
+            SYNTHESIS_RING_INNER_RATIO = 1e6
+            SYNTHESIS_RING_OUTER_RATIO = 0.0
+            SYNTHESIS_AMBIENT_LIGHT = 0.05
+        temp_inc = np.radians(50.0)
+        temp_roll = 0.0
+        temp_params = [init_xc, init_yc, prior_r, temp_inc, temp_roll, 0.0, np.radians(30.0), 0.0, float(crop_w), 0.0, float(crop_h)]
+        temp_synth = render_saturn_model(temp_params, crop_w, crop_h, config=NoRingsConfig())
+        tgx, tgy = get_gradients(temp_synth)
+        temp_mag = np.float32(np.sqrt(tgx**2 + tgy**2))
+        temp_mag_zero = temp_mag - np.mean(temp_mag)
+        
+        real_mag_zero = real_mag - np.mean(real_mag)
+        
+        (shift_dx, shift_dy), _ = cv2.phaseCorrelate(temp_mag_zero, real_mag_zero)
+        shift_dx = np.clip(shift_dx, -prior_r/2, prior_r/2)
+        shift_dy = np.clip(shift_dy, -prior_r/2, prior_r/2)
+        
+        init_xc += shift_dx
+        init_yc += shift_dy
+
         init_ring_inc = np.radians(15.0)
         init_ring_roll = 0.0
         init_illum_azimuth = 0.0
@@ -336,9 +380,17 @@ def fit_synthesis_to_frame(real_arr, prior_x, prior_y, prior_r, fixed_angles=Non
             (0.0, float(crop_h))
         ]
         
+        evaluation_cache = {
+            "last_xk": None,
+            "last_loss": None
+        }
+
         def callback_pass1(xk):
             full_p = list(xk)
-            loss = evaluate_synthesis_fit(xk, real_crop, real_gx, real_gy, config, zncc_weight)
+            if evaluation_cache["last_xk"] is not None and np.allclose(full_p, evaluation_cache["last_xk"]):
+                loss = evaluation_cache["last_loss"]
+            else:
+                loss = evaluate_synthesis_fit(xk, real_crop, real_gx, real_gy, config, zncc_weight, None)
             iteration_history.append({
                 "params": full_p,
                 "loss": loss
@@ -347,7 +399,7 @@ def fit_synthesis_to_frame(real_arr, prior_x, prior_y, prior_r, fixed_angles=Non
         res = scipy.optimize.minimize(
             evaluate_synthesis_fit,
             best_start_params,
-            args=(real_crop, real_gx, real_gy, config, zncc_weight),
+            args=(real_crop, real_gx, real_gy, config, zncc_weight, evaluation_cache),
             bounds=bounds,
             method="Powell",
             callback=callback_pass1 if return_history else None,
@@ -358,6 +410,12 @@ def fit_synthesis_to_frame(real_arr, prior_x, prior_y, prior_r, fixed_angles=Non
         abs_xc = best_params[0] + xmin
         abs_yc = best_params[1] + ymin
         
+        # Ensure final truncation bounds are ordered when writing to output
+        tl = min(best_params[7], best_params[8])
+        tr = max(best_params[7], best_params[8])
+        tt = min(best_params[9], best_params[10])
+        tb = max(best_params[9], best_params[10])
+
         out_dict = {
             "synth_center_x": abs_xc,
             "synth_center_y": abs_yc,
@@ -366,10 +424,10 @@ def fit_synthesis_to_frame(real_arr, prior_x, prior_y, prior_r, fixed_angles=Non
             "synth_ring_roll": best_params[4],
             "synth_illum_azimuth": best_params[5],
             "synth_illum_phase": best_params[6],
-            "synth_trunc_left": best_params[7] + xmin,
-            "synth_trunc_right": best_params[8] + xmin,
-            "synth_trunc_top": best_params[9] + ymin,
-            "synth_trunc_bottom": best_params[10] + ymin,
+            "synth_trunc_left": tl + xmin,
+            "synth_trunc_right": tr + xmin,
+            "synth_trunc_top": tt + ymin,
+            "synth_trunc_bottom": tb + ymin,
             "score": -res.fun
         }
 
@@ -403,9 +461,12 @@ def smooth_temporal_angles(synthesis_fits, window_size=25):
             res[idx] = np.median(arr[low:high])
         return res
         
+    def wrap_angle(val):
+        return (val + np.pi) % (2 * np.pi) - np.pi
+
     smoothed_inc = rolling_median(ring_inc, window_size)
-    smoothed_roll = rolling_median(ring_roll, window_size)
-    smoothed_az = rolling_median(illum_az, window_size)
+    smoothed_roll = wrap_angle(rolling_median(np.unwrap(ring_roll), window_size))
+    smoothed_az = wrap_angle(rolling_median(np.unwrap(illum_az), window_size))
     smoothed_ph = rolling_median(illum_ph, window_size)
     
     for idx, fit in enumerate(synthesis_fits):
@@ -414,33 +475,40 @@ def smooth_temporal_angles(synthesis_fits, window_size=25):
         fit["synth_illum_azimuth"] = smoothed_az[idx]
         fit["synth_illum_phase"] = smoothed_ph[idx]
 
-def evaluate_synthesis_fit_3d(params_shape, fixed_lighting, real_crop, real_gx, real_gy, real_mag, config=None, zncc_weight=None):
+def evaluate_synthesis_fit_3d(params_shape, fixed_lighting_unused, real_crop, real_gx, real_gy, real_mag_zero, config=None, zncc_weight=None, evaluation_cache=None):
     if config is None:
         config = global_config
     if zncc_weight is None:
         zncc_weight = getattr(config, "SYNTHESIS_ZNCC_WEIGHT", 0.5)
 
-    h, w = real_crop.shape
+    height, width = real_crop.shape
     
-    R, ring_roll, illum_az, t_left, t_right, t_top, t_bottom = params_shape
-    ring_inc, illum_ph = fixed_lighting
+    R, ring_roll, illum_az, t_left, t_right, t_top, t_bottom, ring_inc, illum_ph = params_shape
     
     # Step 1: Render un-truncated model centered in crop to find translation
-    params_center = [w/2.0, h/2.0, R, ring_inc, ring_roll, illum_az, illum_ph, 0.0, float(w), 0.0, float(h)]
-    synth_center = render_saturn_model(params_center, w, h, config)
+    params_center = [width/2.0, height/2.0, R, ring_inc, ring_roll, illum_az, illum_ph, 0.0, float(width), 0.0, float(height)]
+    synth_center = render_saturn_model(params_center, width, height, config)
     
     sgx, sgy = get_gradients(synth_center)
     synth_mag = np.float32(np.sqrt(sgx**2 + sgy**2))
+    synth_mag_zero = synth_mag - np.mean(synth_mag)
     
-    # Use phase correlate on gradients to find best shift
-    (dx, dy), _ = cv2.phaseCorrelate(synth_mag, real_mag)
+    # Use phase correlate on zero-mean gradients to find best shift
+    (dx, dy), _ = cv2.phaseCorrelate(synth_mag_zero, real_mag_zero)
     
     # Step 2: Evaluate the exact objective at the optimal center with truncation
-    best_xc = (w/2.0) + dx
-    best_yc = (h/2.0) + dy
+    best_xc = (width/2.0) + dx
+    best_yc = (height/2.0) + dy
     
     params_exact = [best_xc, best_yc, R, ring_inc, ring_roll, illum_az, illum_ph, t_left, t_right, t_top, t_bottom]
-    return evaluate_synthesis_fit(params_exact, real_crop, real_gx, real_gy, config, zncc_weight)
+    loss = evaluate_synthesis_fit(params_exact, real_crop, real_gx, real_gy, config, zncc_weight)
+    
+    if evaluation_cache is not None:
+        evaluation_cache["last_xk"] = np.copy(params_shape)
+        evaluation_cache["last_loss"] = loss
+        evaluation_cache["last_params_exact"] = params_exact
+        
+    return loss
 
 def fit_synthesis_3d_to_frame(real_arr, prior_x, prior_y, prior_r, prior_inc, prior_roll, fixed_az, fixed_ph, config=None, return_history=False, zncc_weight=None):
     if config is None:
@@ -458,16 +526,16 @@ def fit_synthesis_3d_to_frame(real_arr, prior_x, prior_y, prior_r, prior_inc, pr
     real_crop = real_arr[ymin:ymax, xmin:xmax]
     real_gx, real_gy = get_gradients(real_crop)
     real_mag = np.float32(np.sqrt(real_gx**2 + real_gy**2))
+    real_mag_zero = real_mag - np.mean(real_mag)
     
     crop_h, crop_w = real_crop.shape
     if crop_h < 5 or crop_w < 5:
         return None
         
-    fixed_lighting = [prior_inc, fixed_ph]
-    
     init_shape = [
         prior_r, prior_roll, fixed_az,
-        0.0, float(crop_w), 0.0, float(crop_h)
+        0.0, float(crop_w), 0.0, float(crop_h),
+        prior_inc, fixed_ph
     ]
     
     bounds = [
@@ -477,7 +545,9 @@ def fit_synthesis_3d_to_frame(real_arr, prior_x, prior_y, prior_r, prior_inc, pr
         (0.0, float(crop_w)),
         (0.0, float(crop_w)),
         (0.0, float(crop_h)),
-        (0.0, float(crop_h))
+        (0.0, float(crop_h)),
+        (max(0.0, prior_inc - np.radians(5.0)), min(np.pi/2, prior_inc + np.radians(5.0))),
+        (max(0.0, fixed_ph - np.radians(5.0)), min(np.pi, fixed_ph + np.radians(5.0)))
     ]
     
     history = {
@@ -485,24 +555,30 @@ def fit_synthesis_3d_to_frame(real_arr, prior_x, prior_y, prior_r, prior_inc, pr
         "iteration_history": []
     }
     
+    evaluation_cache = {
+        "last_xk": None,
+        "last_loss": None,
+        "last_params_exact": None
+    }
+    
     def callback(xk):
         if return_history:
-            # We must evaluate the objective again at xk to get the exact center
-            loss = evaluate_synthesis_fit_3d(xk, fixed_lighting, real_crop, real_gx, real_gy, real_mag, config, zncc_weight)
-            # Recompute center to log it correctly
-            R, ring_roll, illum_az, t_left, t_right, t_top, t_bottom = xk
-            ring_inc, illum_ph = fixed_lighting
-            params_center = [crop_w/2.0, crop_h/2.0, R, ring_inc, ring_roll, illum_az, illum_ph, 0.0, float(crop_w), 0.0, float(crop_h)]
-            synth_center = render_saturn_model(params_center, crop_w, crop_h, config)
-            
-            sgx, sgy = get_gradients(synth_center)
-            synth_mag = np.float32(np.sqrt(sgx**2 + sgy**2))
-            (dx, dy), _ = cv2.phaseCorrelate(synth_mag, real_mag)
-            
-            # Store the 11D equivalent representation so visualizers can render it
-            abs_xc = (crop_w/2.0) + dx
-            abs_yc = (crop_h/2.0) + dy
-            params_exact = [abs_xc, abs_yc, R, ring_inc, ring_roll, illum_az, illum_ph, t_left, t_right, t_top, t_bottom]
+            if evaluation_cache["last_xk"] is not None and np.allclose(xk, evaluation_cache["last_xk"]):
+                loss = evaluation_cache["last_loss"]
+                params_exact = evaluation_cache["last_params_exact"]
+            else:
+                loss = evaluate_synthesis_fit_3d(xk, None, real_crop, real_gx, real_gy, real_mag_zero, config, zncc_weight, None)
+                # Recover translation manually
+                R, ring_roll, illum_az, t_left, t_right, t_top, t_bottom, ring_inc, illum_ph = xk
+                params_center = [crop_w/2.0, crop_h/2.0, R, ring_inc, ring_roll, illum_az, illum_ph, 0.0, float(crop_w), 0.0, float(crop_h)]
+                synth_center = render_saturn_model(params_center, crop_w, crop_h, config)
+                sgx, sgy = get_gradients(synth_center)
+                synth_mag = np.float32(np.sqrt(sgx**2 + sgy**2))
+                synth_mag_zero = synth_mag - np.mean(synth_mag)
+                (dx, dy), _ = cv2.phaseCorrelate(synth_mag_zero, real_mag_zero)
+                abs_xc = (crop_w/2.0) + dx
+                abs_yc = (crop_h/2.0) + dy
+                params_exact = [abs_xc, abs_yc, R, ring_inc, ring_roll, illum_az, illum_ph, t_left, t_right, t_top, t_bottom]
             
             history["iteration_history"].append({
                 "params": params_exact,
@@ -512,7 +588,7 @@ def fit_synthesis_3d_to_frame(real_arr, prior_x, prior_y, prior_r, prior_inc, pr
     res = scipy.optimize.minimize(
         evaluate_synthesis_fit_3d,
         init_shape,
-        args=(fixed_lighting, real_crop, real_gx, real_gy, real_mag, config, zncc_weight),
+        args=(None, real_crop, real_gx, real_gy, real_mag_zero, config, zncc_weight, evaluation_cache),
         bounds=bounds,
         method="Powell",
         callback=callback,
@@ -520,17 +596,23 @@ def fit_synthesis_3d_to_frame(real_arr, prior_x, prior_y, prior_r, prior_inc, pr
     )
     
     # Recover translation
-    R, ring_roll, illum_az, t_left, t_right, t_top, t_bottom = res.x
-    ring_inc, illum_ph = fixed_lighting
+    R, ring_roll, illum_az, t_left, t_right, t_top, t_bottom, ring_inc, illum_ph = res.x
     params_center = [crop_w/2.0, crop_h/2.0, R, ring_inc, ring_roll, illum_az, illum_ph, 0.0, float(crop_w), 0.0, float(crop_h)]
     synth_center = render_saturn_model(params_center, crop_w, crop_h, config)
     sgx, sgy = get_gradients(synth_center)
     synth_mag = np.float32(np.sqrt(sgx**2 + sgy**2))
-    (dx, dy), _ = cv2.phaseCorrelate(synth_mag, real_mag)
+    synth_mag_zero = synth_mag - np.mean(synth_mag)
+    (dx, dy), _ = cv2.phaseCorrelate(synth_mag_zero, real_mag_zero)
     
     abs_xc = (crop_w/2.0) + dx + xmin
     abs_yc = (crop_h/2.0) + dy + ymin
     
+    # Ensure final truncation bounds are ordered when writing to output
+    tl = min(t_left, t_right)
+    tr = max(t_left, t_right)
+    tt = min(t_top, t_bottom)
+    tb = max(t_top, t_bottom)
+
     out_dict = {
         "synth3d_center_x": abs_xc,
         "synth3d_center_y": abs_yc,
@@ -539,10 +621,10 @@ def fit_synthesis_3d_to_frame(real_arr, prior_x, prior_y, prior_r, prior_inc, pr
         "synth3d_ring_roll": ring_roll,
         "synth3d_illum_azimuth": illum_az,
         "synth3d_illum_phase": illum_ph,
-        "synth3d_trunc_left": t_left + xmin,
-        "synth3d_trunc_right": t_right + xmin,
-        "synth3d_trunc_top": t_top + ymin,
-        "synth3d_trunc_bottom": t_bottom + ymin,
+        "synth3d_trunc_left": tl + xmin,
+        "synth3d_trunc_right": tr + xmin,
+        "synth3d_trunc_top": tt + ymin,
+        "synth3d_trunc_bottom": tb + ymin,
         "score_3d": -res.fun
     }
     

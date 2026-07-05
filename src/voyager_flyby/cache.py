@@ -424,30 +424,35 @@ def update_synthesis_results(
     synth_trunc_bottom: float,
     dirty_synthesis: int = 0
 ):
-    """Updates the synthesis results for an image in the database."""
+    """Upserts the synthesis results for an image in the database."""
     conn = get_db_connection()
     cursor = conn.cursor()
     query = """
-        UPDATE image_analysis 
-        SET 
-            synth_center_x = ?, 
-            synth_center_y = ?, 
-            synth_radius = ?, 
-            synth_ring_inclination = ?, 
-            synth_ring_roll = ?, 
-            synth_illum_azimuth = ?, 
-            synth_illum_phase = ?, 
-            synth_trunc_left = ?, 
-            synth_trunc_right = ?, 
-            synth_trunc_top = ?, 
-            synth_trunc_bottom = ?, 
-            dirty_synthesis = ?
-        WHERE img_member = ?
+        INSERT INTO image_analysis (
+            img_member, synth_center_x, synth_center_y, synth_radius, 
+            synth_ring_inclination, synth_ring_roll, synth_illum_azimuth, 
+            synth_illum_phase, synth_trunc_left, synth_trunc_right, 
+            synth_trunc_top, synth_trunc_bottom, dirty_synthesis
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(img_member) DO UPDATE SET 
+            synth_center_x = excluded.synth_center_x, 
+            synth_center_y = excluded.synth_center_y, 
+            synth_radius = excluded.synth_radius, 
+            synth_ring_inclination = excluded.synth_ring_inclination, 
+            synth_ring_roll = excluded.synth_ring_roll, 
+            synth_illum_azimuth = excluded.synth_illum_azimuth, 
+            synth_illum_phase = excluded.synth_illum_phase, 
+            synth_trunc_left = excluded.synth_trunc_left, 
+            synth_trunc_right = excluded.synth_trunc_right, 
+            synth_trunc_top = excluded.synth_trunc_top, 
+            synth_trunc_bottom = excluded.synth_trunc_bottom, 
+            dirty_synthesis = excluded.dirty_synthesis
     """
     try:
         cursor.execute(
             query,
             (
+                img_member,
                 synth_center_x,
                 synth_center_y,
                 synth_radius,
@@ -459,8 +464,7 @@ def update_synthesis_results(
                 synth_trunc_right,
                 synth_trunc_top,
                 synth_trunc_bottom,
-                dirty_synthesis,
-                img_member
+                dirty_synthesis
             )
         )
         conn.commit()

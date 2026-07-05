@@ -1304,7 +1304,10 @@ def analyze_by_synthesis(recompute=False, step=1, pass1_only=False):
 
     # Enforce smooth temporal regularization using rolling median
     print("\n[Synthesis] Enforcing temporal smoothing of ring and illumination angles...")
-    smooth_temporal_angles(pass1_fits, window_size=25)
+    w_size = max(3, 25 // step)
+    if w_size % 2 == 0:
+        w_size += 1
+    smooth_temporal_angles(pass1_fits, window_size=w_size)
 
     if pass1_only:
         print("\n[Synthesis] Writing Pass 1 fits to database and exiting early...")
@@ -1365,6 +1368,9 @@ def analyze_by_synthesis(recompute=False, step=1, pass1_only=False):
                 if err is not None:
                     print(f"Warning: Worker failed in Pass 2 on {row['img_member']}: {err}")
                 fit = pass1_fits[idx]
+                dirty_val = 1  # Keep it dirty because the Pass 2 fit failed/fell back
+            else:
+                dirty_val = 0  # Successfully completed Pass 2 fit
             final_fits[idx] = fit
             
             # Write final refined results progressively!
@@ -1381,7 +1387,7 @@ def analyze_by_synthesis(recompute=False, step=1, pass1_only=False):
                 synth_trunc_right=fit["synth_trunc_right"],
                 synth_trunc_top=fit["synth_trunc_top"],
                 synth_trunc_bottom=fit["synth_trunc_bottom"],
-                dirty_synthesis=0 # Fully complete
+                dirty_synthesis=dirty_val
             )
 
     print("[Synthesis] Done.")
@@ -1512,6 +1518,9 @@ def analyze_by_3d_synthesis(recompute=False, step=1):
                     "synth3d_trunc_bottom": 1000.0,
                     "score_3d": 0.0
                 }
+                dirty_val = 1  # Keep it dirty because the 3D fit failed/fell back
+            else:
+                dirty_val = 0  # Successfully completed 3D fit
             fits[idx] = fit
             
             # Write results
@@ -1529,7 +1538,7 @@ def analyze_by_3d_synthesis(recompute=False, step=1):
                 synth3d_trunc_top=fit["synth3d_trunc_top"],
                 synth3d_trunc_bottom=fit["synth3d_trunc_bottom"],
                 score_3d=fit["score_3d"],
-                dirty_synthesis_3d=0
+                dirty_synthesis_3d=dirty_val
             )
 
     print("[3D Synthesis] Complete.")

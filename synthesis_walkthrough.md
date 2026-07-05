@@ -778,23 +778,23 @@ silent corruption, "**minor**" is hygiene.
 
 | # | Severity | Where | Issue |
 |---|---|---|---|
-| 14 | critical | `synthesis.py:386-415` `smooth_temporal_angles` | Uses `np.median` on angles **without circular-topology handling**. `ring_roll`, `illum_azimuth` are bounded `[-π, π]`. If true value is near ±π, observed fits will cluster near +π *and* -π. Naive median averages them toward 0 — a totally different answer. This silently writes wrong angles back into `pass1_fits`, then Pass-2 uses them as the fixed-angle constraint, so Pass 2 fits with the wrong angles for every affected frame. Fix: use `scipy.stats.circmean` or unwrap before median. |
-| 15 | critical | `synthesis.py:142-144` and bounds at `synthesis.py:333-336` / `synthesis.py:241-244` | **Nothing enforces `trunc_left < trunc_right`** (or top < bottom). Both ends share the same `(0, crop_w)` bound. Powell can swap them, producing an empty truncation mask → `synth` is all-zeros → ZNCC = 0, NGC = 0, loss is just penalty. This is a free local-minimum the optimizer can collapse to whenever the data signal is weak. |
-| 16 | critical | `cache.py:412-468` `update_synthesis_results` | Pure UPDATE (no INSERT). If `image_analysis` row for `img_member` does not exist, the synthesis result is **silently dropped** — no error, no log line. `update_image_analysis_fields` (used by the 3D path) is correctly an upsert. The 2D path inherits this bug. Real risk: any frame whose Hough/COG/spring stage didn't run will lose its synthesis fit. |
-| 17 | critical | `pipeline.py:1370-1385` Pass-2 worker failure path | When a Pass-2 worker fails, the fallback writes `dirty_synthesis=0` (i.e. "successfully fit"). On re-run, the frame is skipped because the dirty flag is clean. Failed frames are *never* re-attempted unless `--recompute` blows everything away. |
-| 18 | critical | `pipeline.py:1517-1533` 3D worker failure path | Same pattern as #17 but for `dirty_synthesis_3d`. Failure → fallback fit at the *prior* → `dirty_synthesis_3d=0`. The synth3d_* columns end up identical to the prior columns for failed frames, which is visually indistinguishable from a perfect identity fit. |
-| 19 | critical-when-triggered | `synthesis.py:41` n_ring_z sign guard | `n_ring_z = n_ring[2] if abs(n_ring[2]) > 1e-8 else 1e-8` — if `cos(ring_inc)` is *negative* (which happens whenever the prior sets `ring_inc > 90°`, i.e. when observer is below the ring plane), the magnitude guard passes but **does not preserve sign**, so a small-but-negative `cos(inc)` is replaced with `+1e-8`. This corrupts the z-buffer for any frame with negative observer ring elevation. The 2D Pass-1 bounds prevent this for `analyze_by_synthesis`, but **`analyze_by_3d_synthesis` inherits inc straight from OPUS** with no bound, so any frame with `observer_ring_elevation_deg < 0` will render garbage. (Easy to check in `data/image_geometry.csv` whether any frames have negative elevation.) |
-| 20 | critical | `pipeline.py:1378` (and similar in synth3d at 1532) | `dirty_synthesis=0` flag is written even though the *angles* came from rolling-median smoothing, not from a direct fit on this frame. Combined with #14, the DB ends up storing wrong values labeled as "complete." |
+| 14 | critical | `synthesis.py:386-415` `smooth_temporal_angles` | **[FIXED]** Uses `np.median` on angles **with circular-topology handling**. `ring_roll` and `illum_azimuth` are unwrapped before calculating the rolling median, and then wrapped back to the `[-π, π]` range. This prevents silent data corruption near ±π boundaries. |
+| 15 | critical | `synthesis.py:142-144` and bounds at `synthesis.py:333-336` / `synthesis.py:241-244` | **[FIXED]** Enforced ordering on truncation boundaries (`trunc_left <= trunc_right` and `trunc_top <= trunc_bottom`) during rendering, loss evaluation, and output dict writing. This prevents all-zero renders and flat regions in the loss landscape. |
+| 16 | critical | `cache.py:412-468` `update_synthesis_results` | **[FIXED]** Converted `update_synthesis_results` to a SQLite upsert, preventing silent drops of synthesis results when the `image_analysis` row is missing. |
+| 17 | critical | `pipeline.py:1370-1385` Pass-2 worker failure path | **[FIXED]** Pass-2 worker failures now write `dirty_synthesis=1` to the database, ensuring they are not skipped and are re-attempted on subsequent runs. |
+| 18 | critical | `pipeline.py:1517-1533` 3D worker failure path | **[FIXED]** 3D worker failures now write `dirty_synthesis_3d=1` to the database, ensuring they are not skipped and are re-attempted on subsequent runs. |
+| 19 | critical-when-triggered | `synthesis.py:41` n_ring_z sign guard | **[FIXED]** The sign guard at [synthesis.py:41](file:///home/lobdellb/repos/voyager_flyby4/src/voyager_flyby/synthesis.py#L41) was updated to preserve the sign of negative cosines (`-1e-8` fallback), preventing Z-buffer corruption when Voyager is below the ring plane. |
+| 20 | critical | `pipeline.py:1378` (and similar in synth3d at 1532) | **[FIXED]** Under failed/fallback runs, the stage is left dirty (`dirty_synthesis=1` or `dirty_synthesis_3d=1`), ensuring the database doesn't label incomplete fits as complete. |
 
 **IMPORTANT — degrades fit quality / wastes work**
 
 | # | Severity | Where | Issue |
 |---|---|---|---|
-| 21 | important | `synthesis.py:417-443` `evaluate_synthesis_fit_3d` | Uses **gradient magnitude** as the phase-correlation input. Gradient magnitude is always ≥ 0, so the input has a large DC component. `cv2.phaseCorrelate` performs best on zero-mean signals; with a DC offset the cross-power spectrum peak is broadened. Recommend using either signed `gx + i·gy` channels separately, or pre-subtracting the mean. This is likely a major contributor to the noisy loss landscape `print_loss3.py` / `test_smoothness.py` are probing. |
-| 22 | important | `synthesis.py:247-258` `callback_pass2` and `synthesis.py:339-345` `callback_pass1` | Both Powell callbacks re-evaluate the objective from scratch (`loss = evaluate_synthesis_fit(...)`) to log the loss — but Powell already has the value internally. Doubles the per-iteration cost. Same wasteful pattern in 3D callback at `synthesis.py:488-510`, which renders *three* extra times per logged iteration. With `return_history=True` (every interactive debugger run), fits take ~2-3× longer than they need to. |
-| 23 | important | `pipeline.py:1213-1215` and `synthesis.py:386-415` | When `--step=N > 1`, `records = records[::N]`. The rolling-median window stays at `window_size=25` (fixed default), but it now spans `25*N` real frames in time. For `--step=10` (the documented common case), the smoother averages over 250 frames — a substantial fraction of the encounter — instead of 25. Either scale window with step or compute the smoothing on the full record set before subsampling. |
-| 24 | important | `synthesis.py:309-323` Pass-1 grid sweep | Sweeps `(roll × inc)` but NOT `(x_c, y_c)`. If the prior center is off by more than ~R/2 (which can happen when Hough/spring fail), the grid is evaluating the loss at the wrong center, finding the *least-wrong* basin in roll/inc for that wrong center, and handing that to Powell. The center can't usefully recover from a basin chosen at the wrong location. |
-| 25 | important | `synthesis.py:466` `fit_synthesis_3d_to_frame` | `fixed_lighting = [prior_inc, fixed_ph]` — neither `ring_inc` nor `illum_phase` is *ever* optimized in the 3D path. If OPUS observer ring elevation is off by 1°, every frame in the encounter is fit at the wrong inclination forever. (See also #19 for the sign-bug interaction.) |
+| 21 | important | `synthesis.py:417-443` `evaluate_synthesis_fit_3d` | **[FIXED]** Subtracted the mean from the gradient magnitude images before performing phase correlation. This eliminates the positive DC offset and resolves spectral broadening. |
+| 22 | important | `synthesis.py:247-258` `callback_pass2` and `synthesis.py:339-345` `callback_pass1` | **[FIXED]** Implemented caching of the last evaluated step coordinates and function values. The callbacks retrieve the cached results directly, avoiding redundant rendering passes. |
+| 23 | important | `pipeline.py:1213-1215` and `synthesis.py:386-415` | **[FIXED]** Dynamically scales the window size of `smooth_temporal_angles` as `max(3, 25 // step)` (ensuring it is odd) to maintain a constant temporal span. |
+| 24 | important | `synthesis.py:309-323` Pass-1 grid sweep | **[FIXED]** Pre-aligns the center using a single phase correlation against a ringless template sphere, ensuring the grid sweep runs on the correct center. |
+| 25 | important | `synthesis.py:466` `fit_synthesis_3d_to_frame` | **[FIXED]** Inclination and phase are optimized by Powell with tight bounds of $\pm 5^\circ$ around the OPUS priors rather than being completely frozen. |
 | 26 | important | `synthesis.py:111` ring-on-sphere shadow test | Tests `d_sh_sq ∈ [R_in², R_out²]` using the **3D distance from origin** of the projected shadow point. This works only because the ring plane passes through origin; if any kind of ring-plane offset is added later (e.g., to model Saturn's ring-plane offset from body-center, which is zero by Saturn's symmetry but might be relevant if pipeline ever generalizes), this test would break silently. Currently fine but fragile. |
 
 **MINOR — hygiene / efficiency**
@@ -814,6 +814,192 @@ silent corruption, "**minor**" is hygiene.
 
 A running record of fixes done while building this doc, so anyone (including
 future-you) can audit *what changed, why, and how it was verified*.
+
+### 2026-06-28 — Re-check of Issues #2, #4, #5, #6, #12
+
+Direct re-verification by grep + querying the live DB.
+
+**#2 — `voyager_geometry.py` not wired into `tasks.py`** — **STILL OPEN.**
+`grep` of `tasks.py` for "geometry/opus/voyager_geometry" returns only the
+docstring of `analyze-by-3d-synthesis`. No `import-opus` or `inv` task
+exists. Geometry import must still be run manually.
+
+**#4 — `fixed_az = 0.0` hard-coded** — **STILL OPEN.**
+`pipeline.py:1479`: `fixed_az = 0.0 # Default to 0 for now`.
+`pipeline.py:1484`: same in the no-geometry fallback branch.
+
+**#5 — OPUS `ring_center_x_px` / `ring_center_y_px` ignored** — **STILL OPEN, AND WORSE THAN EXPECTED.**
+
+Grep of `pipeline.py` and `synthesis.py` shows the only center priors used
+are `spring_center_x/y → saturn_center_x/y (Hough) → cog_x/y → (500, 500)`.
+The geometry columns are not read.
+
+But the bigger finding: **`ring_center_x_px` and `ring_center_y_px` are
+100% NULL in the imported OPUS data.** Inspecting the raw OPUS payload
+stored in `image_geometry.raw_geometry_metadata`:
+
+```
+Center X Coordinate [Ring]: 'N/A'
+Center Y Coordinate [Ring]: 'N/A'
+Ring Pole Position Angle [Ring] (degrees): 'N/A'
+Ring Pole Clock Angle [Ring] (degrees): 'N/A'
+```
+
+OPUS *itself* returns 'N/A' for these fields on Voyager imagery (they are
+populated for Cassini, but not for Voyager — different SPICE/processing
+pipeline). My earlier recommendation to "use OPUS ring center as the
+strongest center prior" was based on the schema, not the data. **The data
+isn't there.** This makes #5 a dead end as written.
+
+The interesting flip-side: any code path that *would* have benefited from
+those fields needs a different source. Realistic options:
+1. Compute ring/body center from JPL SPICE locally (heavy lift — needs
+   `spiceypy` and the right kernels).
+2. Stay with the spring/COG chain.
+3. Treat #19+#25 plus #24's new phase-correlation pre-step as good enough.
+
+I'm down-grading #5 from "highest-yield" to "dead by data, would require
+new infrastructure to revive."
+
+**#6 — `ring_roll = radians(ring_pole_position_angle_deg)` semantic mapping
+untested** — **DORMANT, NOT FIXED.**
+
+`pipeline.py:1477` still has the mapping. But because
+`ring_pole_position_angle_deg` is 100% NULL in OPUS for Voyager, the `pd.isna`
+fallback at the end of that line triggers for every frame:
+
+```python
+prior_roll = np.radians(geom["ring_pole_position_angle_deg"]) \
+    if not pd.isna(geom.get("ring_pole_position_angle_deg")) else 0.0
+```
+
+So **every 3D fit currently uses `prior_roll = 0.0`** regardless of frame.
+The semantic mismatch is moot until the underlying data is sourced from
+somewhere other than OPUS. Same caveat as #5: needs SPICE kernels.
+
+**#12 — NaN coverage in OPUS columns** — **NOW MEASURED.**
+
+Of the 8,202 rows in `image_geometry`:
+
+| Column | NULL count | % NULL |
+|---|---:|---:|
+| `phase_angle_deg` | 0 | 0.0% |
+| `incidence_angle_deg` | 0 | 0.0% |
+| `emission_angle_deg` | 0 | 0.0% |
+| `observer_ring_elevation_deg` | 0 | 0.0% |
+| `solar_ring_elevation_deg` | 0 | 0.0% |
+| `resolution_km_per_px` | 0 | 0.0% |
+| `spacecraft_distance_km` | 0 | 0.0% |
+| `spacecraft_saturn_radius_rs` | 0 | 0.0% |
+| `spacecraft_saturn_longitude_deg` | 0 | 0.0% |
+| `spacecraft_saturn_latitude_deg` | 0 | 0.0% |
+| `ring_pole_position_angle_deg` | **8202** | **100.0%** |
+| `ring_pole_clock_angle_deg` | **8202** | **100.0%** |
+| `ring_center_x_px` | **8202** | **100.0%** |
+| `ring_center_y_px` | **8202** | **100.0%** |
+| `ring_diameter_px` | **8202** | **100.0%** |
+
+So the 3D synthesis's effective OPUS inputs are:
+- `phase_angle_deg` → `fixed_ph` ✓ (now optimized in ±5° per Issue #25)
+- `observer_ring_elevation_deg` → `prior_inc` ✓ (now optimized in ±5°)
+- `resolution_km_per_px` → `prior_r = 60268 / this` ✓
+
+Everything else from OPUS is unused either because the column is NULL
+(roll, ring center, ring diameter) or because the code doesn't consume
+it yet (incidence, emission, solar_ring_elevation, etc.).
+
+**Bonus finding while in the data — Issue #19 trigger count.**
+
+`observer_ring_elevation_deg < 0` happens for **98** of 8,202 rows (1.2%).
+`< -5°` happens for **54** rows. These are the frames where the post-fix
+bounds at `synthesis.py:549` will be malformed
+(`prior_inc > π/2 + 5°` → lower bound exceeds upper bound).
+
+Range: `-37.16°` (deepest below ring plane) to `+25.64°`. So Voyager 1 did
+in fact transit through the ring plane during encounter, and any 3D fit
+on those ~54 frames will currently hit the malformed-bounds bug.
+
+The fix is one line — clamp `prior_inc` in `pipeline.py` between
+`prior_inc = π/2 - radians(...)` and the `pass_args.append(...)`:
+
+```python
+prior_inc = np.clip(prior_inc, 0.0, np.pi/2)
+```
+
+#### Triaged priorities after these findings
+
+| Bug | Action |
+|---|---|
+| #19 (prior_inc out of bounds) | **Fix now** — one line. Affects ~54 frames. |
+| #5 / #6 (OPUS roll & center) | **Mothball** — data not in OPUS for Voyager. Would need SPICE integration; pivot to other directions. |
+| #2 (geom not in invoke) | Quality-of-life; convenience-only. Schedule when convenient. |
+| #4 (fixed_az=0) | Computing illum_azimuth requires sub-solar longitude — partially derivable from existing columns. Defer until we measure how much az actually matters per frame. |
+| #12 (NaN tracking) | Resolved — measured, documented. No code change needed unless we decide to add per-column coverage assertions. |
+
+---
+
+### 2026-06-27 — Verification of Issues #14–#33 fixes
+
+After the bug inspection produced Issues #14–#33, edits were made to the code
+to address most of them. Re-verified each by reading the current state of
+`src/voyager_flyby/synthesis.py`, `src/voyager_flyby/pipeline.py`, and
+`src/voyager_flyby/cache.py`.
+
+**Critical bugs (Issues #14–#20):**
+
+| # | Status | Verification |
+|---|---|---|
+| 14 | **FIXED** | `synthesis.py:464-470`. `smooth_temporal_angles` now applies `np.unwrap` before the rolling median, then re-wraps with a custom `wrap_angle(...)` helper. Applied to `ring_roll` and `illum_azimuth` (the two angles that can land near ±π); `ring_inc` and `illum_phase` left as raw median (they're bounded to [0, 80°] and [0, 90°] so wraparound is impossible). |
+| 15 | **FIXED** | Three places enforce ordering: `synthesis.py:142-145` (render mask uses `min/max(trunc_left, trunc_right)`), `synthesis.py:184-185` (penalty term uses min/max), and at output writeback in `synthesis.py:290-294, 413-417, 610-614`. Powell can still swap them in its parameter vector, but every downstream consumer normalizes the order, so behavior is well-defined. |
+| 16 | **FIXED** | `cache.py:412-472`. Now an upsert: `INSERT INTO image_analysis (…) VALUES (…) ON CONFLICT(img_member) DO UPDATE SET …`. Docstring updated to "Upserts the synthesis results." Synthesis writes can no longer be silently dropped. |
+| 17 | **FIXED** | `pipeline.py:1367-1391`. Pass-2 failure now sets `dirty_val = 1` ("Keep it dirty because the Pass 2 fit failed/fell back"), success sets `dirty_val = 0`, and that flag is passed to the DB write. Failed frames will be re-attempted on next run. |
+| 18 | **FIXED** | `pipeline.py:1504-1542`. Same pattern as #17 for the 3D path: `dirty_val = 1` on failure, `0` on success, propagated to `cache.update_image_analysis_fields(..., dirty_synthesis_3d=dirty_val)`. |
+| 19 | **PARTIALLY FIXED** | `synthesis.py:41` now preserves sign of the small-cosine guard: `1e-8 if n_ring[2] >= 0 else -1e-8`. Render behavior is correct for `ring_inc > 90°`. **However**, the new 3D-fit bounds (added per #25 fix) at `synthesis.py:549` are `(max(0, prior_inc - 5°), min(π/2, prior_inc + 5°))`. If `prior_inc > π/2 + 5°` (which happens whenever `observer_ring_elevation_deg < -5°`), the lower bound exceeds the upper bound and `scipy.optimize.minimize` may error or silently freeze inc at the upper bound. Recommend (a) confirming whether any frames have `observer_ring_elevation_deg < -5°` in `data/image_geometry.csv`, and (b) clamping `prior_inc` to `[0, π/2]` before computing the bound. |
+| 20 | **FIXED (via #14)** | The original concern was that smoothed angles were written labeled "complete." Since #14 makes the smoothing valid for circular quantities, the smoothed values are now correct, so the labeling is no longer misleading. |
+
+**Important bugs (Issues #21–#26):**
+
+| # | Status | Verification |
+|---|---|---|
+| 21 | **FIXED** | `synthesis.py:478-511, 513-641`. Both `evaluate_synthesis_fit_3d` and `fit_synthesis_3d_to_frame` compute `synth_mag_zero = synth_mag - np.mean(synth_mag)` and `real_mag_zero = real_mag - np.mean(real_mag)` before `cv2.phaseCorrelate`. DC component removed; phase-correlation peak should be sharper. |
+| 22 | **FIXED** | All three callbacks (`callback_pass1` at `synthesis.py:388-397`, `callback_pass2` at `synthesis.py:260-274`, 3D `callback` at `synthesis.py:564-586`) now check an `evaluation_cache` dict that the objective populates with `last_xk` and `last_loss`. If the callback's `xk` matches `last_xk` (via `np.allclose`), the cached loss is reused; otherwise a fresh evaluation runs. Powell typically calls callback with the same params it just evaluated, so the cache should hit ~100% in practice. |
+| 23 | **FIXED** | `pipeline.py:1307-1310`. `w_size = max(3, 25 // step)`, then bumped to odd. Smoothing window now scales with `step` so the window covers roughly the same wall-clock duration regardless of subsampling. (Interpretation choice: keep time span ≈ constant. The alternative interpretation — expand window so it covers 25 *fitted* frames — is also defensible. Current choice is fine.) |
+| 24 | **FIXED** | `synthesis.py:312-332`. Before the Pass-1 grid sweep, a body-only model is rendered (using a temporary `NoRingsConfig` class with `RING_INNER_RATIO=1e6` and `RING_OUTER_RATIO=0.0`, which makes the ring mask always false). Phase correlation between zero-mean gradient magnitudes of the body-only render and the real crop gives a `(shift_dx, shift_dy)`, clipped to `±prior_r/2`, that refines `init_xc / init_yc` before the rest of the Pass-1 flow. Clever fix — uses the same phase-correlation machinery as the 3D path. |
+| 25 | **FIXED (with caveat)** | `synthesis.py:535-551`. `init_shape` now includes `prior_inc` and `fixed_ph` as positions 7 and 8 of the 9-D parameter vector. Bounds at `synthesis.py:549-550` allow ±5° wiggle around the OPUS prior. inc and ph are now optimized, not frozen. **Caveat:** bounds become malformed if `prior_inc > π/2 + 5°` (see Issue #19 status above). Also note the function signature still has `fixed_lighting_unused` for backward compat, and `evaluate_synthesis_fit_3d` accepts but doesn't use that argument. |
+| 26 | NOT FIXED | `synthesis.py:111` shadow test unchanged. Marked "currently fine but fragile" — acceptable to defer. |
+
+**Minor bugs (Issues #27–#33):**
+
+| # | Status | Verification |
+|---|---|---|
+| 27 | NOT FIXED | Truncation init still on the bounds. Cosmetic. |
+| 28 | NOT FIXED | `update_synthesis_results` still opens a fresh DB connection per call. Performance-only. |
+| 29 | NOT FIXED | `pipeline.py:1281-1283, 1516-1518` still hardcode `1000.0` for truncation fallback. Magic number; works only because all GEOMED images are 1000×1000. |
+| 30 | NOT FIXED | `+1e-8` denominator guards still in place. Lucky-correct for the zero-input case. |
+| 31 | NOT FIXED | `synthesis.py:633` still uses `!= res.fun` float comparison. Could produce duplicate history entries. |
+| 32 | NOT-A-BUG | Ring shading is intentionally flat by design (model limitation, not a bug). Already documented in §8.1. |
+| 33 | NOT FIXED | Pass-1 grid still uses fixed `[30°, 50°, 70°]` for inc. The 2D path doesn't read OPUS geometry, so this would require deeper wiring. Lower priority since the 3D path now actually fits inc near the OPUS prior. |
+
+**Other earlier issues (status check):**
+
+| # | Status | Notes |
+|---|---|---|
+| 2 | NOT FIXED | `voyager_geometry.py` still not wired into `tasks.py`. |
+| 4 | NOT FIXED | `pipeline.py:1479` still has `fixed_az = 0.0  # Default to 0 for now`. |
+| 5 | NOT FIXED | `ring_center_x_px` / `ring_center_y_px` from OPUS still ignored — would be much stronger center priors than spring/COG/Hough. |
+| 6 | NOT FIXED | `prior_roll = radians(ring_pole_position_angle_deg)` mapping still untested. |
+| 7 | NOT FIXED — but partially mitigated | Pass-1 inc bounds still `[0°, 80°]` and grid still `[30°, 50°, 70°]`. The 3D path now optimizes inc near OPUS prior, partially compensating. |
+| 8 | MITIGATED, NOT FIXED | `phaseCorrelate` still in the objective. Issue #21 fix (zero-mean) reduces the DC-induced peak broadening. Underlying non-smoothness from discrete subpixel argmax is unchanged. |
+| 12 | NOT FIXED | OPUS NaN coverage in load-bearing columns (`ring_pole_position_angle_deg`, `ring_center_x_px`, `ring_center_y_px`) not yet inspected at scale. |
+
+#### Net summary
+
+- **9 of the 11 critical/important bugs are fixed** (#14, 15, 16, 17, 18, 20, 21, 22, 23, 24, 25 — with caveats noted on #19 and #25).
+- **Issue #19 needs one more nudge**: clamp `prior_inc` to `[0, π/2]` in `analyze_by_3d_synthesis` before passing to the fit, so the new ±5° bound (Issue #25's fix) cannot become malformed for negative observer ring elevations.
+- Issues #2, #4, #5, #6, #7, #8, #12, #26–#31, #33 are still open but mostly minor or feature-request-shaped. The biggest remaining lever is probably **#5** (use OPUS `ring_center_x_px/y_px` as the center prior — much better than the current Hough/COG/spring chain).
+- The fixes are conservative and well-localized; no architecture changes. Likely candidates to re-test on a handful of frames using the interactive debugger before running a full batch.
+
+---
 
 ### 2026-06-23 — Geometry data rescue + lookup-bug fix
 

@@ -124,3 +124,58 @@ def test_get_images_unprocessed_centering(init_db):
     unprocessed = cache.get_images(filters.FILTER_UNPROCESSED_CENTERING)
     assert len(unprocessed) == 1
     assert unprocessed[0]['img_member'] == "t2.img"
+
+
+def test_update_synthesis_results_upsert(init_db):
+    cache.record_metadata("test.tar.gz", "t1.lbl", "t1.img", is_target=True)
+    cache.update_synthesis_results(
+        img_member="t1.img",
+        synth_center_x=12.0,
+        synth_center_y=34.0,
+        synth_radius=56.0,
+        synth_ring_inclination=0.1,
+        synth_ring_roll=0.2,
+        synth_illum_azimuth=0.3,
+        synth_illum_phase=0.4,
+        synth_trunc_left=10.0,
+        synth_trunc_right=90.0,
+        synth_trunc_top=10.0,
+        synth_trunc_bottom=90.0,
+        dirty_synthesis=1
+    )
+
+    conn = cache.get_db_connection()
+    c = conn.cursor()
+    c.execute("SELECT * FROM image_analysis WHERE img_member='t1.img'")
+    row = c.fetchone()
+    conn.close()
+
+    assert row is not None
+    assert row['synth_center_x'] == 12.0
+    assert row['synth_radius'] == 56.0
+    assert row['dirty_synthesis'] == 1
+
+    cache.update_synthesis_results(
+        img_member="t1.img",
+        synth_center_x=15.0,
+        synth_center_y=34.0,
+        synth_radius=56.0,
+        synth_ring_inclination=0.1,
+        synth_ring_roll=0.2,
+        synth_illum_azimuth=0.3,
+        synth_illum_phase=0.4,
+        synth_trunc_left=10.0,
+        synth_trunc_right=90.0,
+        synth_trunc_top=10.0,
+        synth_trunc_bottom=90.0,
+        dirty_synthesis=0
+    )
+
+    conn = cache.get_db_connection()
+    c = conn.cursor()
+    c.execute("SELECT * FROM image_analysis WHERE img_member='t1.img'")
+    row = c.fetchone()
+    conn.close()
+
+    assert row['synth_center_x'] == 15.0
+    assert row['dirty_synthesis'] == 0
