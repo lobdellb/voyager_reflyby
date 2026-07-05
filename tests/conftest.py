@@ -15,8 +15,10 @@ def mock_cache_paths(monkeypatch):
     file_dir = base_path / "images"
     
     import voyager_flyby.cache as cache
+    import voyager_flyby.stages as stages
     monkeypatch.setattr(cache, "DB_PATH", db_path)
     monkeypatch.setattr(cache, "FILE_CACHE_DIR", file_dir)
+    monkeypatch.setattr(stages, "BYPASS_DEPENDENCY_VERIFICATION", True)
     
     yield
     

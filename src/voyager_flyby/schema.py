@@ -184,6 +184,13 @@ IMAGE_GEOMETRY_COLUMNS = {
     "spacecraft_saturn_latitude_deg": "REAL",
 }
 
+PIPELINE_CHECKPOINTS_COLUMNS = {
+    "stage_name": "TEXT PRIMARY KEY",
+    "completed_at": "TEXT",
+    "parameters": "JSON",
+    "status": "TEXT"
+}
+
 TABLES = {
     "image_metadata": IMAGE_METADATA_COLUMNS,
     "image_analysis": IMAGE_ANALYSIS_COLUMNS,
@@ -192,6 +199,7 @@ TABLES = {
     "temporal_registration_backward": TEMPORAL_REGISTRATION_COLUMNS,
     "images": IMAGES_COLUMNS,
     "image_geometry": IMAGE_GEOMETRY_COLUMNS,
+    "pipeline_checkpoints": PIPELINE_CHECKPOINTS_COLUMNS,
 }
 
 # Tables that should be dropped if they exist (removed from the schema).

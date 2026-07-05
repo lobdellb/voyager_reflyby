@@ -522,6 +522,12 @@ def main():
         import_spacecraft_trajectory(args)
     elif args.command == "interpolate-spacecraft-trajectory":
         interpolate_spacecraft_trajectory(args)
+        try:
+            from voyager_flyby import stages
+            stages.mark_stage_complete(args.db, "fetch_geometry")
+            logging.info("Marked stage 'fetch_geometry' as complete.")
+        except Exception as e:
+            logging.warning(f"Could not mark stage 'fetch_geometry' complete: {e}")
     elif args.command == "summarize":
         summarize(args)
 

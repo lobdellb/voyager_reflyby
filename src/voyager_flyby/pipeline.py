@@ -9,7 +9,7 @@ from tqdm import tqdm
 from vicar import VicarImage
 from PIL import Image, ImageDraw
 import cv2
-from voyager_flyby import cache, filters
+from voyager_flyby import cache, filters, stages
 
 
 def _parse_pvl_date(date_str):
@@ -334,9 +334,12 @@ def export_centered_normalized_images_for_display(filename_format="numeric"):
 
 def analyze_target_images_centering():
     """Stage 2.5: Run Hough Circle Transform to find Saturn's center and radius."""
+    stages.verify_stage_dependencies(cache.DB_PATH, "centering")
     records = cache.get_images(filters.FILTER_UNPROCESSED_CENTERING)
     if not records:
         print("No new images to analyze for centering.")
+        if stages.STAGES["centering"].is_valid(cache.DB_PATH):
+            stages.mark_stage_complete(cache.DB_PATH, "centering")
         return
 
     print(f"\n[Stage 2.5] Analyzing {len(records)} images for centering...")
@@ -389,10 +392,14 @@ def analyze_target_images_centering():
                 saturn_radius=-1.0,
                 dirty_centering=0,
             )
+    
+    if stages.STAGES["centering"].is_valid(cache.DB_PATH):
+        stages.mark_stage_complete(cache.DB_PATH, "centering")
 
 
 def flag_bad_images():
     """Loads manually identified bad images and flags them in the database."""
+    stages.verify_stage_dependencies(cache.DB_PATH, "flag_bad")
     bad_images_file = Path("data/saturn_bad_images.json")
     if not bad_images_file.exists():
         print("No saturn_bad_images.json found, skipping flagging bad images.")
@@ -406,13 +413,17 @@ def flag_bad_images():
     if bad_filenames:
         cache.update_flagged_bad_images(bad_filenames)
         print(f"Flagged {len(bad_filenames)} images as bad.")
+    stages.mark_stage_complete(cache.DB_PATH, "flag_bad")
 
 
 def compute_image_center_of_gravity():
     """Compute intensity-weighted centroid (COG) for each image using raw pixel values."""
+    stages.verify_stage_dependencies(cache.DB_PATH, "centering")
     records = cache.get_images(filters.FILTER_UNPROCESSED_COG)
     if not records:
         print("No new images to compute COG for.")
+        if stages.STAGES["centering"].is_valid(cache.DB_PATH):
+            stages.mark_stage_complete(cache.DB_PATH, "centering")
         return
 
     print(f"\n[COG] Computing center of gravity for {len(records)} images...")
@@ -449,6 +460,9 @@ def compute_image_center_of_gravity():
         cache.update_image_analysis_fields(
             row['img_member'], cog_x=cog_x, cog_y=cog_y, cog_std=cog_std, dirty_cog=0
         )
+    
+    if stages.STAGES["centering"].is_valid(cache.DB_PATH):
+        stages.mark_stage_complete(cache.DB_PATH, "centering")
 
 
 def export_cog_centered_images():
@@ -531,7 +545,8 @@ def export_cog_centered_images():
 
 def estimate_temporal_registration():
     """Stage: Run temporal registration over consecutive frame pairs."""
-    from voyager_flyby import cache, filters, config
+    stages.verify_stage_dependencies(cache.DB_PATH, "temporal_registration")
+    from voyager_flyby import config
     from voyager_flyby.temporal_registration import estimate_best_offset_for_pair, estimate_all_offsets_for_pair
     import os
     import pickle
@@ -673,6 +688,7 @@ def estimate_temporal_registration():
         batch_results.clear()
         
     print("[Temporal Registration] Complete.")
+    stages.mark_stage_complete(cache.DB_PATH, "temporal_registration")
 
 
 def export_temporal_stabilized_images(objective_name: str):
@@ -807,7 +823,8 @@ def export_temporal_stabilized_images(objective_name: str):
 
 def compute_spring_stabilization(recompute=False):
     """Compute spring-stabilized center coordinates for all target images using sequence-based resets."""
-    from voyager_flyby import cache, filters, config
+    from voyager_flyby import config
+    stages.verify_stage_dependencies(cache.DB_PATH, "spring_stabilization")
     cache.init_cache()
     
     where_clause = f"{filters.VALID_IMAGE_WITH_PICKLE_SQL}"
@@ -950,6 +967,7 @@ def compute_spring_stabilization(recompute=False):
         )
         
     print("[Spring Stabilization] Trajectory computation complete.")
+    stages.mark_stage_complete(cache.DB_PATH, "spring_stabilization")
 
 
 def export_spring_stabilized_images():
@@ -1193,7 +1211,8 @@ def _fit_frame_3d_pass(args):
 
 def analyze_by_synthesis(recompute=False, step=1, pass1_only=False):
     """Refines Saturn location, radius, rings, and solar angles using Analysis by Synthesis."""
-    from voyager_flyby import cache, filters, config
+    stages.verify_stage_dependencies(cache.DB_PATH, "synthesis")
+    from voyager_flyby import config
     from voyager_flyby.synthesis import smooth_temporal_angles
     import pickle
     import numpy as np
@@ -1391,11 +1410,13 @@ def analyze_by_synthesis(recompute=False, step=1, pass1_only=False):
             )
 
     print("[Synthesis] Done.")
+    stages.mark_stage_complete(cache.DB_PATH, "synthesis", {"step": step, "pass1_only": pass1_only})
 
 
 def analyze_by_3d_synthesis(recompute=False, step=1):
     """Decoupled 3D Synthesis utilizing geometry priors."""
-    from voyager_flyby import cache, filters, config
+    stages.verify_stage_dependencies(cache.DB_PATH, "synthesis3d")
+    from voyager_flyby import config
     from voyager_flyby.synthesis import smooth_temporal_angles
     import pickle
     import numpy as np
@@ -1542,6 +1563,7 @@ def analyze_by_3d_synthesis(recompute=False, step=1):
             )
 
     print("[3D Synthesis] Complete.")
+    stages.mark_stage_complete(cache.DB_PATH, "synthesis3d", {"step": step})
 
 
 def export_synthesis_images():
