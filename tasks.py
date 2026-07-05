@@ -308,4 +308,21 @@ def make_video_synthesis_task(c, fps=25):
     print(f"\nVideo successfully rendered to {output_filename}")
 
 
+@task(name="fetch-geometry", pre=[init_db])
+def fetch_geometry_task(c):
+    """Fetch OPUS geometry and Horizon trajectories and update the DB."""
+    print("Step 1/4: Importing metadata from OPUS API...")
+    c.run("uv run python src/tools/voyager_geometry.py import-opus", in_stream=False)
+    print("\nStep 2/4: Interpolating missing geometry fields...")
+    c.run("uv run python src/tools/voyager_geometry.py interpolate-geometry", in_stream=False)
+    print("\nStep 3/4: Importing spacecraft trajectory from JPL Horizons...")
+    c.run("uv run python src/tools/voyager_geometry.py import-spacecraft-trajectory", in_stream=False)
+    print("\nStep 4/4: Interpolating trajectory onto image timestamps...")
+    c.run("uv run python src/tools/voyager_geometry.py interpolate-spacecraft-trajectory", in_stream=False)
+    print("\nSummary of imported geometry:")
+    c.run("uv run python src/tools/voyager_geometry.py summarize", in_stream=False)
+
+
+
+
 
