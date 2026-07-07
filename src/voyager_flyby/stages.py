@@ -30,38 +30,17 @@ def validate_ingest(db_path):
     return _validate_table_has_rows(db_path, "SELECT count(*) FROM image_metadata")
 
 def validate_flag_bad(db_path):
-    # Just verifies image_analysis exists and has rows
     return _validate_table_has_rows(db_path, "SELECT count(*) FROM image_analysis")
 
 def validate_fetch_geometry(db_path):
     return _validate_table_has_rows(db_path, "SELECT count(*) FROM image_geometry")
-
-def validate_centering(db_path):
-    return _validate_table_has_rows(db_path, "SELECT count(*) FROM image_analysis WHERE cog_x IS NOT NULL")
-
-def validate_temporal_registration(db_path):
-    return _validate_table_has_rows(db_path, "SELECT count(*) FROM temporal_offsets")
-
-def validate_spring_stabilization(db_path):
-    return _validate_table_has_rows(db_path, "SELECT count(*) FROM image_analysis WHERE spring_center_x IS NOT NULL")
-
-def validate_synthesis(db_path):
-    return _validate_table_has_rows(db_path, "SELECT count(*) FROM image_analysis WHERE synth_center_x IS NOT NULL")
-
-def validate_synthesis3d(db_path):
-    return _validate_table_has_rows(db_path, "SELECT count(*) FROM image_analysis WHERE synth3d_center_x IS NOT NULL")
 
 # --- Registry ---
 
 STAGES = {
     "ingest": Stage("ingest", "Ingestion", [], validate_ingest),
     "flag_bad": Stage("flag_bad", "Quality Control (Flag Bad Images)", ["ingest"], validate_flag_bad),
-    "fetch_geometry": Stage("fetch_geometry", "Fetch OPUS & Horizons Geometry", ["ingest"], validate_fetch_geometry),
-    "centering": Stage("centering", "Coarse Centering (COG & Hough)", ["flag_bad"], validate_centering),
-    "temporal_registration": Stage("temporal_registration", "Temporal Registration", ["centering"], validate_temporal_registration),
-    "spring_stabilization": Stage("spring_stabilization", "Spring Stabilization", ["temporal_registration"], validate_spring_stabilization),
-    "synthesis": Stage("synthesis", "2D Analysis-by-Synthesis", ["spring_stabilization"], validate_synthesis),
-    "synthesis3d": Stage("synthesis3d", "Decoupled 3D Analysis-by-Synthesis", ["spring_stabilization", "fetch_geometry"], validate_synthesis3d)
+    "fetch_geometry": Stage("fetch_geometry", "Fetch OPUS & Horizons Geometry", ["ingest"], validate_fetch_geometry)
 }
 
 # --- Database Checkpoint Helpers ---

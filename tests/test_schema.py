@@ -71,13 +71,12 @@ def test_sync_schema_removes_stale_columns(tmp_path: Path):
         CREATE TABLE image_analysis (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             img_member TEXT UNIQUE,
-            saturn_center_x REAL,
+            display_frame_index INTEGER,
             temporal_center_x REAL,
-            norm_black_point REAL,
-            revised_saturn_center_x REAL
+            norm_black_point REAL
         )
     """)
-    conn.execute("INSERT INTO image_analysis (img_member, saturn_center_x) VALUES ('test.img', 42.0)")
+    conn.execute("INSERT INTO image_analysis (img_member, display_frame_index) VALUES ('test.img', 42)")
     conn.commit()
     conn.close()
 
@@ -90,9 +89,8 @@ def test_sync_schema_removes_stale_columns(tmp_path: Path):
     assert cols == desired
     assert "temporal_center_x" not in cols
     assert "norm_black_point" not in cols
-    assert "revised_saturn_center_x" not in cols
 
     # Data we care about survived
-    row = conn.execute("SELECT saturn_center_x FROM image_analysis WHERE img_member='test.img'").fetchone()
-    assert row[0] == 42.0
+    row = conn.execute("SELECT display_frame_index FROM image_analysis WHERE img_member='test.img'").fetchone()
+    assert row[0] == 42
     conn.close()

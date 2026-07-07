@@ -65,80 +65,8 @@ IMAGE_ANALYSIS_COLUMNS = {
     "id": "INTEGER PRIMARY KEY AUTOINCREMENT",
     "img_member": "TEXT UNIQUE",
     "version": "INTEGER DEFAULT 0",
-    "saturn_center_x": "REAL",
-    "saturn_center_y": "REAL",
-    "saturn_radius": "REAL",
     "flagged_bad": "INTEGER DEFAULT 0",
-    "dirty_centering": "INTEGER DEFAULT 0",
     "display_frame_index": "INTEGER",
-    "cog_x": "REAL",
-    "cog_y": "REAL",
-    "cog_std": "REAL",
-    "dirty_cog": "INTEGER DEFAULT 0",
-    "spring_center_x": "REAL",
-    "spring_center_y": "REAL",
-    "dirty_spring": "INTEGER DEFAULT 0",
-    "synth_center_x": "REAL",
-    "synth_center_y": "REAL",
-    "synth_radius": "REAL",
-    "synth_ring_inclination": "REAL",
-    "synth_ring_roll": "REAL",
-    "synth_illum_azimuth": "REAL",
-    "synth_illum_phase": "REAL",
-    "synth_trunc_left": "REAL",
-    "synth_trunc_right": "REAL",
-    "synth_trunc_top": "REAL",
-    "synth_trunc_bottom": "REAL",
-    "dirty_synthesis": "INTEGER DEFAULT 0",
-    "synth3d_center_x": "REAL",
-    "synth3d_center_y": "REAL",
-    "synth3d_radius": "REAL",
-    "synth3d_ring_inclination": "REAL",
-    "synth3d_ring_roll": "REAL",
-    "synth3d_illum_azimuth": "REAL",
-    "synth3d_illum_phase": "REAL",
-    "synth3d_trunc_left": "REAL",
-    "synth3d_trunc_right": "REAL",
-    "synth3d_trunc_top": "REAL",
-    "synth3d_trunc_bottom": "REAL",
-    "score_3d": "REAL",
-    "dirty_synthesis_3d": "INTEGER DEFAULT 0",
-}
-
-TEMPORAL_REGISTRATION_COLUMNS = {
-    "id": "INTEGER PRIMARY KEY AUTOINCREMENT",
-    "frame_n_id": "TEXT",
-    "frame_n_plus_1_id": "TEXT",
-    "objective_name": "TEXT",
-    "dx": "INTEGER",
-    "dy": "INTEGER",
-    "score": "REAL",
-    "second_best_score": "REAL",
-    "score_gap": "REAL",
-    "is_best_on_search_boundary": "INTEGER",
-    "search_radius_x": "INTEGER",
-    "search_radius_y": "INTEGER",
-    "use_center_of_gravity_prior": "INTEGER",
-    "roi_bounds": "TEXT",
-    "created_at": "TEXT"
-}
-
-TEMPORAL_REGISTRATION_2STEP_COLUMNS = {
-    "id": "INTEGER PRIMARY KEY AUTOINCREMENT",
-    "frame_n_id": "TEXT",
-    "frame_n_plus_2_id": "TEXT",
-    "objective_name": "TEXT",
-    "dx": "INTEGER",
-    "dy": "INTEGER",
-    "score": "REAL",
-    "second_best_score": "REAL",
-    "score_gap": "REAL",
-    "is_best_on_search_boundary": "INTEGER",
-    "search_radius_x": "INTEGER",
-    "search_radius_y": "INTEGER",
-    "use_center_of_gravity_prior": "INTEGER",
-    "roi_bounds": "TEXT",
-    "created_at": "TEXT"
 }
 
 IMAGES_COLUMNS = {
@@ -194,16 +122,20 @@ PIPELINE_CHECKPOINTS_COLUMNS = {
 TABLES = {
     "image_metadata": IMAGE_METADATA_COLUMNS,
     "image_analysis": IMAGE_ANALYSIS_COLUMNS,
-    "temporal_registration": TEMPORAL_REGISTRATION_COLUMNS,
-    "temporal_registration_2step": TEMPORAL_REGISTRATION_2STEP_COLUMNS,
-    "temporal_registration_backward": TEMPORAL_REGISTRATION_COLUMNS,
     "images": IMAGES_COLUMNS,
     "image_geometry": IMAGE_GEOMETRY_COLUMNS,
     "pipeline_checkpoints": PIPELINE_CHECKPOINTS_COLUMNS,
 }
 
 # Tables that should be dropped if they exist (removed from the schema).
-OBSOLETE_TABLES = {"image_histograms", "quality_baseline"}
+OBSOLETE_TABLES = {
+    "image_histograms", 
+    "quality_baseline", 
+    "temporal_offsets", 
+    "temporal_registration", 
+    "temporal_registration_2step", 
+    "temporal_registration_backward"
+}
 
 
 def _table_exists(conn, name):

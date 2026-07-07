@@ -14,4 +14,3 @@ SQLite access layer for the Voyager pipeline. All database reads and writes go t
 - **`update_flagged_bad_images(filenames)`**: Bulk upsert setting `flagged_bad=1` for images matching the given filenames.
 - **`get_processed_images_count()`**: Returns the total row count of `image_metadata`.
 - **`get_unique_archives()`**: Returns the set of distinct archive names in `image_metadata`.
-- **`mark_stage_dirty(stage, image?)`**: Sets `dirty_centering=1` for all images (or one image) for the `analyze-centering` stage.

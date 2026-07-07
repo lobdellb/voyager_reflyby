@@ -27,15 +27,5 @@ FILTER_WANTED_IMAGES = f"m.archive = ? AND {BASE_TARGET_SQL} AND m.pickle_path I
 # Global check for any missing .pkl extractions
 FILTER_MISSING_PICKLES = f"{BASE_TARGET_SQL} AND m.pickle_path IS NULL"
 
-# Hough centering (Stage 2.5) — intentionally omits TARGET_FILTER_SQL so all
-# target images are processed, giving the radius model fit as much data as possible
-FILTER_UNPROCESSED_CENTERING = f"{IS_TARGET_SQL} AND {HAS_PICKLE_SQL} AND (a.saturn_center_x IS NULL OR a.dirty_centering = 1) AND {NOT_FLAGGED_BAD_SQL}"
-
 # All valid target images in chronological order (export / final passes)
 FILTER_ORDERED_TARGET_IMAGES = f"{VALID_IMAGE_SQL}"
-
-# COG centering — images needing COG computation
-FILTER_UNPROCESSED_COG = f"{VALID_IMAGE_WITH_PICKLE_SQL} AND (a.cog_x IS NULL OR a.dirty_cog = 1)"
-
-# COG export — valid images where COG has been computed
-FILTER_VALID_COG = f"{VALID_IMAGE_WITH_PICKLE_SQL} AND a.cog_x IS NOT NULL"

@@ -1,31 +1,40 @@
-# Turn 1 Plan: Pipeline Re-architecture & Stage Dependency Management
+# Turn 1 Plan: Paring Down the Pipeline
 
-This plan designs a structured way to manage stage execution in the Voyager Saturn Flyby pipeline, ensuring dependencies are self-verifying and stored inside the SQLite database. It also unifies the export interface and cleans up the architecture diagrams.
+This document captures the plan to pare down the Voyager Saturn Flyby pipeline, removing the centering, spring stabilization, temporal registration, and analysis-by-synthesis stages.
 
-## 1. Database Checkpoint Registry
-A new table `pipeline_checkpoints` will track completed stages:
-- `stage_name` (TEXT PRIMARY KEY)
-- `completed_at` (TEXT)
-- `parameters` (JSON)
-- `status` (TEXT)
+## Steps of the Plan
 
-## 2. Pipeline Stage DAG
-We will define an explicit pipeline dependency graph (DAG) in Python under `src/voyager_flyby/stages.py`.
-Each stage will have:
-- A unique name.
-- A list of predecessor stage names.
-- A validator function that checks if the database state is correct for execution.
-- An assert wrapper to check that predecessor stages are marked as completed in the database.
+1. **Extract retired code and create archive files in `retired/`**:
+   - `retired/coarse_centering.md` (Hough & Center of Gravity)
+   - `retired/temporal_registration.md` (Pairwise Template Tracking)
+   - `retired/spring_stabilization.md` (Elastic Anchor Path Smoothing)
+   - `retired/analysis_by_synthesis.md` (3D Optimization Renderer & Powell fits)
+   
+2. **Delete the source code and associated tests/scripts**:
+   - `src/voyager_flyby/synthesis.py`
+   - `src/voyager_flyby/temporal_registration.py`
+   - `src/tools/diagnose_failures.py`
+   - `tests/test_synthesis.py`
+   - `tests/test_temporal_registration.py`
+   - `tests/test_temporal_export.py`
+   - `tests/test_diagnose_failures.py`
+   - `tests/test_diagnostics.py`
+   - Various debug and scratch files (e.g. `test_pc.py`, `debug_loss_landscape.py`, etc.)
+   - Various obsolete marimo dashboards from `src/analysis/`
 
-## 3. Unified Export & Video Compilation
-Consolidate separate export and video generation tasks (`export-spring`, `make-video-cog`, etc.) into a unified set of commands:
-- `uv run inv export --source=<cog|spring|synthesis|synthesis3d>`
-- `uv run inv make-video --source=<cog|spring|synthesis|synthesis3d>`
+3. **Clean remaining core files**:
+   - `src/voyager_flyby/pipeline.py`: Remove all retired steps and simplify `export`.
+   - `src/voyager_flyby/cache.py`: Remove all retired query helpers.
+   - `src/voyager_flyby/schema.py`: Clean the schema definitions and drop retired tables.
+   - `src/voyager_flyby/stages.py`: Register only `ingest`, `flag_bad`, and `fetch_geometry` stages.
+   - `src/voyager_flyby/config.py`: Remove retired parameter definitions.
+   - `src/voyager_flyby/filters.py`: Remove retired DB query filters.
+   - `tasks.py`: Keep only kept pipeline tasks (`ingest`, `flag-bad-images`, `export`, `make-video`, `fetch-geometry`, `pipeline-status`).
 
-## 4. Simplified Documentation & Diagrams
-- Reorganize the Mermaid diagrams in `build.md` into distinct control flow and data flow diagrams.
-- Write the final updated system state to `turns/1/build_out.md`.
-
-## 5. Verification Plan
-- Unit tests in `tests/test_stages.py` verifying validation rules and status updates.
-- Verify status output with a new `inv pipeline-status` command.
+4. **Update tests**:
+   - Clean `tests/test_pipeline_stages.py` of retired stage tests.
+   - Clean `tests/test_cache.py` and `tests/test_schema.py` of retired columns.
+   
+5. **Verify and Document**:
+   - Run unit tests to ensure they all pass.
+   - Revise `turns/starting_state/build.md` and write to `turns/1/build_out.md` to capture the new baseline.
