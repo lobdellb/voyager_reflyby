@@ -1,37 +1,72 @@
+# Voyager Saturn Flyby
+
+An image-processing pipeline that turns Voyager 1's raw Saturn flyby imagery
+(PDS `.tar.gz` archives of `.IMG` binaries + `.LBL` PVL text labels) into a
+first-person timelapse video — as if seated on the spacecraft. The same
+toolkit is intended to work on other planetary datasets later.
+
+The pipeline is organized as a list of resumable stages (ingest → quality
+control → external geometry → brightness normalization → framing → export).
+Each stage writes to its own SQLite table so that a reader can trace which
+data came from where, and stages skip already-completed work unless marked
+dirty. No cross-stage parallelism.
+
 
 # When working on this codebase
 
-- Always utilize `uv run` to run the active CLI or testing tools. 
-- `invoke` replaces Makefiles. Each time new functionality is created, it should go in invoke's tasks.md. 
-- uv, invoke, and pre-commit are installed system-wide
-- use pre-commit to auto run ruff, pytest, common sense things (no big files, json and yaml is valid, etc), pytest-cov
-- We will use Marimo notebook for diagnostics.
+- Python 3.12.
+- Run everything through `uv` when it can be run through `uv` (e.g. `uv run pytest`, `uv run inv <task>`).
+- `invoke` replaces Makefiles. Each time new functionality is created, add an entry to `tasks.py`.
+- Tasks in `tasks.py` must declare and run their dependencies.
+- `uv`, `invoke`, and `pre-commit` are installed system-wide.
+- `pre-commit` runs `ruff`, `pytest` (full suite), `pytest-cov`, and standard sanity hooks (no big files, valid JSON/YAML, etc). If the full suite becomes too slow to run on every commit, we'll revisit.
+- Marimo notebooks are used for diagnostics. Each diagnostic notebook gets its own `invoke` task to launch it.
 - Write tests as a matter of course.
-
-# Files layout
-
-- Caching for heavy files should go directly in `data/cache/, types of files should usually have their own directory.
-- Tests go in tests/
-- Scratch files you are using to do AI stuff goes in scratch/ which is in .gitignore
-- All marimo notebooks go in src/analysis/
-- The pipeline itself goes in src/voyager_flyby
-- Do not read any files in ./retired unless specifically instructed to do so.
+- **Never commit.** The user does all committing.
 
 
-# Some requirements
+# File layout
 
-- Tasks written into tasks.py (for invoke) shoud assure that their dependencies are run.
+```
+├── source_files/           # Raw PDS archive volumes (read-only input)
+├── data/
+│   ├── inputs/             # Small hand-curated inputs, checked in (e.g. saturn_bad_images.json)
+│   ├── cache/              # Large derived artifacts and resumable state (gitignored)
+│   │   ├── voyager_cache.sqlite   # Central state DB; one table per pipeline stage
+│   │   └── images/                # Pickled NumPy arrays, one per ingested image
+│   └── external/           # Pulled data (OPUS, JPL Horizons) (gitignored)
+├── output/                 # Export runs (gitignored)
+│   └── export_{name}_{yyyyMMdd}/{images,video}/
+├── src/
+│   ├── voyager_flyby/      # Core pipeline package
+│   └── analysis/           # Marimo diagnostic notebooks
+├── tests/                  # pytest suite
+├── scratch/                # AI scratchpad (gitignored)
+├── retired/                # Do not read unless explicitly instructed
+├── turns/                  # build.md / plan.md per iteration (see below)
+├── tasks.py                # Invoke task runner
+└── pyproject.toml
+```
+
+Rules of thumb:
+- Heavy caches live under `data/cache/`. Each distinct kind of file gets its own subdirectory.
+- Scratch/AI experimentation files go in `scratch/`.
+- Do not read anything in `./retired/` unless told to.
 
 
-# How to record what we do
+# How we record what we're doing
 
-I'm going to keep my build attempts in ./turns/{ turn number}/. Each of these directories will have a few files.  Most notably a build.md file which says what I want to accomplish. It will sometimes reference the build file from a previous turn, that way it's clear what prior intentions were and what has already been built. The goal is to, as we go, cook up a specification which can be used to do a full rebuild at some point.  
+Build attempts live in `./turns/{N}/`. Each turn directory contains at
+least a `build.md` describing what I want to accomplish, and often
+references the `build.md` of a prior turn so the trail of intent stays
+visible. The goal is to gradually cook up a specification usable for a
+full rebuild.
 
-The workflow will be something like:
+Workflow:
 
-1. I write a build.md file (which possibly references a build.md file in a prior ./turns/# directory).
-2. I ask you to read, and restate with light detail if you think it's important, and also a list of unresolve questions or under-specified functionality. Also design problems. 
-3. I will edit what you have done to answer the questions and we'll do 2,3,3,2,3 until we're statisfied.
-4. I will ask you to write a plan.md file, which I will read and we may iterrate on that.
-5. You build. 
-6. You run tests until it all works and fix until it all works.
+1. I write `turns/{N}/build.md` (possibly referencing a prior turn's `build.md`).
+2. You read it and restate it lightly, plus list unresolved questions, under-specified behavior, and design problems.
+3. I edit `build.md` to answer the questions. We iterate on steps 2–3 as a conversation until the specification is clear, sensible, and complete.
+4. I ask you to write `turns/{N}/plan.md`, which we may also iterate on.
+5. You build.
+6. You run tests until everything works, and fix what doesn't.
