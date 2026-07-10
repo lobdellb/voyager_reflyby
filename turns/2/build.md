@@ -445,3 +445,6 @@ Each task declares and runs its dependencies (per `CLAUDE.md`).
 - `inv mark-dirty <stage> [--product <pid>] [--cascade]` — dirty control.
 - `inv status` — per-stage counts of done vs pending.
 - `inv notebook-ingest`, `inv notebook-qc`, `inv notebook-opus`, `inv notebook-horizons`, `inv notebook-normalize`, `inv notebook-cog` — launch the named Marimo notebook.
+
+
+# claude --resume 6adbc061-e308-4528-8759-9fd559ad3e43
