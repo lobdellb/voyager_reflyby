@@ -1,0 +1,13 @@
+{
+  "metadata": {
+    "Ring Geometry Constraints": {
+      "phase1": "42.5",
+      "ring_center_distance": "123456.0"
+    },
+    "Surface Geometry Constraints": {
+      "sub_observer_iau_longitude1": "77.25",
+      "sub_observer_planetographic_latitude1": "-3.5"
+    }
+  },
+  "opus_id": "vg-iss-1-s-ca"
+}

@@ -1,7 +1,10 @@
 # Byte-compiled / optimized / DLL files
 
 
-data/
+data/*
+!data/inputs/
+data/inputs/*
+!data/inputs/*.json
 *.png
 *.mp4
 __pycache__/
