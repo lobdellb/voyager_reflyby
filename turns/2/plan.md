@@ -6,7 +6,7 @@ This plan outlines the fresh rebuild of the Voyager Saturn Flyby image-processin
 
 > [!IMPORTANT]
 > **Blank Slate Assumption**: Since this is a fresh restart, we will create all directories (`src/voyager_flyby`, `src/analysis`, `tests`, `output`) and files from scratch.
-> 
+>
 > **No Parallelism**: In alignment with guiding principles, the pipeline will process images sequentially without any cross-stage or intra-stage threading/multiprocessing.
 
 ## Open Questions
@@ -17,9 +17,9 @@ This plan outlines the fresh rebuild of the Voyager Saturn Flyby image-processin
 > If OPUS identifies products using a different schema (e.g. Ring Observation ID), we will fall back to search queries by filename:
 > `https://tools.pds-rings.seti.org/opus/api/metadata.json?primaryfilespec=*[product_id]*`
 > We will verify the API response format during the first execution and map keys accordingly.
-> 
+>
 > **JPL Horizons Vector Format**: We will fetch from `https://ssd-api.jpl.nasa.gov/horizons.api` using `EPHEM_TYPE='VECTORS'`. The returned raw text will be parsed for lines containing `X, Y, Z` and `VX, VY, VZ` values between the standard `$$SOE` and `$$EOE` markers.
-> 
+>
 > **VICAR Decoding Details**: We assume the `.IMG` files in `source_files/` are standard VICAR files (typically 8-bit unsigned bytes representing 1000x1000 pixels). Our decoder in [vicar.py](file:///home/lobdellb/repos/voyager_flyby4_2_gemini/src/voyager_flyby/io/vicar.py) will dynamically read `FORMAT`, `NL`, `NS`, and `NBB` (line prefix bytes) from the VICAR header to remain robust.
 
 ---

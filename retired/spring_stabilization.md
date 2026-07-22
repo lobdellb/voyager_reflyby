@@ -34,59 +34,59 @@ def compute_spring_stabilization(recompute=False):
     from voyager_flyby import config
     stages.verify_stage_dependencies(cache.DB_PATH, "spring_stabilization")
     cache.init_cache()
-    
+
     where_clause = f"{filters.VALID_IMAGE_WITH_PICKLE_SQL}"
     records = cache.get_images(where_clause, order_by="ORDER BY m.start_time ASC")
-    
+
     if not records:
         print("No target images to perform spring stabilization.")
         return
-        
+
     print(f"\n[Stage] Starting Spring Stabilization on {len(records)} images...")
-    
+
     # Load computed temporal registration offsets
     objective = getattr(config, "SPRING_STABILIZATION_OBJECTIVE", "signed_gradient")
     offsets_list = cache.get_temporal_offsets_for_objective(objective)
     offsets_map = {}
     for row in offsets_list:
         offsets_map[f"{row['frame_n_id']}::{row['frame_n_plus_1_id']}"] = (row['dx'], row['dy'])
-        
+
     k = getattr(config, "SPRING_K", 0.1)
     max_step = getattr(config, "SPRING_MAX_STEP_SIZE", 15.0)
     discontinuity_thresh = getattr(config, "SPRING_DISCONTINUITY_THRESHOLD", 60.0)
-    
+
     spring_centers = {}
     raw_centers = {} # purely accumulated shifts (for diagnostics)
-    
+
     # Initialize first frame
     first_row = records[0]
     first_id = first_row["img_member"]
     first_cog_x = first_row["cog_x"]
     first_cog_y = first_row["cog_y"]
-    
+
     # Set fallback to image center if COG is invalid
     if first_cog_x is None or first_cog_x <= 0 or first_cog_y is None or first_cog_y <= 0:
         first_cog_x, first_cog_y = 500.0, 500.0
-        
+
     spring_centers[first_id] = (first_cog_x, first_cog_y)
     raw_centers[first_id] = (first_cog_x, first_cog_y)
-    
+
     for i in range(1, len(records)):
         prev_row = records[i - 1]
         mov_row = records[i]
         prev_id = prev_row["img_member"]
         mov_id = mov_row["img_member"]
-        
+
         prev_spring_x, prev_spring_y = spring_centers[prev_id]
         prev_raw_x, prev_raw_y = raw_centers[prev_id]
-        
+
         pair_key = f"{prev_id}::{mov_id}"
         cog_x = mov_row["cog_x"]
         cog_y = mov_row["cog_y"]
         cog_valid = cog_x is not None and cog_x > 0 and cog_y is not None and cog_y > 0
-        
+
         is_discontinuous = False
-        
+
         # Check if the pair exists in template offsets
         if pair_key not in offsets_map:
             # Slew / Dropout reset: anchor directly to COG
@@ -99,7 +99,7 @@ def compute_spring_stabilization(recompute=False):
                 raw_x, raw_y = prev_raw_x, prev_raw_y
         else:
             dx, dy = offsets_map[pair_key]
-            
+
             # Check for large motion discontinuities (slews)
             if np.sqrt(dx**2 + dy**2) > discontinuity_thresh:
                 is_discontinuous = True
@@ -113,10 +113,10 @@ def compute_spring_stabilization(recompute=False):
                 # Integrate offset: tentative position for current frame
                 tentative_x = prev_spring_x - dx
                 tentative_y = prev_spring_y - dy
-                
+
                 raw_x = prev_raw_x - dx
                 raw_y = prev_raw_y - dy
-                
+
                 if cog_valid:
                     # Apply spring pull toward COG
                     spring_x = tentative_x + k * (cog_x - tentative_x)
@@ -124,7 +124,7 @@ def compute_spring_stabilization(recompute=False):
                 else:
                     spring_x = tentative_x
                     spring_y = tentative_y
-                    
+
         # Clamp step size to prevent sudden jumps only during continuous sequence tracking
         # We compute the step relative to the registration prediction (tentative_x, tentative_y)
         # to ensure we do not clamp the camera/spacecraft motion (dx, dy).
@@ -135,7 +135,7 @@ def compute_spring_stabilization(recompute=False):
             if step_len > max_step and step_len > 0:
                 spring_x = tentative_x + (dx_step / step_len) * max_step
                 spring_y = tentative_y + (dy_step / step_len) * max_step
-            
+
         spring_centers[mov_id] = (spring_x, spring_y)
         raw_centers[mov_id] = (raw_x, raw_y)
 
@@ -150,7 +150,7 @@ def compute_spring_stabilization(recompute=False):
             spring_center_y=sy,
             dirty_spring=0
         )
-        
+
     print("[Spring Stabilization] Trajectory computation complete.")
     stages.mark_stage_complete(cache.DB_PATH, "spring_stabilization")
 
@@ -230,7 +230,7 @@ def export_spring_stabilized_images():
         # Annotations
         draw = ImageDraw.Draw(new_img)
         draw.text(getattr(config, "ANNOTATE_TEXT_POSITION", (50, 50)), f"{index:05d}", fill=getattr(config, "ANNOTATE_TEXT_COLOR", (255, 255, 255)), font=prop_font)
-        
+
         obs_date = _parse_pvl_date(row["start_time"])
         if obs_date is not None:
             draw.text(getattr(config, "ANNOTATE_DATE_POSITION", (50, 950)), obs_date.strftime("%Y-%m-%d %H:%M:%S"),

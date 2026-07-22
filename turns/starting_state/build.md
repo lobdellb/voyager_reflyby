@@ -6,7 +6,7 @@ This document captures the conventions, intentions, architecture, and current st
 
 ## 1. Executive Summary & Core Intentions
 
-The **Voyager Saturn Flyby Pipeline** processes raw Voyager 1 Saturn encounter imagery from NASA's Planetary Data System (PDS) archive into a stable, centered, and physically-aligned video sequence. 
+The **Voyager Saturn Flyby Pipeline** processes raw Voyager 1 Saturn encounter imagery from NASA's Planetary Data System (PDS) archive into a stable, centered, and physically-aligned video sequence.
 
 ### Core Objectives
 1. **Archive Ingestion**: Read tape archive files (`.tar.gz` volumes containing `.IMG` image binaries and `.LBL` text labels) and extract raw image data and PVL metadata.
@@ -224,7 +224,7 @@ The `schema.sync_schema()` utility runs on every database initialization:
 To avoid solving an under-determined 11-parameter fit on empty backgrounds, the 3D pipeline incorporates external physical geometry constraints.
 
 ### 6.1 OPUS API Integration
-The tool `src/tools/voyager_geometry.py` queries the PDS Ring-Moon Systems Node OPUS database. 
+The tool `src/tools/voyager_geometry.py` queries the PDS Ring-Moon Systems Node OPUS database.
 - Midpoints of min/max values are computed (e.g. `phase_angle_deg` is stored as `(min + max) / 2`).
 - **Critical Limitation**: OPUS does not have image-space centering data populated for Voyager ISS (these columns are returned as `"N/A"` or `NULL`). Hence, `ring_center_x_px`, `ring_center_y_px`, and `ring_pole_position_angle_deg` are completely null in the database.
 - Consumed columns: `phase_angle_deg` (phase angle prior), `observer_ring_elevation_deg` (inclination prior), and `resolution_km_per_px` (apparent radius prior, computed as $60268 / \text{resolution}$).

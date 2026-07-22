@@ -9,7 +9,7 @@ This document captures the plan to pare down the Voyager Saturn Flyby pipeline, 
    - `retired/temporal_registration.md` (Pairwise Template Tracking)
    - `retired/spring_stabilization.md` (Elastic Anchor Path Smoothing)
    - `retired/analysis_by_synthesis.md` (3D Optimization Renderer & Powell fits)
-   
+
 2. **Delete the source code and associated tests/scripts**:
    - `src/voyager_flyby/synthesis.py`
    - `src/voyager_flyby/temporal_registration.py`
@@ -34,7 +34,7 @@ This document captures the plan to pare down the Voyager Saturn Flyby pipeline, 
 4. **Update tests**:
    - Clean `tests/test_pipeline_stages.py` of retired stage tests.
    - Clean `tests/test_cache.py` and `tests/test_schema.py` of retired columns.
-   
+
 5. **Verify and Document**:
    - Run unit tests to ensure they all pass.
    - Revise `turns/starting_state/build.md` and write to `turns/1/build_out.md` to capture the new baseline.

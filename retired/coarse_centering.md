@@ -87,7 +87,7 @@ def analyze_target_images_centering():
                 saturn_radius=-1.0,
                 dirty_centering=0,
             )
-    
+
     if stages.STAGES["centering"].is_valid(cache.DB_PATH):
         stages.mark_stage_complete(cache.DB_PATH, "centering")
 
@@ -136,7 +136,7 @@ def compute_image_center_of_gravity():
         cache.update_image_analysis_fields(
             row['img_member'], cog_x=cog_x, cog_y=cog_y, cog_std=cog_std, dirty_cog=0
         )
-    
+
     if stages.STAGES["centering"].is_valid(cache.DB_PATH):
         stages.mark_stage_complete(cache.DB_PATH, "centering")
 
@@ -213,7 +213,7 @@ def export_cog_centered_images():
         # Annotations
         draw = ImageDraw.Draw(new_img)
         draw.text(getattr(config, "ANNOTATE_TEXT_POSITION", (50, 50)), f"{index:05d}", fill=getattr(config, "ANNOTATE_TEXT_COLOR", (255, 255, 255)), font=prop_font)
-        
+
         obs_date = _parse_pvl_date(row["start_time"])
         if obs_date is not None:
             draw.text(getattr(config, "ANNOTATE_DATE_POSITION", (50, 950)), obs_date.strftime("%Y-%m-%d %H:%M:%S"),
