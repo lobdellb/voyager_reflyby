@@ -184,7 +184,7 @@ The `schema.sync_schema()` utility runs on every database initialization:
 The pipeline incorporates external physical geometry constraints.
 
 ### 6.1 OPUS API Integration
-The tool `src/tools/voyager_geometry.py` queries the PDS Ring-Moon Systems Node OPUS database. 
+The tool `src/tools/voyager_geometry.py` queries the PDS Ring-Moon Systems Node OPUS database.
 - Midpoints of min/max values are computed (e.g. `phase_angle_deg` is stored as `(min + max) / 2`).
 - Consumed columns: `phase_angle_deg`, `observer_ring_elevation_deg`, and `resolution_km_per_px`.
 

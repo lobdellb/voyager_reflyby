@@ -30,7 +30,7 @@ The following columns are present in the table but are no longer defined in `IMA
 
 ## 2. SQL Cleanup Script
 
-Below are the SQL statements to completely drop the obsolete tables and clean up the `image_analysis` table columns. 
+Below are the SQL statements to completely drop the obsolete tables and clean up the `image_analysis` table columns.
 
 > [!NOTE]
 > Since SQLite versions prior to 3.35.0 do not support `ALTER TABLE ... DROP COLUMN`, the safest way to remove columns is via a table-rebuild sequence. Both methods are provided below.
@@ -111,7 +111,7 @@ CREATE TABLE image_analysis_new (
 
 -- Copy existing core data
 INSERT INTO image_analysis_new (id, img_member, version, flagged_bad, display_frame_index)
-SELECT id, img_member, version, flagged_bad, display_frame_index 
+SELECT id, img_member, version, flagged_bad, display_frame_index
 FROM image_analysis;
 
 -- Swap tables

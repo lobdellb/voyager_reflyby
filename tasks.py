@@ -1,0 +1,161 @@
+"""Invoke task runner (replaces Makefiles).
+
+Stage tasks declare and run their dependencies via the pipeline dependency
+graph (pipeline.run_with_deps): running `inv normalize` first runs ingest and
+qc, each a cheap no-op when already complete. Notebook tasks only launch the
+notebook; they do not force a (possibly hours-long) pipeline run first — run
+the stage task yourself if its data is missing.
+"""
+
+from invoke import task
+
+
+def _connect():
+    from voyager_flyby import db
+
+    return db.connect()
+
+
+def _run_stage(name: str) -> None:
+    from voyager_flyby import pipeline
+
+    pipeline.run_with_deps(_connect(), name)
+
+
+@task
+def ingest(c):
+    """Run the ingest stage (PDS archives -> image_metadata + pickles)."""
+    _run_stage("ingest")
+
+
+@task
+def qc(c):
+    """Run QC (sets is_hand_flagged_bad / is_saturn_target / is_used)."""
+    _run_stage("qc")
+
+
+@task
+def opus(c):
+    """Run OPUS geometry fetch + parse-and-load."""
+    _run_stage("opus")
+
+
+@task
+def horizons(c):
+    """Run Horizons state fetch + parse-and-load."""
+    _run_stage("horizons")
+
+
+@task
+def normalize(c):
+    """Run the low-fi histogram normalizer."""
+    _run_stage("normalize")
+
+
+@task
+def cog(c):
+    """Run the center-of-gravity stage."""
+    _run_stage("cog")
+
+
+@task(name="run-all")
+def run_all(c):
+    """Run every stage through cog in dependency order."""
+    from voyager_flyby import pipeline
+
+    conn = _connect()
+    for name in pipeline.registry():
+        pipeline.run_with_deps(conn, name)
+
+
+@task
+def export(c, name="basic", annotate=False):
+    """Run the untracked export: PNG frames + video (recipes: basic)."""
+    from voyager_flyby.export import run_export
+
+    run_export(name, annotate=annotate)
+
+
+@task(name="mark-dirty", positional=["stage"])
+def mark_dirty(c, stage, product=None, cascade=False):
+    """Delete pipeline_state rows so work is redone (optionally one product / cascading)."""
+    from voyager_flyby import pipeline
+
+    deleted = pipeline.mark_dirty(_connect(), stage, product_id=product, cascade=cascade)
+    for name, count in deleted.items():
+        print(f"marked dirty: {name} ({count} state rows deleted)")
+
+
+@task
+def status(c):
+    """Per-stage counts of done vs pending."""
+    from voyager_flyby import db
+
+    conn = _connect()
+    tables = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+
+    def count(sql: str) -> int:
+        return conn.execute(sql).fetchone()[0]
+
+    total = count("SELECT COUNT(*) FROM image_metadata") if "image_metadata" in tables else 0
+    used = (
+        count("SELECT COUNT(*) FROM image_metadata WHERE is_used = 1")
+        if "image_metadata" in tables
+        else 0
+    )
+    inputs = {
+        "ingest": total,
+        "qc": total,
+        "opus": total,
+        "horizons": 1,
+        "normalize": used,
+        "cog": used,
+    }
+    print(f"{'stage':<10} {'done':>8} {'pending':>8}")
+    for stage, n_input in inputs.items():
+        done = len(db.done_ids(conn, stage))
+        print(f"{stage:<10} {done:>8} {max(n_input - done, 0):>8}")
+    print(
+        "\nnote: ingest 'pending' counts against products discovered so far; "
+        "archives not yet scanned contribute nothing until read."
+    )
+
+
+def _notebook(c, stage: str) -> None:
+    c.run(f"uv run marimo edit src/analysis/notebook_{stage}.py", pty=True)
+
+
+@task(name="notebook-ingest")
+def notebook_ingest(c):
+    """Launch the ingest diagnostics notebook."""
+    _notebook(c, "ingest")
+
+
+@task(name="notebook-qc")
+def notebook_qc(c):
+    """Launch the QC diagnostics notebook."""
+    _notebook(c, "qc")
+
+
+@task(name="notebook-opus")
+def notebook_opus(c):
+    """Launch the OPUS geometry diagnostics notebook."""
+    _notebook(c, "opus")
+
+
+@task(name="notebook-horizons")
+def notebook_horizons(c):
+    """Launch the Horizons trajectory diagnostics notebook."""
+    _notebook(c, "horizons")
+
+
+@task(name="notebook-normalize")
+def notebook_normalize(c):
+    """Launch the normalizer diagnostics notebook."""
+    _notebook(c, "normalize")
+
+
+@task(name="notebook-cog")
+def notebook_cog(c):
+    """Launch the center-of-gravity diagnostics notebook."""
+    _notebook(c, "cog")

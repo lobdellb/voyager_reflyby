@@ -50,6 +50,16 @@ label and image header out of `VGISS_6101.tar.gz`. Findings that shape the imple
   `.IMG` before `.LBL`, so a single pass can't do labels-first without buffering images).
   ~33 GB decompressed twice is tens of minutes of extra CPU, paid once ever thanks to
   resumability. Simplicity wins, per the spec's own priorities.
+- **Fast no-op resume for ingest.** gzip has no random access, so even a "check what's
+  inside" pass decompresses the whole archive — a fully-complete `inv ingest` would
+  otherwise re-stream ~33 GB every time any downstream task runs its dependencies,
+  violating "skip work already done" in spirit. Fix: `image_metadata` gains one column
+  beyond the build.md schema, `source_archive TEXT` (the originating tar.gz basename).
+  An archive is skipped without being opened when it already has metadata rows and none
+  of its products are pending. `mark-dirty ingest --product <pid>` therefore reprocesses
+  exactly the one archive that contains that product. Worst case (an archive that yields
+  zero accepted products, or a partial pass-1 crash) degrades to a redundant re-scan,
+  never to skipped work.
 - **PVL parsing uses the `pvl` PyPI library**, wrapped by `voyager_flyby/io/pvl.py` so the
   rest of the code sees a plain `dict` (quotes stripped, datetimes as UTC-aware
   `datetime`, `Quantity` values collapsed to floats, `"UNK"` → `None`). The wrapper owns
@@ -164,7 +174,9 @@ three columns over the whole table each run, one `pipeline_state` row per row pr
 
 ### `stages/opus.py` (phase 5)
 Fetch (skip when `data/external/opus/{pid}.json` exists) + parse-and-load into
-`opus_geometry` per build.md §4.3a. Field-name mapping kept as one dict at the top of
+`opus_geometry` per build.md §4.3a. The absent-data-overrides-done rule applies here
+exactly as for pickles: a `product_id` marked done whose raw JSON file is missing from
+`data/external/opus/` is treated as pending (re-fetched and re-loaded). Field-name mapping kept as one dict at the top of
 the module. **Tests:** parse-and-load against a committed real response fixture;
 one `@pytest.mark.integration` test does a single live fetch and asserts the mapped
 fields exist. During implementation I'll run the integration test once to lock down
@@ -186,7 +198,7 @@ known percentiles; ROI actually excludes the border (plant a hot border pixel).
 ### `stages/cog.py` (phase 8)
 Per build.md §4.5, exactly the given math (ROI-masked percentiles, full-frame clip and
 centroid, spread with the outer parenthesization as specified, edge distance,
-NULL row on `M == 0`). **Tests:** single delta, uniform box, off-center Gaussian
+NULL row on `M == 0` **or on a failed image load**, per spec). **Tests:** single delta, uniform box, off-center Gaussian
 (analytic centroid/spread within tolerance), all-zero image → NULLs, and a
 symmetric-image case where spread matches the closed form.
 
@@ -240,6 +252,54 @@ six `notebook-*` tasks. All Python entry points invoked through `uv run`.
 Full-suite `uv run pytest` and `pre-commit run --all-files` must be green at the end of
 every phase. The real-data runs in phases 3–9 are the acceptance test; the DB and
 `inv status` tell us exactly how far the pipeline got at any point.
+
+## 9b. Implementation notes (what reality changed during the build)
+
+Recorded as encountered, per the working agreement:
+
+- **The `pvl` PyPI library handled every real label** (units, `"UNK"`, multi-line
+  strings, nested OBJECT blocks); no hand-rolled fallback was needed. Datetimes come
+  back already UTC-aware.
+- **OPUS serializes numbers as JSON strings** (`"14.812"`, `"1.077e+08"`) and uses
+  JSON null for n/a; `parse_response` coerces accordingly. Verified slugs:
+  `SURFACEGEOsaturn_phase1`, `SURFACEGEOsaturn_subobserverplanetographiclatitude1`,
+  `SURFACEGEOsaturn_subobserverIAUlongitude1`, `RINGGEOringcenterdistance1`. The opusid
+  is derived as `vg-iss-{craft}-{phase}-{cnnnnnnn}` from the label's
+  INSTRUMENT_HOST_NAME + MISSION_PHASE_NAME (verified live: 200 for both a Saturn image
+  and a dark frame).
+- **sqlite3 decltype gotcha:** `PARSE_DECLTYPES` does not convert expressions like
+  `MIN(image_time)` (no declared type), which silently returns strings. Caught by the
+  live Horizons integration test. Fix: connection also enables `PARSE_COLNAMES`, and
+  aggregate selects annotate columns (`AS "lo [TIMESTAMP]"`).
+- **Horizons vector epochs are TDB;** stored as UTC without correcting the ~52 s (1980)
+  offset — negligible at 10-minute cadence. Documented in stages/horizons.py.
+- **CoG on a flat frame:** `p99 <= p01` makes the rescale undefined; treated the same
+  as zero total mass (NULL diagnostics). This case sits between build.md's "M == 0" and
+  "failed to load" clauses.
+- **Notebook tasks do not force their stage to run first** — launching a diagnostic
+  must not trigger an hours-long pipeline run; the notebook shows whatever data exists.
+  Stage tasks do run their dependencies (via `pipeline.run_with_deps`). This is the one
+  deliberate reading of CLAUDE.md's "tasks run their dependencies" rule.
+- **Marimo idiom vs ruff:** cells end in a bare expression to display it; `B018` is
+  ignored for `src/analysis/*` only.
+- **Horizons caps a response at ~90k lines.** With the Jupiter volume in the DB the
+  image-time span is ~23 months → ~100k rows at 10-minute cadence, so the fetch is
+  chunked (≤40k rows per request) and the raw responses concatenated into `state.txt`;
+  the parser already handles multiple `$$SOE` blocks and the loader dedupes boundary
+  rows. Full run loaded 100,760 vectors with complete coverage.
+- **OPUS fetch retries transient connection failures** (5 attempts, exponential
+  backoff) after a real network blip killed the first ~17k-request run at 6,050. HTTP
+  error statuses still fail hard; only connection-level errors retry.
+- **Some real GEOMED products are 800×800, and their labels lie.** The first full
+  ingest failed (by design) on `VGISS_6113/DATA/C34976XX/C3497646_GEOMED.IMG`: the PDS
+  label declares `LINES = 1000`, but the VICAR data is 800×800 (`EDIT_MODE_ID "1:2"`,
+  reduced readout; target IAPETUS). Since the label can't be trusted, this can't be
+  filtered in Pass 1 — and failing forever would make ingest impossible to complete.
+  Resolution (deviation from build.md's "any deviation fails the run"): a decoded
+  GEOMED whose shape isn't 1000×1000 is a known product variant, not corruption; Pass 2
+  rejects it with a logged warning and deletes its Pass 1 metadata row, so such
+  products never enter the DB (same treatment as non-ISS). Wrong *dtype* still fails
+  the run. Covered by a fixture product whose label claims 1000×1000 over 800×800 data.
 
 ## 10. Flagged for your attention (no blocking questions)
 
