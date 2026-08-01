@@ -1,7 +1,11 @@
 # Byte-compiled / optimized / DLL files
 
 
-data/
+# Derived / large artifacts (keep data/inputs tracked)
+data/cache/
+data/external/
+output/
+scratch/
 *.png
 *.mp4
 __pycache__/
