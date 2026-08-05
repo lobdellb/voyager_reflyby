@@ -1,0 +1,21 @@
+{
+  "General Constraints": {
+    "mission": "Voyager 1",
+    "target": "Saturn"
+  },
+  "PDS Constraints": {
+    "opusid": "vg-iss-1-s-c3250013",
+    "productid": "C3250013_RAW.IMG"
+  },
+  "Ring Geometry Constraints": {
+    "RINGGEOringcenterdistance1": "107700000.0",
+    "RINGGEOringcenterdistance2": "107700000.0"
+  },
+  "Saturn Surface Geometry Constraints": {
+    "SURFACEGEOsaturn_phase1": "14.812",
+    "SURFACEGEOsaturn_phase2": "14.813",
+    "SURFACEGEOsaturn_subobserverIAUlongitude1": "144.496",
+    "SURFACEGEOsaturn_subobserverplanetographiclatitude1": "11.071"
+  },
+  "fixture_note": "Sanitized field subset captured from the live OPUS metadata API"
+}

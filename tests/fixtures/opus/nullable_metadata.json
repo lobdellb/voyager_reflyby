@@ -1,0 +1,18 @@
+{
+  "General Constraints": {
+    "mission": "Voyager 1",
+    "target": "Sky"
+  },
+  "PDS Constraints": {
+    "opusid": "vg-iss-1-s-nullable",
+    "productid": "NULLABLE_RAW.IMG"
+  },
+  "Ring Geometry Constraints": {
+    "RINGGEOringcenterdistance1": null
+  },
+  "Saturn Surface Geometry Constraints": {
+    "SURFACEGEOsaturn_phase1": null,
+    "SURFACEGEOsaturn_subobserverIAUlongitude1": null,
+    "SURFACEGEOsaturn_subobserverplanetographiclatitude1": null
+  }
+}

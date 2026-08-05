@@ -16,4 +16,3 @@
     - The time between the images varies wildly which make the rate of movement difficult to understand or misleading.  We might re-space, repeat, throw-away some images to make the time scale more real.
 - Combine neighboring images for color. Or avoid mixing images with different filters in a way which make it look jaring.
 - Add music.
- 
