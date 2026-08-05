@@ -1,0 +1,30 @@
+{
+  "General Constraints": {
+    "instrument": "Voyager ISS",
+    "mission": "Voyager",
+    "planet": "Saturn",
+    "target": "Saturn",
+    "time1": "1980-08-23T12:43:44.560"
+  },
+  "PDS Constraints": {
+    "bundleid": "VGISS_6101",
+    "datasetid": "VG1/VG2-S-ISS-2/3/4/6-PROCESSED-V1.0",
+    "opusid": "vg-iss-1-s-c3250013",
+    "primaryfilespec": "VGISS_6101/DATA/C32500XX/C3250013_RAW.LBL",
+    "productid": "C3250013_RAW.IMG"
+  },
+  "Ring Geometry Constraints": {
+    "RINGGEOringcenterdistance1": "1.077e+08",
+    "RINGGEOringcenterdistance2": "1.077e+08"
+  },
+  "Saturn Surface Geometry Constraints": {
+    "SURFACEGEOsaturn_phase1": "14.812",
+    "SURFACEGEOsaturn_phase2": "14.867",
+    "SURFACEGEOsaturn_subobserverIAUlongitude1": "144.496",
+    "SURFACEGEOsaturn_subobserverplanetographiclatitude1": "11.071"
+  },
+  "Voyager ISS Constraints": {
+    "VOYAGERcamera": "Narrow Angle",
+    "VOYAGERfilter": "Blue"
+  }
+}
