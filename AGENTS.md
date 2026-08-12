@@ -43,7 +43,8 @@ dirty. No cross-stage parallelism.
 ├── tests/                  # pytest suite
 ├── scratch/                # AI scratchpad (gitignored)
 ├── retired/                # Do not read unless explicitly instructed
-├── turns/                  # build.md / plan.md per iteration (see below)
+├── turns/                  # brief.md / plan.md per iteration (see below)
+├── SPEC.md                 # Living description of how the system works now
 ├── tasks.py                # Invoke task runner
 └── pyproject.toml
 ```
@@ -56,17 +57,35 @@ Rules of thumb:
 
 # How we record what we're doing
 
-Build attempts live in `./turns/{N}/`. Each turn directory contains at
-least a `build.md` describing what I want to accomplish, and often
-references the `build.md` of a prior turn so the trail of intent stays
-visible. The goal is to gradually cook up a specification usable for a
-full rebuild.
+Two kinds of document, with two different jobs:
+
+- **`SPEC.md`** (repo root) — a *living* description of how the system works
+  **now**. Present tense, descriptive, no history and no "this turn". This is
+  the specification usable for a full rebuild, maintained continuously rather
+  than reconstructed later.
+- **`turns/{N}/brief.md`** — a *delta*: what I want to be different this turn,
+  and why. Frozen once the turn is done. Small — it does not restate the parts
+  of the system that aren't changing.
+- **`turns/{N}/plan.md`** — the implementation plan for that delta. Also frozen.
+
+Earlier turns used a `build.md` that was copied forward and grown; `turns/1`
+and `turns/2` are preserved in that older form.
 
 Workflow:
 
-1. I write `turns/{N}/build.md` (possibly referencing a prior turn's `build.md`).
-2. You read it and restate it lightly, plus list unresolved questions, under-specified behavior, and design problems.
-3. I edit `build.md` to answer the questions. We iterate on steps 2–3 as a conversation until the specification is clear, sensible, and complete.
+1. I write `turns/{N}/brief.md`.
+2. You read it, restate it lightly, and list unresolved questions,
+   under-specified behavior, and design problems. Read the `SPEC.md` sections
+   the brief touches; read the code for anything else you need. Don't read
+   prior turns' files unless the brief points you at them.
+3. I edit `brief.md` to answer the questions. We iterate on steps 2–3 as a
+   conversation until the specification is clear, sensible, and complete.
 4. I ask you to write `turns/{N}/plan.md`, which we may also iterate on.
 5. You build.
 6. You run tests until everything works, and fix what doesn't.
+7. **You update `SPEC.md`** to describe the new behavior, as part of the build —
+   not as a follow-up chore. This applies to turn builds and to any other change
+   that alters stages, schemas, config, tasks, or documented behavior; it does
+   not apply to trivial edits that change nothing a reader of `SPEC.md` would
+   care about. Record deliberate compromises and gotchas under its *Known
+   issues* section rather than quietly papering over them.
