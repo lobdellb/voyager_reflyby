@@ -5,8 +5,16 @@ repos:
       - id: check-added-large-files
       - id: check-json
       - id: check-yaml
+      # These two rewrite files in place, which corrupts byte-exact test
+      # fixtures: end-of-file-fixer appended a newline to
+      # tests/fixtures/real_vicar_header.bin (2000 -> 2001 bytes), breaking a
+      # VICAR header that declares LBLSIZE=2000, and trailing-whitespace edits
+      # the fixed-width Horizons response. Fixtures are captured artifacts and
+      # must stay verbatim.
       - id: end-of-file-fixer
+        exclude: ^tests/fixtures/
       - id: trailing-whitespace
+        exclude: ^tests/fixtures/
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.8.4
     hooks:

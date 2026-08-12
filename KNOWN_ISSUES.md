@@ -19,28 +19,30 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 
 | ID | Title | Category | Status |
 |----|-------|----------|--------|
-| KI-1 | OPUS phase/lat/lon columns are footprint bounds, not disc-centre values | Defect | Open |
+| KI-1 | OPUS phase/lat/lon columns are footprint bounds, not disc-centre values | Defect | **Fixed in turn 3** |
 | KI-2 | `horizons_state.time` is TDB stored as UTC | Compromise | Open |
 | KI-3 | `horizons_state` is relative to Saturn barycenter, not body centre | Compromise | Open |
-| KI-4 | OPUS geometry covers only 56% of used images; December 1980 absent entirely | Limitation | Open |
+| KI-4 | OPUS geometry covers only 56% of used images; December 1980 absent entirely | Limitation | Superseded in turn 3 |
 | KI-5 | Reconstructed Voyager pointing carries ~40 px of SEDR error | Limitation | Open |
 | KI-6 | CoG diagnostics are not comparable across the dataset | Limitation | Open |
-| KI-7 | ~3.3% of images take pointing from a neighbouring observation | Limitation | Open |
+| KI-7 | ~3.3% of images take pointing from a neighbouring observation | Limitation | Mitigated in turn 3 |
+| KI-8 | Position angles are not exactly perpendicular far off the optical axis | Limitation | Open (benign) |
 
 ---
 
 ## KI-1 — OPUS phase/lat/lon columns are footprint bounds, not disc-centre values
 
-**Category:** Defect **Status:** Open **Found:** turn 3 planning
-**Where:** `src/voyager_flyby/stages/opus.py:34-41`
+**Category:** Defect **Status:** **Fixed in turn 3** **Found:** turn 3 planning
+**Where:** `src/voyager_flyby/stages/opus.py`
 
 OPUS reports most geometry as a *range over the image footprint*. The `1` and `2`
 suffixes are the lower and upper bounds of that range — not a value and a spare.
-`opus_geometry` currently stores the `…1` (minimum) for three columns:
+Before the turn-3 fix, `opus_geometry` stored the `…1` (minimum) for three
+columns:
 
 | Column | Currently stores | Disc-centre equivalent |
 |---|---|---|
-| `phase_angle_deg` | `SURFACEGEOsaturn_phase1` | `SURFACEGEOsaturn_centerphaseangle1` (= `RINGGEOringcenterphase1`) |
+| `phase_angle_deg` | `SURFACEGEOsaturn_phase1` *(now `…centerphaseangle1`)* | `SURFACEGEOsaturn_centerphaseangle1` (= `RINGGEOringcenterphase1`) |
 | `sub_spacecraft_latitude_deg` | `SURFACEGEOsaturn_subobserverplanetographiclatitude1` | same slug — this one is genuinely a single value, min == max |
 | `sub_spacecraft_longitude_deg` | `SURFACEGEOsaturn_subobserverIAUlongitude1` | same slug — single value |
 
@@ -62,9 +64,12 @@ wide-footprint frames near closest approach.
 That came from differencing two lists of unequal length (8,061 vs 8,102) by
 index, which misaligns them. Paired per image, the true maximum is 4.56°.
 
-**Fix:** map `phase_angle_deg` to `SURFACEGEOsaturn_centerphaseangle1`, then
-`inv mark-dirty opus` and re-run the parse-and-load step. No re-fetch needed —
-the full response is already stored in `opus_json`.
+**Fixed in turn 3.** `phase_angle_deg` now maps to
+`SURFACEGEOsaturn_centerphaseangle1`; `inv mark-dirty opus && inv opus`
+re-parsed all 17,364 responses from disk in ~1.5 minutes with no re-fetch.
+Verified on `C3485544_GEOMED`: 13.652 (footprint minimum) -> 14.457 (disc
+centre). `tests/test_opus.py` now asserts the stored value lies strictly
+between `phase1` and `phase2`, so a regression to a bound would fail.
 
 ---
 
@@ -114,7 +119,7 @@ correction on read. Re-fetching means deleting
 
 ## KI-4 — OPUS geometry covers only 56% of used images; December 1980 absent entirely
 
-**Category:** Limitation **Status:** Open **Found:** turn 3 planning
+**Category:** Limitation **Status:** Superseded in turn 3 **Found:** turn 3 planning
 
 Of 14,453 `is_used` images, only 8,102 (56%) have ring/Saturn-surface geometry
 populated. Breakdown by month of missing rows:
@@ -132,10 +137,15 @@ sections are present for 100% of images; it is specifically the `RINGGEO*` and
 `SURFACEGEO*` blocks that are absent, along with the `rightasc`/`declination`
 footprint.
 
-Not fixable on our side — it's what the archive serves. It is the main reason to
-prefer NAIF SPICE kernels (**96.7%** coverage over the same set, December
-included) as the primary geometry source, with OPUS retained as a regression
-check.
+Not fixable on our side — it's what the archive serves.
+
+**Superseded in turn 3.** The `spice` stage now computes geometry from NAIF
+kernels for **100% of `is_used` images** (96.7% from their own shutter-close
+pointing record, the rest from a neighbouring one — see KI-7), December
+included. OPUS is retained as a regression check: on the 56% overlap, SPICE and
+OPUS agree on phase angle to a p90 of 0.015 deg and on ring opening angle to
+0.0007 deg. Note this validates arithmetic, not pointing — both derive from the
+same SEDR.
 
 *Coverage figure corrected:* earlier stated as 99.3%. That was measured with a
 4-minute C-kernel lookup tolerance, which silently accepts a neighbouring
@@ -201,7 +211,7 @@ Saturn-position measurement without a better estimator.
 
 ## KI-7 — ~3.3% of images take pointing from a neighbouring observation
 
-**Category:** Limitation **Status:** Open **Found:** turn 3 planning
+**Category:** Limitation **Status:** Mitigated in turn 3 **Found:** turn 3 planning
 
 The Voyager C-kernels hold **discrete** pointing records — one per shutter event,
 with no interpolation (a 0.5 s lookup tolerance returns 0% coverage, which
@@ -229,8 +239,11 @@ About 6× worse, but not useless — Saturn stays findable at 82 px where its ra
 is ~200 px. The 300–800 s band is unmeasured. Affected images cluster on
 1980-10-29/30/31 and 1980-12-09.
 
-**Decision (turn 3):** use a wide tolerance and record `pointing_dt_s` per row
-rather than discarding these frames. Nothing is lost, the degraded rows are
+**Mitigated in turn 3** as planned: `SPICE_CK_TOLERANCE_SEC = 800` with the
+signed `pointing_dt_s` stored per row. Shipped result over 14,453 images —
+96.7% fresh (|dt| <= 2 s), 0.1% within 60 s, 3.2% borrowed, 0% with no pointing
+at all. Use a wide tolerance and record staleness rather than discarding
+frames. Nothing is lost, the degraded rows are
 identifiable, and the threshold can be tightened later by editing a query instead
 of re-running the stage.
 
@@ -239,3 +252,42 @@ stale frames directly — the natural fallback, deferred to a later turn.
 
 Related: `KI-5` is about pointing being inaccurate *even when fresh*; this entry
 is about not having a fresh record at all.
+
+
+---
+
+## KI-8 — Position angles are not exactly perpendicular far off the optical axis
+
+**Category:** Limitation **Status:** Open (benign) **Found:** turn 3 build
+
+`ring_pos_angle_deg` and `pole_pos_angle_deg` describe directions that are
+perpendicular **on the sky**, so they "should" differ by exactly 90 deg. In the
+stored values they differ by up to 1.94 deg.
+
+This is correct behaviour, not a defect. Position angles are measured in *image*
+coordinates, and the image is a gnomonic (tangent-plane) projection about the
+boresight. Such a projection does not preserve angles away from its tangent
+point, so two sky-perpendicular directions genuinely are not perpendicular in
+image coordinates when the target is far off-axis. Measured:
+
+| Saturn centre off-axis | n | median deviation from 90 deg |
+|---|---|---|
+| 0.00–0.25 deg | 12,540 | 0.00003 |
+| 0.25–1.00 deg | 1,629 | 0.00077 |
+| 1.00–4.00 deg | 220 | 0.014 |
+| 4.00–16.0 deg | 60 | 0.31 |
+| > 16 deg | 4 | 1.09 |
+
+Correlation with off-axis distance is 0.87. For the 87% of frames where Saturn
+sits within a quarter degree of the axis the deviation is 3e-5 deg — far below
+anything that matters.
+
+A related effect was a real bug and *was* fixed during the build: position
+angles were originally measured with an arm one Saturn radius long, which
+subtends tens of degrees near closest approach where the projection is no longer
+locally linear. The arm now scales with range (always ~0.006 deg), which removed
+the apparent-size dependence and cut the worst deviation from 3.03 to 1.94 deg.
+
+**Consequence for callers:** do not assume exact perpendicularity. Use whichever
+angle you actually mean. `tests/test_spice_stage.py` asserts the 90 deg relation
+only for frames within 0.25 deg of the optical axis.

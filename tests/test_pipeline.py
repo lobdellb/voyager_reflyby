@@ -107,10 +107,11 @@ def test_dependents_of(fake_pipeline):
 
 def test_real_registry_matches_spec():
     stages = pipeline.registry()
-    assert list(stages) == ["ingest", "qc", "opus", "horizons", "normalize", "cog"]
+    assert list(stages) == ["ingest", "qc", "opus", "horizons", "normalize", "cog", "spice"]
     assert stages["ingest"].depends_on == ()
     assert stages["qc"].depends_on == ("ingest",)
     assert stages["opus"].depends_on == ("ingest",)
     assert stages["horizons"].depends_on == ("ingest",)
     assert stages["normalize"].depends_on == ("ingest", "qc")
     assert stages["cog"].depends_on == ("ingest", "qc")
+    assert stages["spice"].depends_on == ("ingest", "qc")

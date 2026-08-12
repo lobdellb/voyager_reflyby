@@ -27,10 +27,19 @@ def test_opus_id_for_rejects_unknown_host():
 
 def test_parse_saturn_response():
     fields = parse_response(fixture_text("opus_response_saturn.json"))
-    assert fields["phase_angle_deg"] == pytest.approx(14.812)
+    assert fields["phase_angle_deg"] == pytest.approx(14.84)
     assert fields["sub_spacecraft_latitude_deg"] == pytest.approx(11.071)
     assert fields["sub_spacecraft_longitude_deg"] == pytest.approx(144.496)
     assert fields["ring_intercept_distance_km"] == pytest.approx(1.077e8)
+
+
+def test_phase_angle_is_the_disc_centre_not_a_footprint_bound():
+    """KI-1: OPUS reports ranges, where ...1/...2 are the low/high bounds of a
+    range over the image footprint -- not a value and a spare. The fixture has
+    phase1=14.812, phase2=14.867 and centerphaseangle1=14.84, so the value we
+    store must be the centre and must sit strictly inside the bounds."""
+    fields = parse_response(fixture_text("opus_response_saturn.json"))
+    assert 14.812 < fields["phase_angle_deg"] < 14.867
 
 
 def test_parse_dark_response_yields_nulls():
@@ -53,7 +62,7 @@ def test_load_from_existing_raw_files(conn, tmp_path):
     stage.run(conn)
     row = conn.execute("SELECT * FROM opus_geometry").fetchone()
     assert row["product_id"] == "C3250013_GEOMED"
-    assert row["phase_angle_deg"] == pytest.approx(14.812)
+    assert row["phase_angle_deg"] == pytest.approx(14.84)
     assert json.loads(row["opus_json"])  # full response preserved
     assert db.done_ids(conn, "opus") == {"C3250013_GEOMED"}
 

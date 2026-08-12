@@ -1,12 +1,13 @@
 """Shared plumbing for the diagnostic Marimo notebooks (not a pipeline module)."""
 
+import json
 import pickle
 from datetime import UTC, datetime
 
 import numpy as np
 import plotly.express as px
 
-from voyager_flyby import config
+from voyager_flyby import config, spice_geom
 
 # Voyager 1's Saturn closest approach (for "near closest approach" panels)
 CLOSEST_APPROACH = datetime(1980, 11, 12, 23, 46, tzinfo=UTC)
@@ -61,3 +62,74 @@ def thumbnail_grid(
     fig.update_xaxes(showticklabels=False)
     fig.update_yaxes(showticklabels=False)
     return fig
+
+
+RING_COLOURS = ((80, 160, 255), (80, 255, 160), (255, 220, 80))
+LIMB_COLOUR = (255, 80, 80)
+
+
+def limb_ellipse_points(
+    col: float, row: float, eq_radius_px: float, polar_radius_px: float, pole_pa_deg: float, n=181
+):
+    """Points on the projected limb of the oblate planet, in (col, row) pixels.
+
+    The short axis lies ALONG the projected spin axis (the planet is squashed
+    pole-to-pole), the long axis perpendicular to it. `pole_pa_deg` is measured
+    counter-clockwise from image-right with row increasing downward, so the pole
+    direction in (col, row) is (cos, -sin).
+    """
+    theta = np.radians(pole_pa_deg)
+    ux, uy = np.cos(theta), -np.sin(theta)  # along the pole
+    t = np.linspace(0.0, 2.0 * np.pi, n)
+    along_major = eq_radius_px * np.cos(t)
+    along_minor = polar_radius_px * np.sin(t)
+    cols = col + along_major * -uy + along_minor * ux
+    rows = row + along_major * ux + along_minor * uy
+    return list(zip(cols, rows, strict=True))
+
+
+def render_overlay(row, size: int = 460, draw_caption: bool = True):
+    """One frame with its SPICE-predicted limb ellipse and ring circles drawn on.
+
+    Reads `cmatrix_json` / `state_json` straight from spice_geometry -- the first
+    real consumer of the stored raw values, which confirms they are sufficient to
+    reconstruct the geometry without touching kernels again.
+    """
+    from PIL import Image, ImageDraw
+
+    image = load_image(row.product_id)
+    im = Image.fromarray(rescale_for_display(image)).convert("RGB")
+    draw = ImageDraw.Draw(im)
+
+    cmat = np.array(json.loads(row.cmatrix_json)).reshape(3, 3)
+    state = json.loads(row.state_json)
+    pos = np.array(state["saturn_pos_km"])
+    pole = np.array(state["saturn_pole_j2000"])
+    scale = row.plate_scale_deg_px
+
+    for radius_km, colour in zip(config.SPICE_RING_RADII_KM, RING_COLOURS, strict=True):
+        pts = [
+            spice_geom.project_to_pixel(cmat, p, scale)
+            for p in spice_geom.ring_plane_points(pole, pos, radius_km, n=361)
+        ]
+        pts = [p for p in pts if p is not None]
+        if len(pts) > 2:
+            draw.line(pts + [pts[0]], fill=colour, width=2)
+
+    a, b = row.saturn_eq_radius_px, row.saturn_polar_radius_px
+    if np.isfinite(a) and np.isfinite(b) and a < 20000:
+        draw.line(
+            limb_ellipse_points(row.saturn_col, row.saturn_row, a, b, row.pole_pos_angle_deg),
+            fill=LIMB_COLOUR,
+            width=3,
+        )
+
+    if draw_caption:
+        draw.text(
+            (12, 12),
+            f"{row.product_id}  {str(row.image_time)[:16]}  "
+            f"{'NA' if 'NARROW' in row.instrument_name else 'WA'}  "
+            f"d={row.distance_km / 1e6:.2f}e6km  dt={row.pointing_dt_s:.1f}s",
+            fill=(255, 255, 0),
+        )
+    return np.asarray(im.resize((size, size)))

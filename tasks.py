@@ -58,6 +58,12 @@ def cog(c):
     _run_stage("cog")
 
 
+@task
+def spice(c):
+    """Run the SPICE geometry stage (kernel capture + per-image geometry)."""
+    _run_stage("spice")
+
+
 @task(name="run-all")
 def run_all(c):
     """Run every stage through cog in dependency order."""
@@ -110,6 +116,7 @@ def status(c):
         "horizons": 1,
         "normalize": used,
         "cog": used,
+        "spice": used,
     }
     print(f"{'stage':<10} {'done':>8} {'pending':>8}")
     for stage, n_input in inputs.items():
@@ -119,6 +126,11 @@ def status(c):
         "\nnote: ingest 'pending' counts against products discovered so far; "
         "archives not yet scanned contribute nothing until read."
     )
+    if "spice_geometry" in tables:
+        from voyager_flyby.stages.spice import coverage_summary
+
+        print()
+        print(coverage_summary(conn))
 
 
 def _notebook(c, stage: str) -> None:
@@ -159,3 +171,9 @@ def notebook_normalize(c):
 def notebook_cog(c):
     """Launch the center-of-gravity diagnostics notebook."""
     _notebook(c, "cog")
+
+
+@task(name="notebook-spice")
+def notebook_spice(c):
+    """Launch the SPICE geometry diagnostics notebook."""
+    _notebook(c, "spice")

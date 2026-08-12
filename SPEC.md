@@ -70,6 +70,7 @@ Guiding principles:
 | `horizons`  | `inv horizons`  | `horizons_state`                              | `ingest`             |
 | `normalize` | `inv normalize` | `histogram_norm`                              | `ingest`, `qc`       |
 | `cog`       | `inv cog`       | `image_cog`                                   | `ingest`, `qc`       |
+| `spice`     | `inv spice`     | `spice_geometry`, `spice_kernels`             | `ingest`, `qc`       |
 
 Every per-image table is keyed by `product_id` (from PVL `PRODUCT_ID`, e.g.
 `C1636936_GEOMED`). `product_id` is the join key across the whole database.
@@ -124,6 +125,8 @@ Rules:
   `numpy.ndarray[float32]` of shape `(1000, 1000)`).
 - Raw external responses: `data/external/opus/{product_id}.json`,
   `data/external/horizons/state.txt`.
+- NAIF SPICE kernels: `data/external/spice/*.{bc,bsp,tsc,ti,tls,tpc}` (~40 MB),
+  with provenance recorded in the `spice_kernels` table.
 
 ### Runtime config
 
@@ -150,7 +153,9 @@ src/voyager_flyby/
 │   ├── opus.py
 │   ├── horizons.py
 │   ├── normalize.py
-│   └── cog.py
+│   ├── cog.py
+│   └── spice.py
+├── spice_geom.py       # pure geometry maths (numpy only, kernel-free)
 ├── export.py           # untracked "basic" export
 └── io/
     ├── pvl.py
@@ -390,6 +395,94 @@ Keeping the raw diagnostics in the DB means a later derivation is a single
 `UPDATE`, no image re-scan.
 
 
+### SPICE geometry
+
+**Depends on:** `ingest`, `qc`
+**Populates:** `spice_geometry` (per image), `spice_kernels` (provenance)
+
+Answers *where is Saturn in this frame, and how is it oriented* — the question
+nothing else in the pipeline can answer, because neither the PDS archives nor
+Horizons carry the camera's pointing. Voyager's scan platform swivelled
+independently of the spacecraft's motion, so trajectory alone is not enough.
+
+**Kernel capture.** ~40 MB of NAIF kernels are downloaded once to
+`data/external/spice/` (list in `config.SPICE_KERNELS`). Idempotent by file
+presence. Each kernel gets a `spice_kernels` row — filename, URL, bytes, sha256,
+fetched_at — so a result is traceable to its inputs. Kernels are versioned files
+that NAIF can supersede; if one changes on disk the stage warns and points at
+`inv mark-dirty spice`, but does not auto-dirty (consistent with the rule that
+config changes never auto-dirty either).
+
+The two that do the real work are the **C-kernels** `vg1_sat_qmw_na.bc` and
+`vg1_sat_qmw_wa.bc`: reconstructed camera pointing, one record per shutter
+event, covering 1980-08-23 → 1980-12-15 (narrow angle) and 1980-10-25 →
+1980-12-15 (wide angle).
+
+**Computation.** For each `is_used` image, evaluated at **shutter close**
+(`image_time`, which is PVL `STOP_TIME` and matches how the C-kernel was
+sampled):
+
+1. `utc2et` → `sce2c` → spacecraft clock.
+2. `ckgp` on the camera's C-kernel id (`-31001` NA / `-31002` WA) → the 3×3
+   **C-matrix**, which rotates J2000 sky coordinates into camera coordinates
+   where +Z is the boresight. This is the only source of camera *twist*.
+3. `spkezr` → Saturn's position and velocity relative to the spacecraft, body
+   centre 699, aberration `LT+S` (what the camera actually recorded).
+4. Project: `col = 499.5 + degrees(atan2(x, z))/plate_scale`, likewise `row`
+   with `y`. Plate scale comes from PVL `IMAGE.HORIZONTAL_PIXEL_FOV`.
+
+Pixel positions are **unbounded** — near closest approach Saturn's centre
+legitimately lands thousands of pixels outside the frame with a radius of tens
+of thousands. That is correct output, not an error.
+
+`spice_geometry` columns: `has_pointing`, `pointing_dt_s`, `saturn_col/row`,
+`saturn_eq_radius_px`, `saturn_polar_radius_px`, `distance_km`, `speed_km_s`,
+`phase_angle_deg`, `sub_sc_lat_deg`, `sub_sc_lon_deg`, `ring_opening_deg`,
+`solar_ring_opening_deg`, `ring_pos_angle_deg`, `pole_pos_angle_deg`,
+`sun_pos_angle_deg`, `velocity_col/row`, `boresight_ra_deg`,
+`boresight_dec_deg`, `plate_scale_deg_px`, plus the raw `cmatrix_json` and
+`state_json`. Storing the raw C-matrix and state vectors means a new derived
+field is a query, never a re-run against kernels.
+
+**Conventions, all of which are load-bearing:**
+
+- Position angles are counter-clockwise from image-right, with the row axis
+  flipped so 90° is visually up: `degrees(atan2(-(Δrow), Δcol)) mod 360`. They
+  are measured with a short arm that scales with range, so the value does not
+  depend on how large Saturn appears.
+- `ring_opening_deg` is **positive when the northern ring face is visible**. It
+  equals `sub_sc_lat_deg` exactly, since the rings lie in Saturn's equatorial
+  plane.
+- Saturn is stored with **two radii**. It is ~10% oblate (60268 × 60268 × 54364
+  km, read from the PCK), plainly visible in the frames. With both radii plus
+  `sub_sc_lat_deg` and `pole_pos_angle_deg`, the exact projected limb ellipse is
+  recoverable: semi-major = equatorial radius, semi-minor =
+  `sqrt(polar²cos²B + equatorial²sin²B)`, oriented along the projected pole.
+
+**No derived flags.** There is deliberately no `saturn_in_frame` or
+"pointing is good" boolean. Both are one comparison away from stored columns,
+and a threshold chosen now would be wrong later — the same reasoning that keeps
+`cog` from baking in a confidence scalar.
+
+**Pointing freshness.** `SPICE_CK_TOLERANCE_SEC = 800` is deliberately wide, so
+essentially every image gets geometry; `pointing_dt_s` records the signed offset
+to the record actually used (negative = the record precedes the image). About
+96.7% of images have a record at their own shutter close; the rest borrow one
+from a neighbouring observation, which is roughly 6× less accurate but still
+usable (`KI-7`). Filter on `ABS(pointing_dt_s)` rather than re-running with a
+tighter tolerance.
+
+**Accuracy.** The pointing is a strong prior, not truth: ~30 px absolute error
+and ~11 px frame-to-frame, inherited from the un-navigated SEDR (`KI-5`).
+Centring on it reduces frame-to-frame movement about 6× versus not centring at
+all. It does **not** yet change how the export frames images.
+
+**Untested assumption:** the GEOMED optical axis is taken to be at pixel
+(499.5, 499.5). GEOMED is a resampled product and nothing guarantees the optical
+axis landed exactly at grid centre; any offset is buried inside the SEDR error,
+which is also why it cannot currently be measured.
+
+
 ### Export & compilation
 
 **`inv export --name basic [--annotate]`**
@@ -459,6 +552,13 @@ launched via `inv notebook-<stage>`.
 - **`notebook-cog`** — `cog_row` vs `cog_col` coloured by `image_time`; timelines
   of `cog_row`/`cog_col`; timelines of `cog_spread_px`/`cog_edge_dist_px`;
   thumbnail grid with CoG dot overlay.
+- **`notebook-spice`** — pointing-freshness histogram; **predicted limb ellipse
+  and ring circles overlaid on real frames across the encounter** (the real
+  acceptance test — numbers can agree while a sign convention is flipped, a ring
+  ellipse landing on the actual rings cannot); Saturn centre and radius vs time;
+  ring opening angle vs time (crosses zero at the Nov 12/13 ring-plane
+  crossing); phase angle vs time; agreement with `opus_geometry` on the overlap;
+  frame-to-frame jitter with and without centring.
 
 
 ## Testing
@@ -466,7 +566,11 @@ launched via `inv notebook-<stage>`.
 `pytest` under `uv`. The full suite runs on every commit via `pre-commit`.
 
 - **Parsers.** Unit tests for `io/pvl.py` and `io/vicar.py` against tiny fixture
-  files under `tests/fixtures/`.
+  files under `tests/fixtures/`. Fixtures are byte-exact captured artifacts —
+  `real_vicar_header.bin` must be exactly 2000 bytes to match its own
+  `LBLSIZE=2000`, and the Horizons response is fixed-width. `tests/fixtures/` is
+  therefore excluded from the `end-of-file-fixer` and `trailing-whitespace`
+  pre-commit hooks, which rewrite files in place.
 - **Ingest.** Smoke test with `tests/fixtures/mini_volume.tar.gz` containing 2–3
   GEOMED products plus one non-ISS product; assert the non-ISS row is dropped,
   GEOMED rows are populated, and pickles land with shape `(1000, 1000)` and
@@ -482,19 +586,28 @@ launched via `inv notebook-<stage>`.
 - **Pipeline / resumability.** Unit tests using an in-memory SQLite DB: run a
   stage twice, assert the second run does no work; mark dirty (with and without
   `--cascade`), assert the third run redoes exactly the affected rows.
+- **SPICE.** Split by what it needs. The pure geometry maths lives in
+  `voyager_flyby.spice_geom`, imports only numpy, and is unit-tested with
+  hand-written C-matrices — no kernels, so it runs in `pre-commit`. Everything
+  needing the ~40 MB kernel set or the populated cache DB is
+  `@pytest.mark.integration` and excluded from the default run, matching the
+  OPUS/Horizons convention. Kernels are far too large to commit as fixtures.
 
 
 ## Invoke tasks (`tasks.py`)
 
 Each task declares and runs its dependencies.
 
-- `inv ingest`, `inv qc`, `inv opus`, `inv horizons`, `inv normalize`, `inv cog`
+- `inv ingest`, `inv qc`, `inv opus`, `inv horizons`, `inv normalize`, `inv cog`,
+  `inv spice`
 - `inv run-all` — run everything through `cog` in dependency order.
 - `inv export --name basic [--annotate]` — run the untracked export.
 - `inv mark-dirty <stage> [--product <pid>] [--cascade]` — dirty control.
-- `inv status` — per-stage counts of done vs pending.
+- `inv status` — per-stage counts of done vs pending, plus the SPICE pointing
+  coverage breakdown once `spice_geometry` exists.
 - `inv notebook-ingest`, `inv notebook-qc`, `inv notebook-opus`,
-  `inv notebook-horizons`, `inv notebook-normalize`, `inv notebook-cog`
+  `inv notebook-horizons`, `inv notebook-normalize`, `inv notebook-cog`,
+  `inv notebook-spice`
 
 
 ## Deliberately not implemented

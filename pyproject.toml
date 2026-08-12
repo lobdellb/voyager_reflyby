@@ -12,6 +12,7 @@ dependencies = [
     "plotly>=5.22",
     "pvl>=1.3",
     "requests>=2.32",
+    "spiceypy>=6.0",
 ]
 
 [dependency-groups]

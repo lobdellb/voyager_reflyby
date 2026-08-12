@@ -31,8 +31,16 @@ OPUS_METADATA_URL = "https://opus.pds-rings.seti.org/opus/api/metadata/{opus_id}
 CONNECT_RETRIES = 5  # transient connection failures only; HTTP errors fail hard
 
 # curated column -> OPUS field slug (build.md approximate name in comment)
+#
+# NOTE on the "1"/"2" suffixes: OPUS reports most geometry as a RANGE over the
+# image footprint, where ...1 is the lower bound and ...2 the upper -- not a
+# value and a spare. phase_angle_deg therefore uses centerphaseangle1 (the value
+# at Saturn's disc centre, a true scalar), not phase1 (the footprint minimum,
+# low by a median of 0.09 deg and up to 4.56 deg). See KI-1. The two
+# sub-spacecraft slugs below are genuine scalars: ...1 == ...2 in every sampled
+# image, so they need no equivalent treatment.
 FIELD_MAP = {
-    "phase_angle_deg": "SURFACEGEOsaturn_phase1",  # "phase1"
+    "phase_angle_deg": "SURFACEGEOsaturn_centerphaseangle1",  # KI-1: was ...phase1
     # "sub_observer_planetographic_latitude1"
     "sub_spacecraft_latitude_deg": "SURFACEGEOsaturn_subobserverplanetographiclatitude1",
     # "sub_observer_iau_longitude1"
