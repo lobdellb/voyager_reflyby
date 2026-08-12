@@ -516,31 +516,19 @@ Called out so we don't drift back into them by accident:
 
 ## Known issues
 
-Recorded rather than silently fixed, so they can be weighed when they matter.
+Catalogued separately in **`KNOWN_ISSUES.md`** (repo root), with stable `KI-N`
+IDs that turn briefs cite when they fix something. Kept out of this file so that
+`SPEC.md` stays purely a description of current behaviour, and so issue status
+has one home rather than two.
 
-1. **`phase_angle_deg` is a footprint minimum, not a disc-centre value.** OPUS
-   reports ranges over the image footprint; the `1`/`2` suffixes are the lower
-   and upper bounds, not a value and a spare. `SURFACEGEOsaturn_phase1` is
-   therefore the *minimum* phase angle across the frame. The disc-centre value is
-   `SURFACEGEOsaturn_centerphaseangle1` (equivalently `RINGGEOringcenterphase1`).
-   Median difference is 0.10°, but it reaches 29° near closest approach. The same
-   caveat applies to `sub_spacecraft_latitude_deg` and
-   `sub_spacecraft_longitude_deg`.
+Currently open and relevant to anyone reading this spec: `KI-1` (OPUS
+`phase_angle_deg` is a footprint minimum), `KI-2` (`horizons_state.time` is TDB
+stored as UTC), `KI-3` (Horizons is barycenter- not body-centre-relative), `KI-4`
+(OPUS geometry covers 56% of used images, no December), `KI-5` (reconstructed
+pointing carries ~40 px of SEDR error), `KI-6` (CoG diagnostics not comparable
+across the dataset).
 
-2. **`horizons_state.time` is TDB stored as UTC.** Horizons vector-table epochs
-   are TDB; the parser stamps `tzinfo=UTC` without correcting the ~52 s offset
-   (1980), a deliberate simplification documented at `horizons.py:12-14`. Note
-   the stated rationale ("negligible against the 10-minute cadence") does not
-   quite hold: linear interpolation reproduces the smooth trajectory, so a 52 s
-   label error is a real 52 s position error — roughly 800 km at cruise speed
-   and ~1,300 km near closest approach. Harmless for the current uses (nothing
-   calls the helper), but it must be corrected before the table is used for
-   pointing or framing.
-
-3. **`horizons_state` is relative to Saturn *barycenter* (id 6), not the body
-   centre (699).** The offset is ~300 km, dominated by Titan. Negligible far
-   away; worth being explicit about near closest approach.
-
-4. **PDS archives contain no camera pointing.** `INDEX.TAB` / `CUMINDEX.TAB`
-   carry only identification and instrument-state columns. Pointing must come
-   from OPUS (56% coverage) or from NAIF SPICE kernels.
+One factual constraint worth stating here rather than as an issue: **the PDS
+archives contain no camera pointing.** `INDEX.TAB` / `CUMINDEX.TAB` carry only
+identification and instrument-state columns. Pointing must come from OPUS or
+from NAIF SPICE kernels.

@@ -45,6 +45,7 @@ dirty. No cross-stage parallelism.
 ├── retired/                # Do not read unless explicitly instructed
 ├── turns/                  # brief.md / plan.md per iteration (see below)
 ├── SPEC.md                 # Living description of how the system works now
+├── KNOWN_ISSUES.md         # Living catalog of defects/compromises/limitations (KI-N)
 ├── tasks.py                # Invoke task runner
 └── pyproject.toml
 ```
@@ -67,6 +68,10 @@ Two kinds of document, with two different jobs:
   and why. Frozen once the turn is done. Small — it does not restate the parts
   of the system that aren't changing.
 - **`turns/{N}/plan.md`** — the implementation plan for that delta. Also frozen.
+- **`KNOWN_ISSUES.md`** (repo root) — a *living* catalog of defects, deliberate
+  compromises, and external limitations, each with a stable `KI-N` id. Briefs
+  cite these ids when a turn fixes one. Also not frozen per-turn: it is carried
+  forward, and closed entries stay in place with their status updated.
 
 Earlier turns used a `build.md` that was copied forward and grown; `turns/1`
 and `turns/2` are preserved in that older form.
@@ -83,9 +88,13 @@ Workflow:
 4. I ask you to write `turns/{N}/plan.md`, which we may also iterate on.
 5. You build.
 6. You run tests until everything works, and fix what doesn't.
-7. **You update `SPEC.md`** to describe the new behavior, as part of the build —
-   not as a follow-up chore. This applies to turn builds and to any other change
-   that alters stages, schemas, config, tasks, or documented behavior; it does
-   not apply to trivial edits that change nothing a reader of `SPEC.md` would
-   care about. Record deliberate compromises and gotchas under its *Known
-   issues* section rather than quietly papering over them.
+7. **You update `SPEC.md` and `KNOWN_ISSUES.md`** as part of the build — not as a
+   follow-up chore. This applies to turn builds and to any other change that
+   alters stages, schemas, config, tasks, or documented behavior; it does not
+   apply to trivial edits that change nothing a reader of `SPEC.md` would care
+   about.
+   - `SPEC.md`: describe the new behavior in present tense.
+   - `KNOWN_ISSUES.md`: set the status of any issue the turn closed, and **add
+     new entries** for compromises made or limitations discovered along the way.
+     Record them rather than quietly papering over them — a compromise nobody
+     wrote down is indistinguishable from a bug six months later.
