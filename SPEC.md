@@ -485,22 +485,69 @@ which is also why it cannot currently be measured.
 
 ### Export & compilation
 
-**`inv export --name basic [--annotate]`**
+**`inv export [--name basic|saturn_centered] [--annotate] [--compare] [--limit N]`**
 
 Not tracked in the DB. Not resumable. Overwrite-safe by output-path timestamping.
 
+Recipes differ in **one thing only** — where the source frame is pasted on the
+canvas. Frame selection, ordering, the camera-by-date filter, brightness
+rescale, annotation and encoding are shared, which is what makes comparing two
+recipes meaningful.
+
+| Recipe | Placement |
+|---|---|
+| `basic` | source-centered; every frame lands at the same canvas coordinates |
+| `saturn_centered` | pasted so the SPICE-predicted Saturn centre lands at the canvas centre: offset `(canvas/2 − saturn_row, canvas/2 − saturn_col)`, rounded to int |
+
+`saturn_centered` **clips at the canvas edges**. Large shifts near closest
+approach push the source partly or wholly off-canvas (~3.9% of frames); the
+overlap is pasted and the rest discarded. A source entirely off-canvas yields a
+black frame rather than an error, so frame numbering stays gapless for ffmpeg —
+nothing is ever silently dropped. A frame with no `spice_geometry` row, or with
+`has_pointing = 0`, falls back to source-centered placement and is counted in
+the run summary.
+
+Centring relocates the jitter from Saturn to the frame borders: the source
+slides within the canvas, so the black edges move. That is intended, not a
+defect.
+
+**Frames are written grayscale** (`mode="L"`), which roughly halves both runtime
+and disk against RGB and matches the source data. `--annotate` promotes to RGB,
+because `ANNOTATE_COLOR` is not grey.
+
+`--compare` renders `basic` and `saturn_centered` over one identical frame list,
+loading each source pickle once (~40% faster than two runs, and structurally
+unable to desynchronize the two videos). `--limit N` truncates the frame list
+for a quick look. Neither flag reshapes a pipeline, so both are consistent with
+the intent of the *named recipes only* rule below: a new export **shape** still
+means a new named recipe.
+
+Measured cost, 9,802 frames: ~16 min and 3.4 GB for one recipe, ~27 min and
+6.9 GB for `--compare`. The run prints a rate and ETA every 200 frames and a
+summary of elapsed time, fallbacks, clipped frames and output size.
+
+ffmpeg is resolved from `PATH`, falling back to a pip-provided static build
+(`imageio_ffmpeg`) when present. If neither exists the render still completes
+and the PNGs are kept — only the encode step fails.
+
 ```
-output/export_basic_{yyyyMMdd_hhmmss}/
+output/export_{recipe}_{yyyyMMdd_hhmmss}/
 ├── images/
 │   ├── image_00000.png
 │   └── ...
 └── video.mp4
+
+output/export_compare_{yyyyMMdd_hhmmss}/       # --compare
+├── images_basic/
+├── images_saturn_centered/
+├── video_basic.mp4
+└── video_saturn_centered.mp4
 ```
 
 `{yyyyMMdd_hhmmss}` is the wall-clock UTC instant `inv export` was invoked.
 Frame numbers are zero-padded to 5 digits, starting at `00000`.
 
-**Recipe "basic":**
+**Shared by every recipe:**
 
 1. Query `image_metadata JOIN histogram_norm USING (product_id)` where
    `is_used = 1`.
@@ -513,10 +560,11 @@ Frame numbers are zero-padded to 5 digits, starting at `00000`.
 4. All `filter_name` values pass through untouched. Expect visible
    brightness/colour flicker.
 5. For each surviving row (index `i` starting at 0):
-    - Load pickle → `image` (float32, 1000×1000).
+    - Load pickle → `image` (float32, 1000×1000). Loaded **once**, then reused by
+      every recipe in the run.
     - Rescale: `v = np.clip((image - p01) / (p99 - p01), 0, 1) * 255` → `uint8`.
     - Create a black uint8 canvas of shape `(EXPORT_CANVAS_SIZE, EXPORT_CANVAS_SIZE)
-      = (2000, 2000)`. Paste `v` at `[500:1500, 500:1500]` (source-centered).
+      = (2000, 2000)`. Paste `v` at the recipe's offset, clipping at the edges.
     - If `--annotate`: draw at `ANNOTATE_POS_XY` in `ANNOTATE_COLOR` using
       `ANNOTATE_FONT_NAME` at `ANNOTATE_FONT_SIZE`, three lines:
       `frame {i:05d}`, `time  {image_time.isoformat()}Z`, `pid   {product_id}`.
@@ -524,11 +572,9 @@ Frame numbers are zero-padded to 5 digits, starting at `00000`.
 6. Stitch: `ffmpeg -y -framerate {EXPORT_FRAMERATE} -i images/image_%05d.png
    {EXPORT_FFMPEG_ARGS} video.mp4`.
 
-**Frames are source-centered, not Saturn-centered.** Every frame's source image
-lands at the same canvas coordinates.
-
 **Named recipes only.** No `--through-stage` flag; adding a new export shape means
-adding a new named recipe.
+adding a new named recipe. `--annotate`, `--compare` and `--limit` are not export
+shapes — they annotate, run two existing recipes, and truncate respectively.
 
 
 ## Diagnostic notebooks

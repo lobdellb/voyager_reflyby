@@ -75,11 +75,21 @@ def run_all(c):
 
 
 @task
-def export(c, name="basic", annotate=False):
-    """Run the untracked export: PNG frames + video (recipes: basic)."""
+def export(c, name="basic", annotate=False, compare=False, limit=None):
+    """Run the untracked export: PNG frames + video.
+
+    Recipes: basic (source-centered), saturn_centered (SPICE-predicted Saturn
+    centre pinned to the canvas centre). --compare renders both over one
+    identical frame list; --limit N truncates for a quick look.
+    """
     from voyager_flyby.export import run_export
 
-    run_export(name, annotate=annotate)
+    run_export(
+        name,
+        annotate=annotate,
+        compare=compare,
+        limit=int(limit) if limit is not None else None,
+    )
 
 
 @task(name="mark-dirty", positional=["stage"])
