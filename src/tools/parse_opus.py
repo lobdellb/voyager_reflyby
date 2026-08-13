@@ -1,29 +1,62 @@
 import json
+import argparse
+import re
+from pathlib import Path
 
-with open("/home/lobdellb/.gemini/antigravity/brain/78c70446-840b-4d96-8d43-25ca38f19ecf/.system_generated/steps/84/content.md", "r") as f:
-    text = f.read()
 
-try:
-    data = json.loads(text)
-except:
-    import re
-    match = re.search(r"```json\n(.*?)\n```", text, re.DOTALL)
-    if match:
-        data = json.loads(match.group(1))
-    else:
-        # find the first '{'
-        data = json.loads(text[text.find("{"):])
+def main():
+    parser = argparse.ArgumentParser(description="Extract Saturn/ring OPUS field labels.")
+    parser.add_argument("source", type=Path, help="Path to a JSON or markdown-wrapped JSON file.")
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=Path("data/opus_fields.txt"),
+        help="Output path for extracted field labels.",
+    )
+    args = parser.parse_args()
 
-data = data.get("data", data)
-found = []
-for category, fields in data.items():
-    if isinstance(fields, dict):
-        for k, v in fields.items():
-            label = v.get("label", "").lower()
-            if "saturn" in category.lower() or "ring" in category.lower():
-                if any(x in label for x in ["phase", "incidence", "emission", "opening", "elevation", "pole", "clock", "diameter", "distance", "resolution", "radius", "longitude", "latitude", "center"]):
-                    found.append((k, v.get("label")))
+    text = args.source.read_text()
 
-with open("data/opus_fields.txt", "w") as f:
-    for k, l in found:
-        f.write(f"{k}: {l}\n")
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        match = re.search(r"```json\n(.*?)\n```", text, re.DOTALL)
+        if match:
+            data = json.loads(match.group(1))
+        else:
+            data = json.loads(text[text.find("{") :])
+
+    data = data.get("data", data)
+    interesting_labels = [
+        "phase",
+        "incidence",
+        "emission",
+        "opening",
+        "elevation",
+        "pole",
+        "clock",
+        "diameter",
+        "distance",
+        "resolution",
+        "radius",
+        "longitude",
+        "latitude",
+        "center",
+    ]
+    found = []
+    for category, fields in data.items():
+        if isinstance(fields, dict):
+            for key, value in fields.items():
+                label = value.get("label", "").lower()
+                if "saturn" in category.lower() or "ring" in category.lower():
+                    if any(term in label for term in interesting_labels):
+                        found.append((key, value.get("label")))
+
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    with args.output.open("w") as f:
+        for key, label in found:
+            f.write(f"{key}: {label}\n")
+
+
+if __name__ == "__main__":
+    main()

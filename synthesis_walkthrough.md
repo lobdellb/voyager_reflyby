@@ -783,7 +783,7 @@ silent corruption, "**minor**" is hygiene.
 | 16 | critical | `cache.py:412-468` `update_synthesis_results` | **[FIXED]** Converted `update_synthesis_results` to a SQLite upsert, preventing silent drops of synthesis results when the `image_analysis` row is missing. |
 | 17 | critical | `pipeline.py:1370-1385` Pass-2 worker failure path | **[FIXED]** Pass-2 worker failures now write `dirty_synthesis=1` to the database, ensuring they are not skipped and are re-attempted on subsequent runs. |
 | 18 | critical | `pipeline.py:1517-1533` 3D worker failure path | **[FIXED]** 3D worker failures now write `dirty_synthesis_3d=1` to the database, ensuring they are not skipped and are re-attempted on subsequent runs. |
-| 19 | critical-when-triggered | `synthesis.py:41` n_ring_z sign guard | **[FIXED]** The sign guard at [synthesis.py:41](file:///home/lobdellb/repos/voyager_flyby4/src/voyager_flyby/synthesis.py#L41) was updated to preserve the sign of negative cosines (`-1e-8` fallback), preventing Z-buffer corruption when Voyager is below the ring plane. |
+| 19 | critical-when-triggered | `synthesis.py:41` n_ring_z sign guard | **[FIXED]** The sign guard at `src/voyager_flyby/synthesis.py:41` was updated to preserve the sign of negative cosines (`-1e-8` fallback), preventing Z-buffer corruption when Voyager is below the ring plane. |
 | 20 | critical | `pipeline.py:1378` (and similar in synth3d at 1532) | **[FIXED]** Under failed/fallback runs, the stage is left dirty (`dirty_synthesis=1` or `dirty_synthesis_3d=1`), ensuring the database doesn't label incomplete fits as complete. |
 
 **IMPORTANT — degrades fit quality / wastes work**
