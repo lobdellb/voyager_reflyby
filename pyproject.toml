@@ -1,0 +1,55 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "voyager-flyby"
+version = "0.1.0"
+description = "A resumable Voyager imagery processing pipeline"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "invoke>=2.2.0",
+  "marimo>=0.14.0",
+  "matplotlib>=3.10.0",
+  "numpy>=2.2.0",
+  "pillow>=11.0.0",
+  "pvl>=1.3.2",
+  "requests>=2.32.0",
+]
+
+[dependency-groups]
+dev = [
+  "pre-commit>=4.2.0",
+  "pytest>=8.3.0",
+  "pytest-cov>=6.1.0",
+  "ruff>=0.11.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/voyager_flyby", "src/analysis"]
+
+[tool.pytest.ini_options]
+addopts = "-m 'not integration' --strict-markers"
+testpaths = ["tests"]
+markers = [
+  "integration: tests that access live external services",
+]
+
+[tool.coverage.run]
+branch = true
+source = ["voyager_flyby"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+
+[tool.ruff]
+target-version = "py312"
+line-length = 88
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/analysis/notebook_*.py" = ["B018"]

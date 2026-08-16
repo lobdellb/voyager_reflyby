@@ -1,0 +1,10 @@
+{
+  "Ring Geometry Constraints": {
+    "RINGGEOrangetoringintercept1": "9352811.011"
+  },
+  "Saturn Surface Geometry Constraints": {
+    "SURFACEGEOsaturn_phase1": "12.827",
+    "SURFACEGEOsaturn_subobserverIAUlongitude1": "13.172",
+    "SURFACEGEOsaturn_subobserverplanetographiclatitude1": "9.801"
+  }
+}
