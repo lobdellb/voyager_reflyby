@@ -1,7 +1,10 @@
 # Byte-compiled / optimized / DLL files
 
 
-data/
+data/cache/
+data/external/
+output/
+scratch/
 *.png
 *.mp4
 __pycache__/
