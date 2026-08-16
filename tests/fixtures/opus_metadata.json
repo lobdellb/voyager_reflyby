@@ -1,0 +1,15 @@
+{
+  "PDS Constraints": {
+    "opusid": "vg-iss-1-s-c3473306",
+    "productid": "C3473306_RAW.IMG"
+  },
+  "Ring Geometry Constraints": {
+    "RINGGEOringcenterdistance1": "9714767.288"
+  },
+  "Saturn Surface Geometry Constraints": {
+    "SURFACEGEOsaturn_centerphaseangle1": "13.177",
+    "SURFACEGEOsaturn_subobserverIAUlongitude1": "13.172",
+    "SURFACEGEOsaturn_subobserverplanetographiclatitude1": "9.801"
+  }
+}
+

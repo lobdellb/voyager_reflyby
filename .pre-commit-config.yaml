@@ -1,0 +1,35 @@
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: check-added-large-files
+      - id: check-json
+      - id: check-yaml
+      - id: end-of-file-fixer
+        exclude: ^(retired/|turns/|where_to_go_next\.md$|data/inputs/saturn_bad_images\.json$)
+      - id: trailing-whitespace
+        exclude: ^(retired/|turns/|where_to_go_next\.md$)
+  - repo: local
+    hooks:
+      - id: ruff
+        name: ruff
+        entry: uv run ruff check
+        language: system
+        types: [python]
+      - id: ruff-format
+        name: ruff-format
+        entry: uv run ruff format --check
+        language: system
+        types: [python]
+      - id: pytest
+        name: pytest
+        entry: uv run pytest -q
+        language: system
+        pass_filenames: false
+        always_run: true
+      - id: pytest-cov
+        name: pytest-cov
+        entry: uv run pytest -q --cov
+        language: system
+        pass_filenames: false
+        always_run: true

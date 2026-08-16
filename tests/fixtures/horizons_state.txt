@@ -1,0 +1,8 @@
+API VERSION: 1.2
+Target body name: Voyager 1 (spacecraft) (-31)
+Center body name: Saturn Barycenter (6)
+$$SOE
+2444544.500000000, A.D. 1980-Nov-01 00:00:00.0000,  100.0,  200.0,  300.0,  1.0,  2.0,  3.0,
+2444544.506944444, A.D. 1980-Nov-01 00:10:00.0000,  200.0,  400.0,  600.0,  2.0,  4.0,  6.0,
+$$EOE
+
