@@ -2,15 +2,15 @@
 
 import json
 import pickle
-from datetime import UTC, datetime
 
 import numpy as np
 import plotly.express as px
 
 from voyager_flyby import config, spice_geom
 
-# Voyager 1's Saturn closest approach (for "near closest approach" panels)
-CLOSEST_APPROACH = datetime(1980, 11, 12, 23, 46, tzinfo=UTC)
+# Voyager 1's Saturn closest approach. Canonical value lives in config; kept as
+# a re-export so notebooks can reach it without importing config directly.
+CLOSEST_APPROACH = config.CLOSEST_APPROACH
 
 
 def load_image(product_id: str) -> np.ndarray:

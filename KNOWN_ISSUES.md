@@ -27,6 +27,7 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-6 | CoG diagnostics are not comparable across the dataset | Limitation | Open |
 | KI-7 | ~3.3% of images take pointing from a neighbouring observation | Limitation | Mitigated in turn 3 |
 | KI-8 | Position angles are not exactly perpendicular far off the optical axis | Limitation | Open (benign) |
+| KI-9 | Camera transitions pop Saturn's apparent size by 7.5x | Defect | **Fixed in turn 5** |
 
 ---
 
@@ -291,3 +292,46 @@ the apparent-size dependence and cut the worst deviation from 3.03 to 1.94 deg.
 **Consequence for callers:** do not assume exact perpendicularity. Use whichever
 angle you actually mean. `tests/test_spice_stage.py` asserts the 90 deg relation
 only for frames within 0.25 deg of the optical axis.
+
+
+---
+
+## KI-9 — Camera transitions pop Saturn's apparent size by 7.5x
+
+**Category:** Defect **Status:** **Fixed in turn 5** **Found:** turn 5 planning
+**Where:** `src/voyager_flyby/export.py` (recipe placement), now
+`src/voyager_flyby/scale_schedule.py` + the `saturn_centered_scaled` stage
+
+The export selected cameras by a hard date window (`CAMERA_SWITCH_START/END`)
+while the two ISS cameras' plate scales differ by `R = s_WA / s_NA = 7.4956`,
+with no scale compensation. Measured on the turn-4 output:
+
+| boundary | before | after | jump |
+|---|---|---|---|
+| Nov 1 (NA → WA) | 471 px radius | 63 px radius | **7.5× shrink** |
+| Nov 25 (WA → NA) | 63 px radius | 453 px radius | **7.1× growth** |
+
+Saturn swelled through October, abruptly collapsed at the moment of closest
+approach, grew again, then abruptly exploded. It was the largest measured defect
+in the rendered video.
+
+The switch *dates* were never the problem — Saturn's angular diameter at the two
+boundaries is 0.4238° and 0.4245°, against a narrow-angle field of 0.4496°, so
+they already land almost exactly where the planet stops fitting. Only the
+rescaling was missing.
+
+**Fixed in turn 5** by scheduling the output scale `σ` (deg per canvas pixel)
+continuously across four regimes and deriving each frame's zoom as
+`z = plate_scale / σ`. Displayed diameter `D = θ / σ` has no camera term, so the
+pop is now structurally impossible rather than merely arranged away. Verified:
+`σ` continuous at every regime boundary to machine precision (0.00e+00), and
+displayed diameter monotonic over all 9,802 export frames.
+
+**Residual, by design:** the approach is compressed ~1.5× (θ grows 6.9×,
+displayed size 4.6×), and the wide-angle period bottoms out at 20% of native
+resolution. Both are unavoidable consequences of matching scale across a 7.5×
+plate-scale gap; `SCALE_Z_NA_CUT` trades one against the other.
+
+**Watch item:** enlarging the wide-angle frame by `z_WA` also enlarges the
+`KI-5` pointing error by the same factor — up to ~150 px at cut 1, more on the
+outliers. Visible as increased centring scatter through regime B/C.

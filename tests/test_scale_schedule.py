@@ -1,0 +1,210 @@
+"""Unit tests for the scale-continuity schedule. No DB, no images, no kernels."""
+
+import math
+from datetime import UTC, datetime, timedelta
+
+import numpy as np
+import pytest
+
+from voyager_flyby import config
+from voyager_flyby import scale_schedule as ss
+
+R = config.PLATE_SCALE_WA / config.PLATE_SCALE_NA  # 7.4956
+
+# Saturn's angular diameter at the five schedule epochs, measured from
+# spice_geometry (turns/5/build.md §3.6).
+THETA = {"start": 0.0641, "cut1": 0.4238, "closest": 38.233, "cut2": 0.4270, "end": 0.1578}
+
+
+def test_plate_scale_ratio_is_the_gap_we_are_compensating():
+    assert R == pytest.approx(7.4956, abs=1e-3)
+
+
+def test_sigma_anchors_derive_from_the_single_dial():
+    a = ss.sigma_anchors()
+    assert a["start"] == config.PLATE_SCALE_NA
+    assert a["closest"] == config.PLATE_SCALE_WA
+    assert a["cut"] == pytest.approx(config.PLATE_SCALE_NA / config.SCALE_Z_NA_CUT)
+
+
+class TestRegimeAssignment:
+    def test_boundaries_are_start_inclusive(self):
+        assert ss.regime_for(config.SCALE_REGIME_B_START - timedelta(seconds=1)) == "A"
+        assert ss.regime_for(config.SCALE_REGIME_B_START) == "B"
+        assert ss.regime_for(config.SCALE_REGIME_B_END - timedelta(seconds=1)) == "B"
+        assert ss.regime_for(config.SCALE_REGIME_B_END) == "C"
+        assert ss.regime_for(config.SCALE_REGIME_C_END - timedelta(seconds=1)) == "C"
+        assert ss.regime_for(config.SCALE_REGIME_C_END) == "D"
+
+    def test_the_extremes(self):
+        assert ss.regime_for(datetime(1980, 8, 23, tzinfo=UTC)) == "A"
+        assert ss.regime_for(datetime(1980, 12, 15, tzinfo=UTC)) == "D"
+
+
+class TestSigmaSchedule:
+    def _sigma(self, regime, theta):
+        return ss.output_scale(theta, regime, THETA)
+
+    def test_hits_its_anchors_exactly(self):
+        a = ss.sigma_anchors()
+        assert self._sigma("A", THETA["start"]) == pytest.approx(a["start"])
+        assert self._sigma("A", THETA["cut1"]) == pytest.approx(a["cut"])
+        assert self._sigma("B", THETA["cut1"]) == pytest.approx(a["cut"])
+        assert self._sigma("B", THETA["closest"]) == pytest.approx(a["closest"])
+        assert self._sigma("C", THETA["closest"]) == pytest.approx(a["closest"])
+        assert self._sigma("C", THETA["cut2"]) == pytest.approx(a["cut"])
+        assert self._sigma("D", THETA["cut2"]) == pytest.approx(a["cut"])
+        assert self._sigma("D", THETA["end"]) == pytest.approx(a["start"])
+
+    def test_is_continuous_across_every_regime_boundary(self):
+        """The pop test. sigma has no camera term, so continuity here IS no-pop."""
+        assert self._sigma("A", THETA["cut1"]) == pytest.approx(self._sigma("B", THETA["cut1"]))
+        assert self._sigma("B", THETA["closest"]) == pytest.approx(
+            self._sigma("C", THETA["closest"])
+        )
+        assert self._sigma("C", THETA["cut2"]) == pytest.approx(self._sigma("D", THETA["cut2"]))
+
+    def test_clamps_rather_than_extrapolating(self):
+        a = ss.sigma_anchors()
+        assert self._sigma("A", THETA["start"] / 10) == pytest.approx(a["start"])
+        assert self._sigma("A", THETA["cut1"] * 10) == pytest.approx(a["cut"])
+
+    def test_rejects_nonpositive_theta(self):
+        with pytest.raises(ValueError):
+            self._sigma("A", 0.0)
+
+
+class TestNoPopCondition:
+    """z_WA = R * z_NA at a cutover -- the condition the whole scheme rests on."""
+
+    def test_at_cut_1(self):
+        sigma = ss.output_scale(THETA["cut1"], "A", THETA)
+        z_na = ss.zoom_for(sigma, config.PLATE_SCALE_NA)
+        z_wa = ss.zoom_for(sigma, config.PLATE_SCALE_WA)
+        assert z_na == pytest.approx(config.SCALE_Z_NA_CUT, abs=1e-12)
+        assert z_wa == pytest.approx(config.SCALE_Z_NA_CUT * R, abs=1e-12)
+        assert z_wa / z_na == pytest.approx(R, abs=1e-9)
+
+    def test_at_cut_2(self):
+        sigma = ss.output_scale(THETA["cut2"], "C", THETA)
+        assert ss.zoom_for(sigma, config.PLATE_SCALE_NA) == pytest.approx(config.SCALE_Z_NA_CUT)
+        assert ss.zoom_for(sigma, config.PLATE_SCALE_WA) / ss.zoom_for(
+            sigma, config.PLATE_SCALE_NA
+        ) == pytest.approx(R, abs=1e-9)
+
+    def test_zoom_is_one_at_the_native_anchors(self):
+        a = ss.sigma_anchors()
+        assert ss.zoom_for(a["start"], config.PLATE_SCALE_NA) == pytest.approx(1.0)
+        assert ss.zoom_for(a["closest"], config.PLATE_SCALE_WA) == pytest.approx(1.0)
+
+    def test_displayed_diameter_has_no_camera_term(self):
+        """Same theta and sigma must give the same size whichever camera it came from."""
+        sigma = ss.output_scale(THETA["cut1"], "A", THETA)
+        assert ss.displayed_diameter_px(THETA["cut1"], sigma) == pytest.approx(
+            THETA["cut1"] / sigma
+        )
+
+
+class TestMonotonicity:
+    """Displayed size must never shrink while closing, nor grow while receding."""
+
+    def _sweep(self, regime, th_a, th_b, n=200):
+        thetas = np.geomspace(th_a, th_b, n)
+        return np.array(
+            [ss.displayed_diameter_px(t, ss.output_scale(t, regime, THETA)) for t in thetas]
+        )
+
+    def test_approach_regime_a(self):
+        d = self._sweep("A", THETA["start"], THETA["cut1"])
+        assert np.all(np.diff(d) > 0)
+
+    def test_closing_regime_b(self):
+        d = self._sweep("B", THETA["cut1"], THETA["closest"])
+        assert np.all(np.diff(d) > 0)
+
+    def test_receding_regime_c(self):
+        d = self._sweep("C", THETA["closest"], THETA["cut2"])
+        assert np.all(np.diff(d) < 0)
+
+    def test_departure_regime_d(self):
+        d = self._sweep("D", THETA["cut2"], THETA["end"])
+        assert np.all(np.diff(d) < 0)
+
+    def test_the_analytic_condition_holds(self):
+        """d(log D)/d(log theta) = 1 - d(log sigma)/d(log theta) > 0."""
+        for regime in ("A", "B"):
+            th0, th1, s0, s1 = ss.regime_endpoints(regime, THETA)
+            slope = 1 - math.log(s1 / s0) / math.log(th1 / th0)
+            assert slope > 0, regime
+
+
+class TestScaledPasteOffset:
+    @pytest.mark.parametrize("zoom", [0.5, 0.66, 1.0, 2.0, 4.947])
+    def test_saturn_lands_on_the_canvas_centre(self, zoom):
+        """The correction that would otherwise break centring in proportion to zoom."""
+        canvas = 2000
+        sr, sc = 312.0, 738.0
+        r0, c0 = ss.scaled_paste_offset(zoom, sr, sc, canvas)
+        assert r0 + zoom * sr == pytest.approx(canvas / 2, abs=0.5)
+        assert c0 + zoom * sc == pytest.approx(canvas / 2, abs=0.5)
+
+    def test_unit_zoom_matches_the_unscaled_centring(self):
+        canvas = 2000
+        sr, sc = 400.0, 600.0
+        assert ss.scaled_paste_offset(1.0, sr, sc, canvas) == (
+            int(round(canvas / 2 - sr)),
+            int(round(canvas / 2 - sc)),
+        )
+
+    def test_centred_saturn_at_unit_zoom_is_the_basic_offset(self):
+        assert ss.scaled_paste_offset(1.0, 499.5, 499.5, 2000) == (500, 500)
+
+
+class TestCropWindow:
+    def test_high_zoom_needs_only_a_small_window(self):
+        r_lo, r_hi, c_lo, c_hi = ss.crop_window(4.947, 500.0, 500.0, 2000, 1000)
+        assert (r_hi - r_lo) < 500  # ~404 visible + margin
+        assert (c_hi - c_lo) < 500
+
+    def test_low_zoom_wants_the_whole_frame(self):
+        r_lo, r_hi, c_lo, c_hi = ss.crop_window(0.66, 500.0, 500.0, 2000, 1000)
+        assert (r_lo, r_hi, c_lo, c_hi) == (0, 1000, 0, 1000)
+
+    def test_clamps_at_the_source_edges(self):
+        r_lo, r_hi, c_lo, c_hi = ss.crop_window(4.947, 10.0, 990.0, 2000, 1000)
+        assert r_lo == 0
+        assert c_hi == 1000
+
+    def test_far_offframe_saturn_gives_an_empty_window(self):
+        r_lo, r_hi, c_lo, c_hi = ss.crop_window(4.947, 5730.0, 5730.0, 2000, 1000)
+        assert r_hi - r_lo == 0 or c_hi - c_lo == 0
+
+    def test_margin_grows_when_reducing(self):
+        assert ss.crop_margin_px(2.0) == 3 + 2
+        assert ss.crop_margin_px(0.5) == 6 + 2
+        assert ss.crop_margin_px(1.0) == 3 + 2
+
+
+class TestInterpolateTheta:
+    def test_recovers_a_known_point(self):
+        t = np.array([0.0, 10.0, 20.0])
+        th = np.array([1.0, 2.0, 8.0])
+        assert ss.interpolate_theta(t, th, 10.0) == pytest.approx(2.0)
+
+    def test_geometric_between_samples(self):
+        t = np.array([0.0, 10.0])
+        th = np.array([1.0, 100.0])
+        assert ss.interpolate_theta(t, th, 5.0) == pytest.approx(10.0)
+
+    def test_clamps_outside_the_range(self):
+        t = np.array([0.0, 10.0])
+        th = np.array([1.0, 100.0])
+        assert ss.interpolate_theta(t, th, -5.0) == pytest.approx(1.0)
+        assert ss.interpolate_theta(t, th, 50.0) == pytest.approx(100.0)
+
+
+def test_plate_scale_lookup():
+    assert ss.plate_scale_for(config.INSTRUMENT_NA) == config.PLATE_SCALE_NA
+    assert ss.plate_scale_for(config.INSTRUMENT_WA) == config.PLATE_SCALE_WA
+    with pytest.raises(ValueError):
+        ss.plate_scale_for("SOME OTHER CAMERA")

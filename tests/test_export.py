@@ -9,6 +9,10 @@ from voyager_flyby import config
 from voyager_flyby.export import (
     _offset_basic,
     _offset_saturn_centered,
+    _place_basic,
+    _place_saturn_centered,
+    _place_saturn_centered_scaled,
+    crop_resize,
     is_clipped,
     paste_on_canvas,
     render_frame,
@@ -280,3 +284,94 @@ def test_frames_are_grayscale_unless_annotating(exportable, images_dir, tmp_path
         run_ffmpeg=False,
     )
     assert Image.open(annotated / "images" / "image_00000.png").mode == "RGB"
+
+
+# --------------------------------------------------------------------------
+# scale continuity: crop_resize
+# --------------------------------------------------------------------------
+
+
+def _ramp(n=1000):
+    """A source with structure everywhere, so resampling differences show up."""
+    y, x = np.mgrid[0:n, 0:n]
+    return ((x * 7 + y * 3) % 251).astype(np.float32)
+
+
+def test_crop_resize_interior_matches_a_full_frame_resize():
+    """The margin test. Without a filter margin the crop edges were wrong by ~900
+    counts on a 0-3000 range; the interior must match a naive full resize exactly."""
+    src = _ramp()
+    zoom = 2.0
+    full = np.asarray(
+        Image.fromarray(src, mode="F").resize((2000, 2000), Image.Resampling.LANCZOS),
+        dtype=np.float32,
+    )
+    out, (r0, c0) = crop_resize(src, zoom, 500.0, 500.0, canvas=2000)
+    # map a well-interior patch of `out` back to full-frame coordinates
+    for dr in (300, 600, 900):
+        for dc in (300, 600, 900):
+            fr, fc = r0 + dr, c0 + dc  # canvas coords
+            # canvas coord -> full-resize coord: full is the whole source at zoom
+            assert out[dr, dc] == pytest.approx(full[int(fr), int(fc)], abs=1e-3)
+
+
+def test_crop_resize_places_saturn_at_the_canvas_centre():
+    src = _ramp()
+    for zoom in (0.66, 1.5, 4.947):
+        sr, sc = 380.0, 610.0
+        out, (r0, c0) = crop_resize(src, zoom, sr, sc, canvas=2000)
+        # Saturn's source position, mapped through the crop+resize, must land mid-canvas
+        assert r0 + zoom * (sr - _crop_origin(src, zoom, sr, sc)[0]) == pytest.approx(1000, abs=1)
+        assert c0 + zoom * (sc - _crop_origin(src, zoom, sr, sc)[1]) == pytest.approx(1000, abs=1)
+
+
+def _crop_origin(src, zoom, sr, sc):
+    from voyager_flyby import scale_schedule
+
+    r_lo, _, c_lo, _ = scale_schedule.crop_window(zoom, sr, sc, 2000, src.shape[0])
+    return r_lo, c_lo
+
+
+def test_crop_resize_high_zoom_touches_few_source_pixels():
+    src = _ramp()
+    out, _ = crop_resize(src, 4.947, 500.0, 500.0, canvas=2000)
+    # visible window is canvas/zoom ~ 404 px plus margin, scaled back up
+    assert out.shape[0] < 2400
+    assert out.shape[0] > 2000  # covers the canvas, plus the off-canvas margin
+
+
+def test_crop_resize_far_offframe_returns_empty():
+    src = _ramp()
+    out, _ = crop_resize(src, 4.947, 5730.0, 5730.0, canvas=2000)
+    assert out.size == 0
+
+
+def test_placement_contract_returns_zoom_and_offset():
+    assert _place_basic(_Row()) == (1.0, (500, 500))
+    row = _Row(saturn_col=499.5, saturn_row=499.5, has_pointing=1)
+    assert _place_saturn_centered(row) == (1.0, (500, 500))
+    scaled = _Row(zoom=2.0, paste_row=123, paste_col=456)
+    assert _place_saturn_centered_scaled(scaled) == (2.0, (123, 456))
+
+
+def test_scaled_placement_falls_back_without_a_row():
+    assert _place_saturn_centered_scaled(_Row(p01=0.0)) is None
+    assert _place_saturn_centered_scaled(_Row(zoom=None, paste_row=None, paste_col=None)) is None
+
+
+def test_unknown_recipe_lists_all_three(exportable):
+    with pytest.raises(ValueError, match="saturn_centered_scaled"):
+        run_export("fancy", conn=exportable)
+
+
+def test_since_until_narrow_the_frame_list(exportable, images_dir, tmp_path):
+    out_dir = run_export(
+        "basic",
+        since="1980-11-01",
+        until="1980-12-01",
+        conn=exportable,
+        images_dir=images_dir,
+        output_root=tmp_path / "output",
+        run_ffmpeg=False,
+    )
+    assert len(list((out_dir / "images").iterdir())) == 1  # only CLOSEIN0 survives

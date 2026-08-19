@@ -71,6 +71,7 @@ Guiding principles:
 | `normalize` | `inv normalize` | `histogram_norm`                              | `ingest`, `qc`       |
 | `cog`       | `inv cog`       | `image_cog`                                   | `ingest`, `qc`       |
 | `spice`     | `inv spice`     | `spice_geometry`, `spice_kernels`             | `ingest`, `qc`       |
+| `saturn_centered_scaled` | `inv saturn-centered-scaled` | `saturn_centered_scaled` | `ingest`, `qc`, `spice` |
 
 Every per-image table is keyed by `product_id` (from PVL `PRODUCT_ID`, e.g.
 `C1636936_GEOMED`). `product_id` is the join key across the whole database.
@@ -483,6 +484,63 @@ axis landed exactly at grid centre; any offset is buried inside the SEDR error,
 which is also why it cannot currently be measured.
 
 
+### Scale continuity
+
+**Depends on:** `ingest`, `qc`, `spice`
+**Populates:** `saturn_centered_scaled` (one row per `is_used` image)
+
+The two ISS cameras' plate scales differ by `R = s_WA / s_NA = 7.4956`, so a
+hard camera switch pops Saturn's apparent size by that factor — measured at 7.5×
+and 7.1× at the two boundaries. This stage computes a rescaling that removes it.
+
+**Schedule the output scale, not the zoom.** The scheduled quantity is `σ`,
+degrees per *canvas* pixel. Saturn's displayed diameter is then
+
+```
+D = θ / σ
+```
+
+which contains **no camera term**, so continuity of `σ` makes a pop at a camera
+change structurally impossible rather than something the schedule arranges. Each
+frame derives its own magnification `z = plate_scale / σ`; the familiar no-pop
+condition `z_WA = R · z_NA` falls out automatically.
+
+Three anchors, all derived from the single dial `SCALE_Z_NA_CUT = 0.66`:
+`σ_start = s_NA` (narrow-angle native), `σ_cut = s_NA / 0.66` (both cutovers),
+`σ_closest = s_WA` (wide-angle native at closest approach). Four regimes:
+
+| regime | camera | `σ` | `z` |
+|---|---|---|---|
+| A approach | NA | `s_NA` → `σ_cut` | 1.00 → 0.66 |
+| B closing | WA | `σ_cut` → `s_WA` | 4.95 → 1.00 |
+| C receding | WA | `s_WA` → `σ_cut` | 1.00 → 4.95 |
+| D departure | NA | `σ_cut` → `s_NA` | 0.66 → 1.00 |
+
+**Interpolation is geometric in `log θ`, not in time.** This is load-bearing:
+`d(log D)/d(log θ) = 1 − d(log σ)/d(log θ)`, so displayed size is monotonic
+exactly when Saturn grows faster than `σ` coarsens. Interpolating on time lets
+Saturn shrink while the spacecraft is closing.
+
+Measured over the 9,802 export frames: `σ` continuous at every boundary to
+machine precision, displayed diameter monotonic on 5,973/5,973 approach steps
+and 3,827/3,827 departure steps, spanning 143 → 11,345 px.
+
+**Costs, stated so they are choices.** The approach is compressed — `θ` grows
+6.9× but displayed size only 4.6×. The wide-angle period is soft, bottoming at
+20% of native resolution at cut 1. Both are unavoidable: matching scale across a
+7.5× plate-scale gap means enlarging the wide-angle frame. `SCALE_Z_NA_CUT`
+trades one against the other (0.50 → 27% resolution but 2.0× compression).
+
+Rows are written for **every** `is_used` image, including those the export's
+camera-by-date rule will not select — `σ` has no camera term, so `z` is well
+defined for either camera at any instant, and the counterfactual makes "what if
+we switched on a different date" answerable from a query. No derived flags are
+stored; export selection stays a query.
+
+The pure maths lives in `voyager_flyby.scale_schedule` (numpy only, no DB,
+Pillow or SPICE), so it unit-tests without fixtures.
+
+
 ### Export & compilation
 
 **`inv export [--name basic|saturn_centered] [--annotate] [--compare] [--limit N]`**
@@ -498,6 +556,7 @@ recipes meaningful.
 |---|---|
 | `basic` | source-centered; every frame lands at the same canvas coordinates |
 | `saturn_centered` | pasted so the SPICE-predicted Saturn centre lands at the canvas centre: offset `(canvas/2 − saturn_row, canvas/2 − saturn_col)`, rounded to int |
+| `saturn_centered_scaled` | as above, **and** resampled by the `saturn_centered_scaled` stage's `zoom` so apparent size is continuous across the camera transitions |
 
 `saturn_centered` **clips at the canvas edges**. Large shifts near closest
 approach push the source partly or wholly off-canvas (~3.9% of frames); the
@@ -515,12 +574,26 @@ defect.
 and disk against RGB and matches the source data. `--annotate` promotes to RGB,
 because `ANNOTATE_COLOR` is not grey.
 
+**Scaling is applied after centring.** Because Saturn sits at the canvas centre
+it is the fixed point of the scaling, so scaling the centred canvas and scaling
+the source then pasting at a corrected offset are algebraically identical. The
+renderer does the latter, and crops to the visible window first — only
+`canvas / zoom` source pixels can ever appear, which is ~150× fewer pixels at
+maximum zoom. The crop carries a filter margin that is deliberately *not*
+trimmed: pasted at the returned offset it falls outside the canvas, keeping the
+resampling artifacts off-screen.
+
+Resampling is **Lanczos on float32, before the percentile rescale** — it models
+a linear-radiance process, while the rescale clips, so clipping before averaging
+would be wrong. One quantization, at the end. `SCALE_RESAMPLE_FILTER` falls back
+to `BICUBIC` if limb ringing is objectionable.
+
 `--compare` renders `basic` and `saturn_centered` over one identical frame list,
 loading each source pickle once (~40% faster than two runs, and structurally
 unable to desynchronize the two videos). `--limit N` truncates the frame list
-for a quick look. Neither flag reshapes a pipeline, so both are consistent with
-the intent of the *named recipes only* rule below: a new export **shape** still
-means a new named recipe.
+for a quick look, as do `--since` / `--until` (`YYYY-MM-DD`). None of these
+flags reshape a pipeline, so all are consistent with the intent of the *named
+recipes only* rule below: a new export **shape** still means a new named recipe.
 
 Measured cost, 9,802 frames: ~16 min and 3.4 GB for one recipe, ~27 min and
 6.9 GB for `--compare`. The run prints a rate and ETA every 200 frames and a

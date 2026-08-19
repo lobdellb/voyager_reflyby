@@ -259,5 +259,64 @@ def _(df, mo, np, px):
     return
 
 
+@app.cell
+def _(conn, mo, np, pd, px):
+    df_sc = pd.read_sql_query(
+        """
+        SELECT s.regime, s.theta_deg, s.output_scale_deg_px, s.zoom,
+               s.displayed_diameter_px, m.image_time, m.instrument_name
+        FROM saturn_centered_scaled s JOIN image_metadata m USING (product_id)
+        WHERE (s.regime IN ('A','D') AND m.instrument_name LIKE '%NARROW%')
+           OR (s.regime IN ('B','C') AND m.instrument_name LIKE '%WIDE%')
+        ORDER BY m.image_time
+        """,
+        conn,
+        parse_dates=["image_time"],
+    )
+    fig_zoom = px.scatter(
+        df_sc,
+        x="image_time",
+        y="zoom",
+        color="regime",
+        log_y=True,
+        title="Applied magnification z = plate_scale / sigma (log). "
+        "Narrow-angle reduces to 0.66; wide-angle enlarges up to 4.95",
+    )
+    fig_disp = px.scatter(
+        df_sc,
+        x="image_time",
+        y="displayed_diameter_px",
+        color="regime",
+        log_y=True,
+        title="Saturn's displayed diameter (px, log) — must be monotonic in and out",
+    )
+    _d = df_sc.displayed_diameter_px.values
+    _split = int((df_sc.image_time < "1980-11-12 23:46").sum())
+    _up = int((np.diff(_d[:_split]) >= 0).sum())
+    _dn = int((np.diff(_d[_split:]) <= 0).sum())
+    mo.vstack(
+        [
+            mo.md(
+                "## 7. Scale continuity across the camera transitions\n\n"
+                "The two cameras' plate scales differ by **7.4956×**, so a hard switch "
+                "popped Saturn's apparent size by that factor (`KI-9`). The fix schedules "
+                "the *output* scale sigma continuously; displayed diameter is "
+                "`theta / sigma`, which has no camera term, so a pop is structurally "
+                "impossible rather than merely arranged away.\n\n"
+                f"Monotonicity over the rendered set: **{_up}/{_split - 1}** approach steps "
+                f"non-decreasing, **{_dn}/{len(_d) - _split - 1}** departure steps "
+                f"non-increasing. Displayed diameter spans "
+                f"**{_d.min():.0f} → {_d.max():.0f} px**.\n\n"
+                "The cost, by design: the approach is compressed ~1.5× and the wide-angle "
+                "period bottoms out at 20% of native resolution. Both follow from matching "
+                "scale across the 7.5× gap; `SCALE_Z_NA_CUT` trades one against the other."
+            ),
+            fig_zoom,
+            fig_disp,
+        ]
+    )
+    return
+
+
 if __name__ == "__main__":
     app.run()

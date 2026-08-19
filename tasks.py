@@ -64,6 +64,12 @@ def spice(c):
     _run_stage("spice")
 
 
+@task(name="saturn-centered-scaled")
+def saturn_centered_scaled(c):
+    """Run the scale-continuity stage (per-frame zoom + paste offset)."""
+    _run_stage("saturn_centered_scaled")
+
+
 @task(name="run-all")
 def run_all(c):
     """Run every stage through cog in dependency order."""
@@ -75,12 +81,14 @@ def run_all(c):
 
 
 @task
-def export(c, name="basic", annotate=False, compare=False, limit=None):
+def export(c, name="basic", annotate=False, compare=False, limit=None, since=None, until=None):
     """Run the untracked export: PNG frames + video.
 
-    Recipes: basic (source-centered), saturn_centered (SPICE-predicted Saturn
-    centre pinned to the canvas centre). --compare renders both over one
-    identical frame list; --limit N truncates for a quick look.
+    Recipes: basic (source-centered), saturn_centered (Saturn pinned to the
+    canvas centre), saturn_centered_scaled (also rescaled so apparent size is
+    continuous across the camera transitions). --compare renders two recipes
+    over one identical frame list; --limit N, --since and --until (YYYY-MM-DD)
+    narrow the frame list for a quick look.
     """
     from voyager_flyby.export import run_export
 
@@ -89,6 +97,8 @@ def export(c, name="basic", annotate=False, compare=False, limit=None):
         annotate=annotate,
         compare=compare,
         limit=int(limit) if limit is not None else None,
+        since=since,
+        until=until,
     )
 
 
@@ -127,6 +137,7 @@ def status(c):
         "normalize": used,
         "cog": used,
         "spice": used,
+        "saturn_centered_scaled": used,
     }
     print(f"{'stage':<10} {'done':>8} {'pending':>8}")
     for stage, n_input in inputs.items():

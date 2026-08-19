@@ -23,6 +23,14 @@ SATURN_BAD_IMAGES_JSON = REPO_ROOT / "data/inputs/saturn_bad_images.json"
 INSTRUMENT_NA = "IMAGING SCIENCE SUBSYSTEM - NARROW ANGLE"
 INSTRUMENT_WA = "IMAGING SCIENCE SUBSYSTEM - WIDE ANGLE"
 
+# GEOMED plate scales, deg/px, from PVL IMAGE.HORIZONTAL_PIXEL_FOV. These are
+# the resampled 1000x1000 grid values and differ from the instrument kernels'
+# nominal raw-frame FOVs (0.424 / 3.169 deg) -- use these. Per-image code should
+# still read the value from pvl_json; these constants are for the scale
+# schedule, which needs canonical per-camera values.
+PLATE_SCALE_NA = 0.0004496
+PLATE_SCALE_WA = 0.00337
+
 # Normalizer
 NORMALIZE_PERCENTILES = (1.0, 99.0)
 NORMALIZE_BORDER_MARGIN_PX = 20
@@ -72,9 +80,30 @@ SPICE_NEAR_SEC = 60.0
 # Ring radii for notebook overlays only (C/B inner, B/A gap, A outer), km.
 SPICE_RING_RADII_KM = (74500.0, 117580.0, 136775.0)
 
+# Encounter epochs
+CLOSEST_APPROACH = datetime(1980, 11, 12, 23, 46, tzinfo=UTC)
+
 # Export
 CAMERA_SWITCH_START = datetime(1980, 11, 1, tzinfo=UTC)
 CAMERA_SWITCH_END = datetime(1980, 11, 25, tzinfo=UTC)
+
+# Scale continuity (turn 5). The two cameras' plate scales differ by
+# R = s_WA / s_NA = 7.4956, so a hard camera switch pops Saturn's apparent size
+# by that factor. The fix schedules the OUTPUT scale sigma (deg per canvas px)
+# continuously across the encounter and derives each frame's zoom as
+# z = plate_scale / sigma -- which makes a pop structurally impossible, since
+# displayed diameter theta/sigma has no camera term. See turns/5/build.md §3.
+#
+# SCALE_Z_NA_CUT is the single dial: it sets sigma at both cutovers, and thereby
+# the worst-case wide-angle blur (0.66 -> 20% of native) traded against how much
+# the approach is compressed (0.66 -> 1.5x).
+SCALE_Z_NA_CUT = 0.66
+SCALE_REGIME_B_START = CAMERA_SWITCH_START  # cut 1: narrow -> wide
+SCALE_REGIME_B_END = CLOSEST_APPROACH  # zoom reaches wide-angle native
+SCALE_REGIME_C_START = CLOSEST_APPROACH
+SCALE_REGIME_C_END = CAMERA_SWITCH_END  # cut 2: wide -> narrow
+SCALE_RESAMPLE_FILTER = "LANCZOS"  # or "BICUBIC" if limb ringing is objectionable
+SCALE_LANCZOS_SUPPORT = 3  # filter support, in source px; sets the crop margin
 EXPORT_SOURCE_SIZE = 1000
 EXPORT_CANVAS_SIZE = 2000
 EXPORT_FRAMERATE = 30

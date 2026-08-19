@@ -1,0 +1,187 @@
+"""Scale-continuity schedule: pure maths, numpy only.
+
+The two ISS cameras' plate scales differ by R = s_WA / s_NA = 7.4956, so
+switching between them pops Saturn's apparent size by that factor. This module
+schedules the **output scale** sigma (degrees per canvas pixel) continuously
+across the encounter, and derives each frame's magnification from it:
+
+    z = plate_scale / sigma          displayed diameter D = theta / sigma
+
+Because D has no camera term, a pop at a camera change is structurally
+impossible rather than something the schedule has to arrange. The familiar
+no-pop condition z_WA = R * z_NA falls out automatically.
+
+Four regimes, anchored on Saturn's true angular diameter theta:
+
+    A  approach   NA   sigma: s_NA   -> sigma_cut     z: 1.00 -> 0.66
+    B  closing    WA   sigma: cut    -> s_WA          z: 4.95 -> 1.00
+    C  receding   WA   sigma: s_WA   -> sigma_cut     z: 1.00 -> 4.95
+    D  departure  NA   sigma: cut    -> s_NA          z: 0.66 -> 1.00
+
+Interpolation is geometric in **log theta**, not in time. That is load-bearing:
+it makes displayed size monotonic exactly when theta grows faster than sigma
+coarsens, whereas interpolating on time lets Saturn shrink while the spacecraft
+is closing. See turns/5/build.md §3.5.
+
+Deliberately free of sqlite, Pillow and spiceypy so it unit-tests with no
+fixtures and runs inside pre-commit.
+"""
+
+import math
+from datetime import datetime
+
+import numpy as np
+
+from voyager_flyby import config
+
+REGIMES = ("A", "B", "C", "D")
+
+
+def plate_scale_for(instrument_name: str) -> float:
+    """Native deg/px for a camera, from the GEOMED plate scales."""
+    if instrument_name == config.INSTRUMENT_NA:
+        return config.PLATE_SCALE_NA
+    if instrument_name == config.INSTRUMENT_WA:
+        return config.PLATE_SCALE_WA
+    raise ValueError(f"no plate scale for instrument {instrument_name!r}")
+
+
+def sigma_anchors() -> dict[str, float]:
+    """The three output-scale anchors, all derived from SCALE_Z_NA_CUT.
+
+    start   narrow-angle native -- no rescaling at the extremes
+    cut     at both camera cutovers
+    closest wide-angle native at closest approach
+    """
+    return {
+        "start": config.PLATE_SCALE_NA,
+        "cut": config.PLATE_SCALE_NA / config.SCALE_Z_NA_CUT,
+        "closest": config.PLATE_SCALE_WA,
+    }
+
+
+def regime_for(image_time: datetime) -> str:
+    """Which regime an epoch falls in. Boundaries are start-inclusive."""
+    if image_time < config.SCALE_REGIME_B_START:
+        return "A"
+    if image_time < config.SCALE_REGIME_B_END:
+        return "B"
+    if image_time < config.SCALE_REGIME_C_END:
+        return "C"
+    return "D"
+
+
+def regime_endpoints(
+    regime: str, theta_anchors: dict[str, float]
+) -> tuple[float, float, float, float]:
+    """(theta_start, theta_end, sigma_start, sigma_end) for a regime.
+
+    `theta_anchors` carries Saturn's angular diameter at the five schedule
+    epochs: 'start', 'cut1', 'closest', 'cut2', 'end'.
+    """
+    s = sigma_anchors()
+    if regime == "A":
+        return theta_anchors["start"], theta_anchors["cut1"], s["start"], s["cut"]
+    if regime == "B":
+        return theta_anchors["cut1"], theta_anchors["closest"], s["cut"], s["closest"]
+    if regime == "C":
+        return theta_anchors["closest"], theta_anchors["cut2"], s["closest"], s["cut"]
+    if regime == "D":
+        return theta_anchors["cut2"], theta_anchors["end"], s["cut"], s["start"]
+    raise ValueError(f"unknown regime {regime!r}")
+
+
+def output_scale(theta_deg: float, regime: str, theta_anchors: dict[str, float]) -> float:
+    """Scheduled output scale sigma (deg per canvas px) for a frame.
+
+    Geometric interpolation in log theta, clamped to the regime's endpoints so
+    a frame slightly outside the anchor range cannot extrapolate.
+    """
+    th0, th1, s0, s1 = regime_endpoints(regime, theta_anchors)
+    if theta_deg <= 0 or th0 <= 0 or th1 <= 0:
+        raise ValueError("angular sizes must be positive")
+    if math.isclose(th0, th1):
+        return s1
+    u = (math.log(theta_deg) - math.log(th0)) / (math.log(th1) - math.log(th0))
+    u = min(1.0, max(0.0, u))
+    return s0 * (s1 / s0) ** u
+
+
+def zoom_for(sigma: float, plate_scale_deg_px: float) -> float:
+    """Magnification applied to a source frame: z = plate_scale / sigma."""
+    if sigma <= 0:
+        raise ValueError("sigma must be positive")
+    return plate_scale_deg_px / sigma
+
+
+def displayed_diameter_px(theta_deg: float, sigma: float) -> float:
+    """Saturn's on-screen diameter. Note: no camera term -- that is the point."""
+    if sigma <= 0:
+        raise ValueError("sigma must be positive")
+    return theta_deg / sigma
+
+
+def scaled_paste_offset(
+    zoom: float, saturn_row: float, saturn_col: float, canvas: int | None = None
+) -> tuple[int, int]:
+    """Canvas (row, col) that source pixel (0, 0) lands on, after scaling.
+
+    Scaling is conceptually applied *after* centring, about the canvas centre.
+    Because Saturn sits at that centre it is the fixed point of the scaling, so
+    scaling the centred canvas and scaling the source then pasting at this
+    offset are algebraically identical -- see turns/5/build.md §4.
+    """
+    canvas = canvas if canvas is not None else config.EXPORT_CANVAS_SIZE
+    half = canvas / 2.0
+    return int(round(half - zoom * saturn_row)), int(round(half - zoom * saturn_col))
+
+
+def crop_margin_px(zoom: float, support: int | None = None) -> int:
+    """Extra source pixels to crop beyond the visible window, for the filter.
+
+    A resampling kernel reaches `support` source pixels when magnifying and
+    `support / zoom` when reducing. Cropping exactly the visible window leaves
+    the kernel without neighbours at the edges, which shows up as a ring around
+    the visible region -- measured at ~900 counts on a 0-3000 range before this
+    margin was added.
+    """
+    support = support if support is not None else config.SCALE_LANCZOS_SUPPORT
+    return int(math.ceil(support / min(zoom, 1.0))) + 2
+
+
+def crop_window(
+    zoom: float,
+    saturn_row: float,
+    saturn_col: float,
+    canvas: int | None = None,
+    source_size: int | None = None,
+    margin: int | None = None,
+) -> tuple[int, int, int, int]:
+    """Source-pixel window (r_lo, r_hi, c_lo, c_hi) that needs resampling.
+
+    Only canvas/zoom source pixels are ever visible, so for large zoom this is a
+    small fraction of the frame. Clamped to the source bounds; may be empty when
+    Saturn's predicted centre is far outside the frame near closest approach.
+    """
+    canvas = canvas if canvas is not None else config.EXPORT_CANVAS_SIZE
+    source_size = source_size if source_size is not None else config.EXPORT_SOURCE_SIZE
+    margin = margin if margin is not None else crop_margin_px(zoom)
+    reach = (canvas / 2.0) / zoom + margin
+    r_lo = max(0, int(math.floor(saturn_row - reach)))
+    r_hi = min(source_size, int(math.ceil(saturn_row + reach)))
+    c_lo = max(0, int(math.floor(saturn_col - reach)))
+    c_hi = min(source_size, int(math.ceil(saturn_col + reach)))
+    return r_lo, max(r_lo, r_hi), c_lo, max(c_lo, c_hi)
+
+
+def interpolate_theta(times: np.ndarray, thetas: np.ndarray, at: float) -> float:
+    """Saturn's angular diameter at an arbitrary epoch, from the frame series.
+
+    Linear in log theta against time, between the two bracketing frames. Used to
+    pin the schedule's anchors to exact epochs rather than to whichever frame
+    happens to sit nearest one.
+    """
+    if len(times) == 0:
+        raise ValueError("no frames to interpolate from")
+    at = float(np.clip(at, times[0], times[-1]))
+    return float(np.exp(np.interp(at, times, np.log(thetas))))

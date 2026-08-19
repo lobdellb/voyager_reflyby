@@ -32,7 +32,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from voyager_flyby import config
+from voyager_flyby import config, scale_schedule
 from voyager_flyby.stages.ingest import pickle_path
 
 FONT_DIRS = [
@@ -141,7 +141,82 @@ def _offset_saturn_centered(row) -> tuple[int, int] | None:
     return int(round(half - row["saturn_row"])), int(round(half - row["saturn_col"]))
 
 
-RECIPES = {"basic": _offset_basic, "saturn_centered": _offset_saturn_centered}
+def _place_basic(row) -> tuple[float, tuple[int, int]]:
+    return 1.0, _offset_basic(row)
+
+
+def _place_saturn_centered(row) -> tuple[float, tuple[int, int]] | None:
+    offset = _offset_saturn_centered(row)
+    return None if offset is None else (1.0, offset)
+
+
+def _place_saturn_centered_scaled(row) -> tuple[float, tuple[int, int]] | None:
+    """Zoom and offset precomputed by the saturn_centered_scaled stage.
+
+    The stored offset assumes the whole scaled source is pasted; the renderer
+    crops for efficiency and recomputes the offset for the crop origin. They
+    agree when the crop starts at (0, 0), and differ by zoom * crop_origin
+    otherwise.
+    """
+    keys = row.keys()
+    if "zoom" not in keys or row["zoom"] is None or row["paste_row"] is None:
+        return None
+    return float(row["zoom"]), (int(row["paste_row"]), int(row["paste_col"]))
+
+
+# A recipe maps a frame row to (zoom, paste offset), or None to fall back to
+# source-centered placement. Everything else about a render is shared.
+RECIPES = {
+    "basic": _place_basic,
+    "saturn_centered": _place_saturn_centered,
+    "saturn_centered_scaled": _place_saturn_centered_scaled,
+}
+
+
+def crop_resize(
+    image: np.ndarray,
+    zoom: float,
+    saturn_row: float,
+    saturn_col: float,
+    canvas: int | None = None,
+    filter_name: str | None = None,
+) -> tuple[np.ndarray, tuple[int, int]]:
+    """Resample the visible part of the source, returning it and its paste offset.
+
+    Only canvas/zoom source pixels can ever appear, so at high zoom this touches
+    a small fraction of the frame -- ~150x fewer pixels than resizing the whole
+    source and cropping afterwards.
+
+    The crop carries a filter margin (scale_schedule.crop_margin_px). That margin
+    is *real image data*, not padding, and is deliberately not trimmed: pasted at
+    the returned offset it falls outside the canvas, which is precisely how the
+    resampling artifacts at the array edges are kept off-screen.
+
+    Resampling happens in float32, before the percentile rescale, because
+    resampling models a linear-radiance process while the rescale clips.
+    """
+    canvas = canvas if canvas is not None else config.EXPORT_CANVAS_SIZE
+    filter_name = filter_name or config.SCALE_RESAMPLE_FILTER
+    resample = getattr(Image.Resampling, filter_name)
+
+    r_lo, r_hi, c_lo, c_hi = scale_schedule.crop_window(
+        zoom, saturn_row, saturn_col, canvas, image.shape[0]
+    )
+    if r_hi <= r_lo or c_hi <= c_lo:
+        return np.zeros((0, 0), dtype=np.float32), (0, 0)
+
+    crop = np.ascontiguousarray(image[r_lo:r_hi, c_lo:c_hi], dtype=np.float32)
+    out_h = max(1, int(round((r_hi - r_lo) * zoom)))
+    out_w = max(1, int(round((c_hi - c_lo) * zoom)))
+    resized = np.asarray(
+        Image.fromarray(crop, mode="F").resize((out_w, out_h), resample), dtype=np.float32
+    )
+    half = canvas / 2.0
+    offset = (
+        int(round(half + (r_lo - saturn_row) * zoom)),
+        int(round(half + (c_lo - saturn_col) * zoom)),
+    )
+    return resized, offset
 
 
 def _annotate(img: Image.Image, font: ImageFont.FreeTypeFont, lines: list[str]) -> None:
@@ -157,7 +232,12 @@ def _annotate(img: Image.Image, font: ImageFont.FreeTypeFont, lines: list[str]) 
 # --------------------------------------------------------------------------
 
 
-def select_frames(conn: sqlite3.Connection, limit: int | None = None) -> list[sqlite3.Row]:
+def select_frames(
+    conn: sqlite3.Connection,
+    limit: int | None = None,
+    since: str | None = None,
+    until: str | None = None,
+) -> list[sqlite3.Row]:
     """The export frame list: used images, camera-filtered, time-ordered.
 
     Built once and shared by every recipe in a run -- a comparison is only
@@ -166,17 +246,17 @@ def select_frames(conn: sqlite3.Connection, limit: int | None = None) -> list[sq
     not exist) so a missing geometry row never silently drops a frame.
     """
     tables = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    geometry = "LEFT JOIN spice_geometry USING (product_id)" if "spice_geometry" in tables else ""
-    columns = (
-        "product_id, image_time, instrument_name, p01, p99, saturn_col, saturn_row, has_pointing"
-        if "spice_geometry" in tables
-        else "product_id, image_time, instrument_name, p01, p99"
-    )
+    joins, columns = "", ["product_id", "image_time", "instrument_name", "p01", "p99"]
+    if "spice_geometry" in tables:
+        joins += " LEFT JOIN spice_geometry USING (product_id)"
+        columns += ["saturn_col", "saturn_row", "has_pointing"]
+    if "saturn_centered_scaled" in tables:
+        joins += " LEFT JOIN saturn_centered_scaled USING (product_id)"
+        columns += ["zoom", "paste_row", "paste_col"]
     rows = conn.execute(
         f"""
-        SELECT {columns}
-        FROM image_metadata JOIN histogram_norm USING (product_id)
-        {geometry}
+        SELECT {", ".join(columns)}
+        FROM image_metadata JOIN histogram_norm USING (product_id){joins}
         WHERE is_used = 1
         ORDER BY image_time ASC, product_id ASC
         """
@@ -193,6 +273,10 @@ def select_frames(conn: sqlite3.Connection, limit: int | None = None) -> list[sq
                 f"[export] WARNING: {row['product_id']} has unexpected instrument "
                 f"{row['instrument_name']!r}; skipping"
             )
+            continue
+        if since and row["image_time"].strftime("%Y-%m-%d") < since:
+            continue
+        if until and row["image_time"].strftime("%Y-%m-%d") >= until:
             continue
         if select_camera(row["image_time"], row["instrument_name"]):
             selected.append(row)
@@ -233,6 +317,8 @@ def run_export(
     annotate: bool = False,
     compare: bool = False,
     limit: int | None = None,
+    since: str | None = None,
+    until: str | None = None,
     conn: sqlite3.Connection | None = None,
     images_dir: Path | None = None,
     output_root: Path | None = None,
@@ -255,7 +341,7 @@ def run_export(
     for d in frame_dirs.values():
         d.mkdir(parents=True)
 
-    frames = select_frames(conn, limit=limit)
+    frames = select_frames(conn, limit=limit, since=since, until=until)
     if not frames:
         raise RuntimeError("no frames survived the camera-by-date filter")
     print(f"[export] {len(frames)} frames, recipes: {', '.join(recipes)}")
@@ -268,13 +354,27 @@ def run_export(
     for index, row in enumerate(frames):
         with open(pickle_path(images_dir, row["product_id"]), "rb") as f:
             image = pickle.load(f)
-        v = rescale(image, row["p01"], row["p99"])  # shared by every recipe
+        # Unzoomed recipes share one rescale; zoomed ones resample first, since
+        # resampling must happen in float before the percentile rescale clips.
+        v_native = rescale(image, row["p01"], row["p99"])
 
         for recipe in recipes:
-            offset = RECIPES[recipe](row)
-            if offset is None:
-                offset = _offset_basic(row)
+            placement = RECIPES[recipe](row)
+            if placement is None:
+                placement = (1.0, _offset_basic(row))
                 fallbacks[recipe] += 1
+            zoom, offset = placement
+
+            if zoom == 1.0:
+                v = v_native
+            else:
+                scaled, offset = crop_resize(image, zoom, row["saturn_row"], row["saturn_col"])
+                if scaled.size == 0:
+                    v = np.zeros((1, 1), dtype=np.uint8)
+                    offset = (-10, -10)  # entirely off-canvas -> black frame
+                else:
+                    v = rescale(scaled, row["p01"], row["p99"])
+
             if is_clipped(offset, v.shape):
                 clipped[recipe] += 1
             img = Image.fromarray(paste_on_canvas(v, offset), mode="L")
