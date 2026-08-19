@@ -25,9 +25,10 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-4 | OPUS geometry covers only 56% of used images; December 1980 absent entirely | Limitation | Superseded in turn 3 |
 | KI-5 | Reconstructed Voyager pointing carries ~40 px of SEDR error | Limitation | Open |
 | KI-6 | CoG diagnostics are not comparable across the dataset | Limitation | Open |
-| KI-7 | ~3.3% of images take pointing from a neighbouring observation | Limitation | Mitigated in turn 3 |
+| KI-7 | ~3.3% of images take pointing from a neighbouring observation | Limitation | Mitigated in turns 3, 6 |
 | KI-8 | Position angles are not exactly perpendicular far off the optical axis | Limitation | Open (benign) |
 | KI-9 | Camera transitions pop Saturn's apparent size by 7.5x | Defect | **Fixed in turn 5** |
+| KI-10 | A silent no-op edit shipped a render that did not match its spec | Defect | **Fixed in turn 6** |
 
 ---
 
@@ -248,8 +249,36 @@ frames. Nothing is lost, the degraded rows are
 identifiable, and the threshold can be tightened later by editing a query instead
 of re-running the stage.
 
+**Further mitigated in turn 6.** Watching the turn-5 video showed the damage is
+not spread evenly: 343 of the 345 stale frames in the export set fall in one
+20-second stretch (video 02:20–02:40), where the C-kernel has a three-day hole
+over 1980-10-29..31. There the borrowed pointing is *unrelated* to where the
+camera looked, and it looks worst because Saturn fills 66–104% of the
+narrow-angle frame, so a truncated slice sloshes around behind moving black
+borders.
+
+Turn 6 declares that span a **degraded-pointing window** and, inside it:
+
+* selects the **wide-angle** camera — not for accuracy (canvas error is `e / σ`,
+  identical for both cameras once the zoom cancels the plate-scale advantage)
+  but for framing: its field covers 253% of the canvas against narrow angle's
+  34%, so Saturn stays whole; and
+* stops re-centring, putting the **frame centre** at the canvas centre. The scan
+  platform was aimed at Saturn, so this is a *better estimator* than the kernel:
+  Saturn sits a median 49 px from the frame centre and is inside the visible
+  window on 100% of the 122 frames.
+
+Cost: 390 → 122 frames in the window (those three days pass ~3× faster), 20% of
+native resolution, and two centring-mode transitions at the window edges.
+
+Rejected on measurement: interpolating pointing across the gap is *worse*
+(median error 2264 px vs 471 px for the borrowed record, better on only 27% of
+frames) — the platform genuinely was slewing, so interpolation invents a motion
+that did not happen.
+
 **Closes when** an image-based refinement stage can recover pointing for the
-stale frames directly — the natural fallback, deferred to a later turn.
+stale frames directly — still the real fix, still deferred. See
+`turns/6/options_for_fixing_missing_centering_data.md`.
 
 Related: `KI-5` is about pointing being inaccurate *even when fresh*; this entry
 is about not having a fresh record at all.
@@ -335,3 +364,58 @@ plate-scale gap; `SCALE_Z_NA_CUT` trades one against the other.
 **Watch item:** enlarging the wide-angle frame by `z_WA` also enlarges the
 `KI-5` pointing error by the same factor — up to ~150 px at cut 1, more on the
 outliers. Visible as increased centring scatter through regime B/C.
+
+---
+
+## KI-10 — A silent no-op edit shipped a render that did not match its spec
+
+**Category:** Defect **Status:** **Fixed in turn 6** **Found:** turn 6, by A/B comparison
+**Where:** `src/voyager_flyby/export.py` (the `crop_resize` call site)
+
+Turn 6 added degraded-pointing windows: inside them the export selects the
+wide-angle camera *and* places frames source-centred. The camera swap worked.
+**The source-centring never took effect**, and a full 9,534-frame video was
+delivered and described as source-centred when it was not.
+
+The stage computed and stored `centering`, `center_row` and `center_col`
+correctly. The renderer ignored them — its `crop_resize` call still passed
+`saturn_row` / `saturn_col`. The edit that should have changed it was a scripted
+`str.replace`, whose pattern spanned three lines; `ruff format` had since
+collapsed the call onto one. `str.replace` does nothing silently when the
+pattern is absent, so the edit vanished without a trace.
+
+**Three failures stacked, and any one of them alone would have caught it:**
+
+1. **The edit was not verified.** Scripted replacement was used where a tool
+   that errors on a non-match was available. `assert old in s` would have failed
+   immediately — when finally added, the fix landed first time.
+2. **The wrong artifact was verified.** The stage's output was checked in the
+   database and found correct. The renderer that consumed it was never checked
+   against pixels, so "stored correctly" was mistaken for "rendered correctly".
+   This was named as the single likeliest bug in `turns/6/plan.md` §8, and then
+   not checked.
+3. **No test covered the path.** Tests asserted the stored values, not that the
+   render honoured them.
+
+It surfaced only because a comparison of the two centring modes produced
+**byte-identical PNGs** — a result that is impossible if the mode has any effect.
+
+**A second instance, same shape, same session:** deleting the
+`DEGRADED_POINTING_SOURCE_CENTRED` switch left two stale reads of it in the
+stage's `summary()`. Ruff cannot catch that (attribute access on a live module,
+not an undefined name) and no test called the function, so it would have raised
+`AttributeError` on the next `inv saturn-centered-scaled` or `inv status`.
+
+**Fixed by:**
+
+- correcting the call site to pass `center_row` / `center_col`;
+- a regression test that renders one frame in each centring mode and asserts
+  they differ when the centre points differ — it fails against the old code;
+- a smoke test that renders the stage summary, covering the previously
+  unexercised function;
+- two working conventions in `AGENTS.md`: verify that an edit applied, and test
+  the artifact you actually claim rather than the intermediate data.
+
+**Generalisable:** a formatter rewriting line breaks makes any stored text
+pattern unreliable across time. Edits must fail loudly, and a claim about
+rendered output has to be checked against rendered output.

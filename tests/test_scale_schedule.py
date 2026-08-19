@@ -208,3 +208,36 @@ def test_plate_scale_lookup():
     assert ss.plate_scale_for(config.INSTRUMENT_WA) == config.PLATE_SCALE_WA
     with pytest.raises(ValueError):
         ss.plate_scale_for("SOME OTHER CAMERA")
+
+
+class TestDegradedPointingWindows:
+    """Inside a C-kernel gap the pointing record is unrelated to reality, so we
+    fall back to the mission's own aim: the frame centre (turn 6)."""
+
+    INSIDE = datetime(1980, 10, 30, tzinfo=UTC)
+    OUTSIDE = datetime(1980, 10, 20, tzinfo=UTC)
+
+    def test_window_is_start_inclusive_end_exclusive(self):
+        lo, hi = config.DEGRADED_POINTING_WINDOWS[0]
+        assert ss.in_degraded_window(lo)
+        assert ss.in_degraded_window(hi - timedelta(seconds=1))
+        assert not ss.in_degraded_window(hi)
+        assert not ss.in_degraded_window(lo - timedelta(seconds=1))
+
+    def test_centering_mode(self):
+        assert ss.centering_for(self.INSIDE) == "source"
+        assert ss.centering_for(self.OUTSIDE) == "saturn"
+
+    def test_center_point_ignores_saturn_inside_the_window(self):
+        half = (config.EXPORT_SOURCE_SIZE - 1) / 2.0
+        assert ss.center_point(self.INSIDE, 812.0, 143.0) == (half, half)
+
+    def test_center_point_follows_saturn_outside_the_window(self):
+        assert ss.center_point(self.OUTSIDE, 812.0, 143.0) == (812.0, 143.0)
+
+    def test_source_centred_frame_puts_the_frame_centre_on_the_canvas_centre(self):
+        half = (config.EXPORT_SOURCE_SIZE - 1) / 2.0
+        for zoom in (0.66, 1.0, 5.07):
+            r0, c0 = ss.scaled_paste_offset(zoom, half, half, 2000)
+            assert r0 + zoom * half == pytest.approx(1000, abs=0.5)
+            assert c0 + zoom * half == pytest.approx(1000, abs=0.5)

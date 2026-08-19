@@ -59,7 +59,15 @@ def _load_font() -> ImageFont.FreeTypeFont:
 
 
 def select_camera(image_time: datetime, instrument_name: str) -> bool:
-    """Camera-by-date filter: WA inside the closest-approach window, NA outside."""
+    """Which camera a frame must come from.
+
+    Degraded-pointing windows win over the date rule: there the C-kernel record
+    is unrelated to where the camera actually looked, and the wide-angle field
+    covers 253% of the canvas against narrow angle's 34%, so Saturn stays whole
+    rather than being truncated while it drifts (turn 6).
+    """
+    if scale_schedule.in_degraded_window(image_time):
+        return instrument_name == config.DEGRADED_POINTING_CAMERA
     in_window = config.CAMERA_SWITCH_START <= image_time < config.CAMERA_SWITCH_END
     wanted = config.INSTRUMENT_WA if in_window else config.INSTRUMENT_NA
     return instrument_name == wanted
@@ -176,8 +184,8 @@ RECIPES = {
 def crop_resize(
     image: np.ndarray,
     zoom: float,
-    saturn_row: float,
-    saturn_col: float,
+    center_row: float,
+    center_col: float,
     canvas: int | None = None,
     filter_name: str | None = None,
 ) -> tuple[np.ndarray, tuple[int, int]]:
@@ -200,7 +208,7 @@ def crop_resize(
     resample = getattr(Image.Resampling, filter_name)
 
     r_lo, r_hi, c_lo, c_hi = scale_schedule.crop_window(
-        zoom, saturn_row, saturn_col, canvas, image.shape[0]
+        zoom, center_row, center_col, canvas, image.shape[0]
     )
     if r_hi <= r_lo or c_hi <= c_lo:
         return np.zeros((0, 0), dtype=np.float32), (0, 0)
@@ -213,8 +221,8 @@ def crop_resize(
     )
     half = canvas / 2.0
     offset = (
-        int(round(half + (r_lo - saturn_row) * zoom)),
-        int(round(half + (c_lo - saturn_col) * zoom)),
+        int(round(half + (r_lo - center_row) * zoom)),
+        int(round(half + (c_lo - center_col) * zoom)),
     )
     return resized, offset
 
@@ -252,7 +260,7 @@ def select_frames(
         columns += ["saturn_col", "saturn_row", "has_pointing"]
     if "saturn_centered_scaled" in tables:
         joins += " LEFT JOIN saturn_centered_scaled USING (product_id)"
-        columns += ["zoom", "paste_row", "paste_col"]
+        columns += ["zoom", "paste_row", "paste_col", "center_row", "center_col", "centering"]
     rows = conn.execute(
         f"""
         SELECT {", ".join(columns)}
@@ -368,7 +376,11 @@ def run_export(
             if zoom == 1.0:
                 v = v_native
             else:
-                scaled, offset = crop_resize(image, zoom, row["saturn_row"], row["saturn_col"])
+                # Crop around the SAME point the placement centres on, which is
+                # NOT always Saturn: inside a degraded-pointing window it is the
+                # frame centre. Passing saturn_row/col here instead silently
+                # ignores the centring mode -- it did exactly that once.
+                scaled, offset = crop_resize(image, zoom, row["center_row"], row["center_col"])
                 if scaled.size == 0:
                     v = np.zeros((1, 1), dtype=np.uint8)
                     offset = (-10, -10)  # entirely off-canvas -> black frame

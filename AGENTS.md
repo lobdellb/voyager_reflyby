@@ -22,6 +22,18 @@ dirty. No cross-stage parallelism.
 - `pre-commit` runs `ruff`, `pytest` (full suite), `pytest-cov`, and standard sanity hooks (no big files, valid JSON/YAML, etc). If the full suite becomes too slow to run on every commit, we'll revisit.
 - Marimo notebooks are used for diagnostics. Each diagnostic notebook gets its own `invoke` task to launch it.
 - Write tests as a matter of course.
+- **Verify that an edit actually applied.** Prefer the editing tool that fails on
+  a non-match. Scripted string replacement (`s.replace(old, new)`) silently does
+  nothing when `old` is absent — and `ruff format` rewrites line breaks between
+  edits, so a pattern written earlier may no longer exist. This has produced a
+  silent no-op that shipped: the export kept centring on the wrong point for a
+  whole render because the call-site edit never landed. If replacing by script,
+  `assert old in s` first.
+- **Test the path, not just the data.** The same bug survived because the stage's
+  output was verified in the database while the renderer that consumed it was
+  never checked against pixels. Verify the artifact you actually claim, at the
+  level you claim it.
+- `inv lint` and `inv test` run the same checks pre-commit does, on demand.
 - **Never commit.** The user does all committing.
 
 

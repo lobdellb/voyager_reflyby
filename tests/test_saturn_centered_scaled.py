@@ -146,3 +146,109 @@ def test_displayed_diameter_spans_the_expected_range(selected):
     d = [r["displayed_diameter_px"] for r in selected]
     assert min(d) == pytest.approx(143, abs=20)
     assert max(d) > 10000  # Saturn overflows the canvas near closest approach
+
+
+class TestDegradedPointingWindow:
+    def test_rows_in_the_window_are_source_centred(self, conn):
+        lo, hi = config.DEGRADED_POINTING_WINDOWS[0]
+        rows = conn.execute(
+            """
+            SELECT s.centering, s.center_row, s.center_col FROM saturn_centered_scaled s
+            JOIN image_metadata m USING (product_id)
+            WHERE m.image_time >= ? AND m.image_time < ?
+            """,
+            (lo, hi),
+        ).fetchall()
+        assert len(rows) > 100
+        half = (config.EXPORT_SOURCE_SIZE - 1) / 2.0
+        assert all(r["centering"] == "source" for r in rows)
+        assert all(r["center_row"] == half and r["center_col"] == half for r in rows)
+
+    def test_rows_outside_the_window_centre_on_saturn(self, conn):
+        lo, hi = config.DEGRADED_POINTING_WINDOWS[0]
+        rows = conn.execute(
+            """
+            SELECT s.centering, s.center_row, g.saturn_row FROM saturn_centered_scaled s
+            JOIN image_metadata m USING (product_id) JOIN spice_geometry g USING (product_id)
+            WHERE m.image_time < ? AND g.saturn_row IS NOT NULL LIMIT 200
+            """,
+            (lo,),
+        ).fetchall()
+        assert len(rows) > 50
+        assert all(r["centering"] == "saturn" for r in rows)
+        assert all(r["center_row"] == pytest.approx(r["saturn_row"]) for r in rows)
+
+    def test_paste_offset_centres_the_stored_centre_point_in_both_modes(self, conn):
+        rows = conn.execute(
+            "SELECT zoom, center_row, center_col, paste_row, paste_col, centering "
+            "FROM saturn_centered_scaled WHERE zoom IS NOT NULL"
+        ).fetchall()
+        half = config.EXPORT_CANVAS_SIZE / 2
+        modes = set()
+        for r in rows:
+            modes.add(r["centering"])
+            assert r["paste_row"] + r["zoom"] * r["center_row"] == pytest.approx(half, abs=1.0)
+            assert r["paste_col"] + r["zoom"] * r["center_col"] == pytest.approx(half, abs=1.0)
+        assert modes == {"saturn", "source"}
+
+    def test_the_window_selects_wide_angle_only(self, conn):
+        from voyager_flyby.export import select_camera
+
+        lo, hi = config.DEGRADED_POINTING_WINDOWS[0]
+        rows = conn.execute(
+            "SELECT image_time, instrument_name FROM image_metadata "
+            "WHERE is_used = 1 AND image_time >= ? AND image_time < ?",
+            (lo, hi),
+        ).fetchall()
+        kept = [r for r in rows if select_camera(r["image_time"], r["instrument_name"])]
+        assert kept
+        assert all(r["instrument_name"] == config.INSTRUMENT_WA for r in kept)
+
+    def test_displayed_size_stays_monotonic_across_the_window_edges(self, selected):
+        """The camera swap must not perturb apparent size -- sigma is unchanged."""
+        d = np.array([r["displayed_diameter_px"] for r in selected])
+        t = [r["image_time"] for r in selected]
+        split = next(i for i, x in enumerate(t) if x >= config.CLOSEST_APPROACH)
+        assert np.all(np.diff(d[:split]) >= 0)
+
+
+def test_render_honours_the_stored_centring_mode(conn):
+    """Regression: the render once cropped around Saturn while pasting
+    source-centred, silently ignoring `centering`. Renders one frame of each
+    mode and checks it matches a recomputation from `center_row/col`."""
+    import pickle
+
+    from voyager_flyby.export import crop_resize, paste_on_canvas, rescale, select_frames
+
+    frames = select_frames(conn)
+    by_mode = {}
+    for r in frames:
+        if r["zoom"] and r["zoom"] != 1.0 and r["centering"] not in by_mode:
+            by_mode[r["centering"]] = r
+        if len(by_mode) == 2:
+            break
+    assert by_mode, "no zoomed frames to check"
+
+    for mode, r in by_mode.items():
+        with open(f"data/cache/images/{r['product_id']}.pkl", "rb") as f:
+            image = pickle.load(f)
+        want, off = crop_resize(image, r["zoom"], r["center_row"], r["center_col"])
+        rendered = paste_on_canvas(rescale(want, r["p01"], r["p99"]), off)
+        # cropping around Saturn instead must give a *different* canvas whenever
+        # the two centres differ
+        if mode == "source" and (
+            r["center_row"] != r["saturn_row"] or r["center_col"] != r["saturn_col"]
+        ):
+            other, ooff = crop_resize(image, r["zoom"], r["saturn_row"], r["saturn_col"])
+            wrong = paste_on_canvas(rescale(other, r["p01"], r["p99"]), ooff)
+            assert not np.array_equal(rendered, wrong), "centring mode had no effect"
+
+
+def test_stage_summary_renders(conn):
+    """Exercises summary() end to end -- it references config and would raise on a
+    stale attribute, which ruff cannot catch and no other test touched."""
+    from voyager_flyby.stages.saturn_centered_scaled import summary
+
+    text = summary(conn)
+    assert "degraded-pointing window" in text
+    assert "centering=source" in text

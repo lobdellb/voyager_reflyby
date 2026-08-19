@@ -531,8 +531,34 @@ and 3,827/3,827 departure steps, spanning 143 → 11,345 px.
 7.5× plate-scale gap means enlarging the wide-angle frame. `SCALE_Z_NA_CUT`
 trades one against the other (0.50 → 27% resolution but 2.0× compression).
 
+**Degraded-pointing windows.** The C-kernel has a three-day hole over
+1980-10-29..31 where 87% of narrow-angle and 97% of wide-angle frames get
+pointing borrowed from an unrelated observation, up to 12.8 minutes away — the
+prediction is not degraded but *unrelated* (`KI-7`). Inside a window listed in
+`DEGRADED_POINTING_WINDOWS` the stage records `centering = 'source'` and puts the
+**frame centre**, not Saturn's predicted position, at the canvas centre. The
+export independently selects the wide-angle camera there.
+
+Neither choice is a fallback. The scan platform *was* aimed at Saturn, so the
+frame centre is the better estimator: measured over all 122 wide-angle frames in
+the gap, Saturn sits a median 49 px from the frame centre and is inside the
+visible window on **100%** of them. And wide angle helps not because its error is
+smaller — canvas error is `e / σ`, identical for both cameras, since the zoom
+exactly cancels the plate-scale advantage — but because its field covers 253% of
+the canvas against narrow angle's 34%, so Saturn stays whole instead of being
+truncated by the frame edge while it drifts.
+
+Swapping cameras mid-regime introduces no size pop, because displayed diameter is
+`θ / σ` and σ has no camera term. That property was not designed for this, but it
+is what makes the swap safe.
+
+**What lands at the canvas centre** is stored explicitly as `center_row` /
+`center_col` — Saturn's predicted position normally, the frame centre inside a
+window. Everything downstream (paste offset, crop window, the export's resample)
+reads that one point and needs no centring-mode branch.
+
 Rows are written for **every** `is_used` image, including those the export's
-camera-by-date rule will not select — `σ` has no camera term, so `z` is well
+camera selection will not use — `σ` has no camera term, so `z` is well
 defined for either camera at any instant, and the counterfactual makes "what if
 we switched on a different date" answerable from a query. No derived flags are
 stored; export selection stays a query.
@@ -556,7 +582,7 @@ recipes meaningful.
 |---|---|
 | `basic` | source-centered; every frame lands at the same canvas coordinates |
 | `saturn_centered` | pasted so the SPICE-predicted Saturn centre lands at the canvas centre: offset `(canvas/2 − saturn_row, canvas/2 − saturn_col)`, rounded to int |
-| `saturn_centered_scaled` | as above, **and** resampled by the `saturn_centered_scaled` stage's `zoom` so apparent size is continuous across the camera transitions |
+| `saturn_centered_scaled` | as above, **and** resampled by the `saturn_centered_scaled` stage's `zoom` so apparent size is continuous across the camera transitions. Inside a degraded-pointing window it selects wide angle and places source-centred |
 
 `saturn_centered` **clips at the canvas edges**. Large shifts near closest
 approach push the source partly or wholly off-canvas (~3.9% of frames); the

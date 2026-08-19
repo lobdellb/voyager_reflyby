@@ -36,6 +36,9 @@ CREATE TABLE IF NOT EXISTS saturn_centered_scaled (
   displayed_diameter_px REAL,
   scaled_saturn_col     REAL,
   scaled_saturn_row     REAL,
+  centering             TEXT,
+  center_row            REAL,
+  center_col            REAL,
   paste_col             INTEGER,
   paste_row             INTEGER,
   crop_window_px        INTEGER
@@ -44,7 +47,8 @@ CREATE TABLE IF NOT EXISTS saturn_centered_scaled (
 
 COLUMNS = (
     "product_id, regime, theta_deg, output_scale_deg_px, zoom, displayed_diameter_px, "
-    "scaled_saturn_col, scaled_saturn_row, paste_col, paste_row, crop_window_px"
+    "scaled_saturn_col, scaled_saturn_row, centering, center_row, center_col, "
+    "paste_col, paste_row, crop_window_px"
 )
 
 
@@ -96,10 +100,14 @@ def compute_row(row, anchors: dict[str, float]) -> dict:
     theta = 2.0 * row["saturn_eq_radius_px"] * row["plate_scale_deg_px"]
     sigma = scale_schedule.output_scale(theta, regime, anchors)
     zoom = scale_schedule.zoom_for(sigma, scale_schedule.plate_scale_for(row["instrument_name"]))
-    paste_row, paste_col = scale_schedule.scaled_paste_offset(
-        zoom, row["saturn_row"], row["saturn_col"]
+    # The point that lands at the canvas centre: Saturn normally, the frame
+    # centre inside a degraded-pointing window. Everything below derives from it,
+    # so no centring-mode branch is needed downstream.
+    center_row, center_col = scale_schedule.center_point(
+        row["image_time"], row["saturn_row"], row["saturn_col"]
     )
-    r_lo, r_hi, c_lo, c_hi = scale_schedule.crop_window(zoom, row["saturn_row"], row["saturn_col"])
+    paste_row, paste_col = scale_schedule.scaled_paste_offset(zoom, center_row, center_col)
+    r_lo, r_hi, c_lo, c_hi = scale_schedule.crop_window(zoom, center_row, center_col)
     return {
         "regime": regime,
         "theta_deg": theta,
@@ -108,6 +116,9 @@ def compute_row(row, anchors: dict[str, float]) -> dict:
         "displayed_diameter_px": scale_schedule.displayed_diameter_px(theta, sigma),
         "scaled_saturn_col": zoom * row["saturn_col"],
         "scaled_saturn_row": zoom * row["saturn_row"],
+        "centering": scale_schedule.centering_for(row["image_time"]),
+        "center_row": center_row,
+        "center_col": center_col,
         "paste_col": paste_col,
         "paste_row": paste_row,
         "crop_window_px": max(r_hi - r_lo, c_hi - c_lo),
@@ -125,6 +136,9 @@ def fallback_row() -> dict:
         "displayed_diameter_px": None,
         "scaled_saturn_col": None,
         "scaled_saturn_row": None,
+        "centering": "source",
+        "center_row": (config.EXPORT_SOURCE_SIZE - 1) / 2.0,
+        "center_col": (config.EXPORT_SOURCE_SIZE - 1) / 2.0,
         "paste_col": offset,
         "paste_row": offset,
         "crop_window_px": config.EXPORT_SOURCE_SIZE,
@@ -233,4 +247,14 @@ def summary(conn: sqlite3.Connection) -> str:
         for rg in scale_schedule.REGIMES
     )
     lines.append(f"[scaled] plus {other} row(s) for the non-selected camera (counterfactual)")
+    for mode in ("saturn", "source"):
+        n = conn.execute(
+            "SELECT COUNT(*) FROM saturn_centered_scaled WHERE centering = ?", (mode,)
+        ).fetchone()[0]
+        lines.append(f"[scaled] centering={mode}: {n} row(s)")
+    for lo, hi in config.DEGRADED_POINTING_WINDOWS:
+        lines.append(
+            f"[scaled] degraded-pointing window {lo:%Y-%m-%d} .. {hi:%Y-%m-%d}: "
+            f"{config.DEGRADED_POINTING_CAMERA.split(' - ')[-1].lower()}, source-centred"
+        )
     return "\n".join(lines)

@@ -122,18 +122,23 @@ def displayed_diameter_px(theta_deg: float, sigma: float) -> float:
 
 
 def scaled_paste_offset(
-    zoom: float, saturn_row: float, saturn_col: float, canvas: int | None = None
+    zoom: float, center_row: float, center_col: float, canvas: int | None = None
 ) -> tuple[int, int]:
     """Canvas (row, col) that source pixel (0, 0) lands on, after scaling.
 
+    `center_row/col` is the source pixel that should land at the canvas centre --
+    Saturn's predicted position normally, or the frame centre inside a
+    degraded-pointing window. Keeping it a free point rather than "Saturn" is
+    what lets the rest of the pipeline stay free of centring-mode branches.
+
     Scaling is conceptually applied *after* centring, about the canvas centre.
-    Because Saturn sits at that centre it is the fixed point of the scaling, so
-    scaling the centred canvas and scaling the source then pasting at this
-    offset are algebraically identical -- see turns/5/build.md §4.
+    Because the centre point is the fixed point of the scaling, scaling the
+    centred canvas and scaling the source then pasting at this offset are
+    algebraically identical -- see turns/5/build.md §4.
     """
     canvas = canvas if canvas is not None else config.EXPORT_CANVAS_SIZE
     half = canvas / 2.0
-    return int(round(half - zoom * saturn_row)), int(round(half - zoom * saturn_col))
+    return int(round(half - zoom * center_row)), int(round(half - zoom * center_col))
 
 
 def crop_margin_px(zoom: float, support: int | None = None) -> int:
@@ -151,8 +156,8 @@ def crop_margin_px(zoom: float, support: int | None = None) -> int:
 
 def crop_window(
     zoom: float,
-    saturn_row: float,
-    saturn_col: float,
+    center_row: float,
+    center_col: float,
     canvas: int | None = None,
     source_size: int | None = None,
     margin: int | None = None,
@@ -161,16 +166,16 @@ def crop_window(
 
     Only canvas/zoom source pixels are ever visible, so for large zoom this is a
     small fraction of the frame. Clamped to the source bounds; may be empty when
-    Saturn's predicted centre is far outside the frame near closest approach.
+    the centre point is far outside the frame near closest approach.
     """
     canvas = canvas if canvas is not None else config.EXPORT_CANVAS_SIZE
     source_size = source_size if source_size is not None else config.EXPORT_SOURCE_SIZE
     margin = margin if margin is not None else crop_margin_px(zoom)
     reach = (canvas / 2.0) / zoom + margin
-    r_lo = max(0, int(math.floor(saturn_row - reach)))
-    r_hi = min(source_size, int(math.ceil(saturn_row + reach)))
-    c_lo = max(0, int(math.floor(saturn_col - reach)))
-    c_hi = min(source_size, int(math.ceil(saturn_col + reach)))
+    r_lo = max(0, int(math.floor(center_row - reach)))
+    r_hi = min(source_size, int(math.ceil(center_row + reach)))
+    c_lo = max(0, int(math.floor(center_col - reach)))
+    c_hi = min(source_size, int(math.ceil(center_col + reach)))
     return r_lo, max(r_lo, r_hi), c_lo, max(c_lo, c_hi)
 
 
@@ -185,3 +190,45 @@ def interpolate_theta(times: np.ndarray, thetas: np.ndarray, at: float) -> float
         raise ValueError("no frames to interpolate from")
     at = float(np.clip(at, times[0], times[-1]))
     return float(np.exp(np.interp(at, times, np.log(thetas))))
+
+
+def in_degraded_window(image_time: datetime) -> bool:
+    """Whether an epoch falls in a window where the pointing record is unusable.
+
+    Start-inclusive, end-exclusive, matching the regime boundaries.
+    """
+    return any(lo <= image_time < hi for lo, hi in config.DEGRADED_POINTING_WINDOWS)
+
+
+def centering_for(image_time: datetime) -> str:
+    """'source' inside a degraded-pointing window, 'saturn' outside it.
+
+    Both were rendered and compared: source-centring roughly halves the
+    frame-to-frame jitter through the window (114 px vs 243 px), though neither
+    is watchable, because in that window nothing actually knows where Saturn is.
+    Only image-based refinement fixes that.
+
+    Source-centring is kept anyway because it makes `center_point` genuinely
+    vary. That keeps the centre-point seam alive and tested -- and it is the
+    seam refinement will plug into, since the renderer already consumes
+    "wherever you say the centre is" without caring where it came from.
+    """
+    return "source" if in_degraded_window(image_time) else "saturn"
+
+
+def center_point(
+    image_time: datetime, saturn_row: float, saturn_col: float, source_size: int | None = None
+) -> tuple[float, float]:
+    """The source pixel that should land at the canvas centre.
+
+    Inside a degraded-pointing window this is the frame centre, not Saturn's
+    predicted position: the kernel record there comes from an unrelated
+    observation, while the scan platform was actually aimed at Saturn, so the
+    frame centre is the better estimator (measured: Saturn a median 49 px away,
+    inside the visible window on 100% of frames).
+    """
+    if centering_for(image_time) == "source":
+        size = source_size if source_size is not None else config.EXPORT_SOURCE_SIZE
+        half = (size - 1) / 2.0
+        return half, half
+    return saturn_row, saturn_col

@@ -102,6 +102,32 @@ def export(c, name="basic", annotate=False, compare=False, limit=None, since=Non
     )
 
 
+@task
+def lint(c, fix=False):
+    """Check formatting and lint (ruff). --fix applies safe fixes and formats.
+
+    pre-commit runs the same checks on every commit; this is for running them
+    on demand, e.g. before a long build.
+    """
+    if fix:
+        c.run("uv run ruff check --fix src tests tasks.py", pty=True, warn=True)
+        c.run("uv run ruff format src tests tasks.py", pty=True)
+    else:
+        c.run("uv run ruff check src tests tasks.py", pty=True, warn=True)
+        c.run("uv run ruff format --check src tests tasks.py", pty=True, warn=True)
+
+
+@task
+def test(c, integration=False, cov=False):
+    """Run the test suite. --integration includes the network/DB/kernel tests."""
+    cmd = "uv run pytest"
+    if integration:
+        cmd += ' -m ""'
+    if cov:
+        cmd += " --cov"
+    c.run(cmd, pty=True)
+
+
 @task(name="mark-dirty", positional=["stage"])
 def mark_dirty(c, stage, product=None, cascade=False):
     """Delete pipeline_state rows so work is redone (optionally one product / cascading)."""

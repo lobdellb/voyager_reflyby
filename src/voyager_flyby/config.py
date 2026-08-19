@@ -104,6 +104,28 @@ SCALE_REGIME_C_START = CLOSEST_APPROACH
 SCALE_REGIME_C_END = CAMERA_SWITCH_END  # cut 2: wide -> narrow
 SCALE_RESAMPLE_FILTER = "LANCZOS"  # or "BICUBIC" if limb ringing is objectionable
 SCALE_LANCZOS_SUPPORT = 3  # filter support, in source px; sets the crop margin
+
+# Degraded-pointing windows (turn 6). The Voyager C-kernel has a three-day hole
+# over 1980-10-29..31: 87% of narrow-angle and 97% of wide-angle frames there get
+# pointing borrowed from an unrelated observation up to 12.8 minutes away, so the
+# prediction is not degraded but *unrelated* (KI-7). Inside these windows we:
+#
+#   * take the wide-angle camera -- not because the error is smaller (canvas
+#     error is e/sigma, identical for both), but because its field covers 253% of
+#     the canvas against narrow angle's 34%, so Saturn stays whole instead of
+#     being truncated by the frame edge; and
+#   * place frames SOURCE-centred, trusting the mission's own aim. Measured over
+#     all 122 wide-angle frames in the gap, Saturn sits a median 49 px from the
+#     frame centre and is inside the visible window in 100% of them -- a better
+#     estimator than the kernel.
+#
+# Swapping cameras mid-regime introduces no size pop, because displayed diameter
+# is theta/sigma and sigma carries no camera term.
+# See turns/6/options_for_fixing_missing_centering_data.md.
+DEGRADED_POINTING_WINDOWS = (
+    (datetime(1980, 10, 29, tzinfo=UTC), datetime(1980, 11, 1, tzinfo=UTC)),
+)
+DEGRADED_POINTING_CAMERA = INSTRUMENT_WA
 EXPORT_SOURCE_SIZE = 1000
 EXPORT_CANVAS_SIZE = 2000
 EXPORT_FRAMERATE = 30
