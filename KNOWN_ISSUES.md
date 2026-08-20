@@ -29,6 +29,7 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-8 | Position angles are not exactly perpendicular far off the optical axis | Limitation | Open (benign) |
 | KI-9 | Camera transitions pop Saturn's apparent size by 7.5x | Defect | **Fixed in turn 5** |
 | KI-10 | A silent no-op edit shipped a render that did not match its spec | Defect | **Fixed in turn 6** |
+| KI-11 | Second-moment ring-angle estimation is unreliable across most regimes | Limitation | Open (measurement tool) |
 
 ---
 
@@ -419,3 +420,40 @@ not an undefined name) and no test called the function, so it would have raised
 **Generalisable:** a formatter rewriting line breaks makes any stored text
 pattern unreliable across time. Edits must fail loudly, and a claim about
 rendered output has to be checked against rendered output.
+
+
+---
+
+## KI-11 — Second-moment ring-angle estimation is unreliable across most regimes
+
+**Category:** Limitation **Status:** Open (affects measurement, not the pipeline)
+**Found:** turn 7
+
+Turn 7 needed to check whether the predicted roll (`pole_pos_angle_deg`) matches
+the images. The obvious estimator — the principal axis of the bright pixels'
+second-moment matrix — **does not work**, and produced two contradictory answers
+before that became clear.
+
+Where it fails:
+
+| regime | why |
+|---|---|
+| Saturn overflows the frame | the visible shape is truncated, so its major axis is not the ring plane |
+| Saturn very small (< 80 px) | too few pixels; the axis estimate is noise |
+| frame-aligned banding artifacts | the axis pins near 96° in **frame** coordinates regardless of the true geometry |
+| near-circular blobs | no well-defined major axis at all |
+
+The tell: over a sample whose true pole angle spans 341°, the *measured* angles
+spanned only 11–30°, and the residual after subtracting the prediction was no
+smaller than the raw spread. An estimator that cannot see the signal cannot
+validate a prediction of it.
+
+**What was used instead:** projecting the predicted ring ellipse onto the frames
+and looking (the turn-3 overlay). Across pole angles of 30°, 47.5°, 62.1°, 91.1°
+and 248.3°, the predicted ellipses align with the real rings. That validated the
+roll, and de-rotated output then measured level at −1.3° ± 4.7°.
+
+**Consequence:** do not trust second-moment angle measurements in this dataset
+without checking the elongation and the artifact content first. A ring-ellipse
+cross-correlation would be the right tool if a numeric estimate is ever needed —
+and is roughly the same machinery that image-based refinement (`KI-5`) will want.

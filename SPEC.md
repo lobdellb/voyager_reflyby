@@ -552,6 +552,19 @@ Swapping cameras mid-regime introduces no size pop, because displayed diameter i
 `θ / σ` and σ has no camera term. That property was not designed for this, but it
 is what makes the swap safe.
 
+**De-rotation.** Saturn's roll about the camera→Saturn axis sweeps 341° across
+the encounter, with steps up to 15° between adjacent rendered frames — visible as
+the scene spinning. Unlike position, the roll is **accurate**: it comes from the
+C-matrix's twist component, and predicted ring ellipses align with the real rings
+across the full range of orientations. So it needs no detection, only applying.
+The stage stores `rotation_deg = 90° − pole_pos_angle_deg`, which stands the pole
+upright and — the rings being perpendicular to the pole — levels the rings.
+Measured in rendered output, the ring angle holds at −1.3° ± 4.7°.
+
+Rotation is **zero inside degraded-pointing windows**: if the pointing is
+untrusted enough to stop centring on it, it is untrusted enough not to rotate by
+it, and rotating by a broken record would turn a slow drift into noise.
+
 **What lands at the canvas centre** is stored explicitly as `center_row` /
 `center_col` — Saturn's predicted position normally, the frame centre inside a
 window. Everything downstream (paste offset, crop window, the export's resample)
@@ -583,6 +596,7 @@ recipes meaningful.
 | `basic` | source-centered; every frame lands at the same canvas coordinates |
 | `saturn_centered` | pasted so the SPICE-predicted Saturn centre lands at the canvas centre: offset `(canvas/2 − saturn_row, canvas/2 − saturn_col)`, rounded to int |
 | `saturn_centered_scaled` | as above, **and** resampled by the `saturn_centered_scaled` stage's `zoom` so apparent size is continuous across the camera transitions. Inside a degraded-pointing window it selects wide angle and places source-centred |
+| `saturn_stabilized` | as above, **and** de-rotated so Saturn's pole stands upright and the rings run level |
 
 `saturn_centered` **clips at the canvas edges**. Large shifts near closest
 approach push the source partly or wholly off-canvas (~3.9% of frames); the
@@ -608,6 +622,14 @@ renderer does the latter, and crops to the visible window first — only
 maximum zoom. The crop carries a filter margin that is deliberately *not*
 trimmed: pasted at the returned offset it falls outside the canvas, keeping the
 resampling artifacts off-screen.
+
+Placement is **two resampling steps, deliberately**: a Lanczos `resize` for the
+scale, then an affine rotation at 1:1. A single affine would be nicer, but PIL's
+`transform` offers only NEAREST/BILINEAR/BICUBIC and samples pointwise — using it
+to *reduce* (regime A runs at zoom 0.66) would alias, because unlike `resize` it
+does not widen the filter support. Rotating at 1:1 cannot alias. When
+`rotation_deg == 0` the second step is skipped, so the unrotated recipes are
+byte-identical.
 
 Resampling is **Lanczos on float32, before the percentile rescale** — it models
 a linear-radiance process, while the rescale clips, so clipping before averaging

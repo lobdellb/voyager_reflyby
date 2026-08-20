@@ -241,3 +241,22 @@ class TestDegradedPointingWindows:
             r0, c0 = ss.scaled_paste_offset(zoom, half, half, 2000)
             assert r0 + zoom * half == pytest.approx(1000, abs=0.5)
             assert c0 + zoom * half == pytest.approx(1000, abs=0.5)
+
+
+class TestRotationFor:
+    def test_pole_already_up_needs_no_rotation(self):
+        assert ss.rotation_for(90.0, "saturn") == pytest.approx(0.0)
+
+    @pytest.mark.parametrize(("pa", "expected"), [(0.0, 90.0), (45.0, 45.0), (270.0, 180.0)])
+    def test_stands_the_pole_upright(self, pa, expected):
+        assert ss.rotation_for(pa, "saturn") == pytest.approx(expected)
+
+    def test_wraps_to_the_short_way_round(self):
+        """200 deg -> -110, not +250: never rotate more than half a turn."""
+        assert ss.rotation_for(200.0, "saturn") == pytest.approx(-110.0)
+        assert all(-180 < ss.rotation_for(pa, "saturn") <= 180 for pa in range(0, 360, 7))
+
+    def test_untrusted_pointing_is_not_rotated(self):
+        """Roll from a broken record would turn a slow drift into noise."""
+        assert ss.rotation_for(45.0, "source") == 0.0
+        assert ss.rotation_for(None, "saturn") == 0.0

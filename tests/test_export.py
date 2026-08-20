@@ -12,9 +12,11 @@ from voyager_flyby.export import (
     _place_basic,
     _place_saturn_centered,
     _place_saturn_centered_scaled,
+    _place_saturn_stabilized,
     crop_resize,
     is_clipped,
     paste_on_canvas,
+    place_on_canvas,
     render_frame,
     rescale,
     run_export,
@@ -346,17 +348,19 @@ def test_crop_resize_far_offframe_returns_empty():
     assert out.size == 0
 
 
-def test_placement_contract_returns_zoom_and_offset():
-    assert _place_basic(_Row()) == (1.0, (500, 500))
+def test_placement_contract_returns_zoom_rotation_and_centre():
+    c = (config.EXPORT_SOURCE_SIZE - 1) / 2.0
+    assert _place_basic(_Row()) == (1.0, 0.0, c, c)
     row = _Row(saturn_col=499.5, saturn_row=499.5, has_pointing=1)
-    assert _place_saturn_centered(row) == (1.0, (500, 500))
-    scaled = _Row(zoom=2.0, paste_row=123, paste_col=456)
-    assert _place_saturn_centered_scaled(scaled) == (2.0, (123, 456))
+    assert _place_saturn_centered(row) == (1.0, 0.0, 499.5, 499.5)
+    scaled = _Row(zoom=2.0, center_row=123.0, center_col=456.0)
+    assert _place_saturn_centered_scaled(scaled) == (2.0, 0.0, 123.0, 456.0)
 
 
 def test_scaled_placement_falls_back_without_a_row():
     assert _place_saturn_centered_scaled(_Row(p01=0.0)) is None
-    assert _place_saturn_centered_scaled(_Row(zoom=None, paste_row=None, paste_col=None)) is None
+    assert _place_saturn_centered_scaled(_Row(zoom=None, center_row=None, center_col=None)) is None
+    assert _place_saturn_stabilized(_Row(p01=0.0)) is None
 
 
 def test_unknown_recipe_lists_all_three(exportable):
@@ -375,3 +379,75 @@ def test_since_until_narrow_the_frame_list(exportable, images_dir, tmp_path):
         run_ffmpeg=False,
     )
     assert len(list((out_dir / "images").iterdir())) == 1  # only CLOSEIN0 survives
+
+
+# --------------------------------------------------------------------------
+# de-rotation: place_on_canvas
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("rotation", [0.0, 30.0, 90.0, 180.0, 270.0])
+@pytest.mark.parametrize("zoom", [0.66, 1.0, 5.0])
+def test_center_point_lands_on_the_canvas_centre_at_any_zoom_and_rotation(zoom, rotation):
+    """Rotation must not break centring -- the bug class that bit in turn 6."""
+    src = np.zeros((1000, 1000), dtype=np.float32)
+    src[415:426, 605:616] = 1000.0  # a blob, not a delta: Lanczos rings on a delta
+    out = place_on_canvas(src, zoom, rotation, 420.0, 610.0, canvas=400)
+    rr, cc = np.nonzero(out > out.max() * 0.5)
+    assert abs(rr.mean() - 200) <= 3
+    assert abs(cc.mean() - 200) <= 3
+
+
+@pytest.mark.parametrize(
+    ("rotation", "expect"),
+    [(0.0, (-100, 0)), (90.0, (0, -100)), (180.0, (100, 0)), (270.0, (0, 100))],
+)
+def test_rotation_sense_is_counter_clockwise_with_the_row_flip(rotation, expect):
+    """A mark due north of the centre must swing to west / south / east.
+
+    Catches sign and row-flip errors, which reading the algebra will not.
+    """
+    src = np.zeros((1000, 1000), dtype=np.float32)
+    src[395:406, 495:506] = 1000.0  # a blob 100 px north of (500, 500)
+    out = place_on_canvas(src, 1.0, rotation, 500.0, 500.0, canvas=400)
+    rr, cc = np.nonzero(out > out.max() * 0.5)
+    yy, xx = rr.mean(), cc.mean()
+    assert abs((yy - 200) - expect[0]) <= 3
+    assert abs((xx - 200) - expect[1]) <= 3
+
+
+def test_unrotated_path_reproduces_crop_resize():
+    """rotation=0 must match the previous two-step exactly, so the unrotated
+    recipes are provably unchanged."""
+    src = _ramp()
+    for zoom in (0.66, 2.0):
+        placed = place_on_canvas(src, zoom, 0.0, 500.0, 500.0, canvas=2000)
+        old, off = crop_resize(src, zoom, 500.0, 500.0, canvas=2000)
+        expected = paste_on_canvas(old, off)
+        assert np.array_equal(placed, expected)
+
+
+def test_offframe_center_gives_a_black_canvas_not_an_exception():
+    out = place_on_canvas(_ramp(), 4.9, 45.0, 5730.0, 5730.0, canvas=2000)
+    assert out.shape == (2000, 2000)
+    assert out.max() == 0
+
+
+def test_placement_contract_carries_rotation():
+    assert _place_basic(_Row()).rotation_deg == 0.0
+    scaled = _Row(zoom=2.0, center_row=10.0, center_col=20.0, paste_row=0, paste_col=0)
+    assert _place_saturn_centered_scaled(scaled).rotation_deg == 0.0
+    stab = _Row(zoom=2.0, center_row=10.0, center_col=20.0, rotation_deg=37.0)
+    p = _place_saturn_stabilized(stab)
+    assert p.rotation_deg == 37.0 and p.zoom == 2.0
+
+
+def test_place_on_canvas_does_not_quantise_before_the_rescale():
+    """Regression: paste_on_canvas allocated a uint8 canvas, so the unrotated
+    path truncated raw DN values (which reach thousands) to 255 before the
+    percentile rescale ever ran."""
+    src = np.full((1000, 1000), 3000.0, dtype=np.float32)
+    for zoom, rot in [(0.66, 0.0), (2.0, 0.0), (2.0, 45.0)]:
+        out = place_on_canvas(src, zoom, rot, 500.0, 500.0, canvas=400)
+        assert out.dtype == np.float32
+        assert out.max() > 2900, (zoom, rot, out.max())

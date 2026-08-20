@@ -126,6 +126,17 @@ DEGRADED_POINTING_WINDOWS = (
     (datetime(1980, 10, 29, tzinfo=UTC), datetime(1980, 11, 1, tzinfo=UTC)),
 )
 DEGRADED_POINTING_CAMERA = INSTRUMENT_WA
+
+# De-rotation (turn 7). Saturn's roll about the camera->Saturn axis sweeps 341
+# deg across the encounter, with steps up to 15 deg between adjacent rendered
+# frames -- visibly distracting. Unlike position, the roll is ACCURATE: it comes
+# from the C-matrix's twist component, and predicted ring ellipses align with
+# the real rings across the full range of orientations. So it needs no
+# detection, only applying. Rotating each frame by
+#   rotation_deg = SCALE_POLE_TARGET_PA_DEG - pole_pos_angle_deg
+# stands the pole upright, which (rings being perpendicular to the pole) is the
+# same thing as levelling the rings. See turns/7/build.md.
+SCALE_POLE_TARGET_PA_DEG = 90.0  # 90 = pole up = rings level
 EXPORT_SOURCE_SIZE = 1000
 EXPORT_CANVAS_SIZE = 2000
 EXPORT_FRAMERATE = 30

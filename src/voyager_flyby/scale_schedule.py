@@ -232,3 +232,17 @@ def center_point(
         half = (size - 1) / 2.0
         return half, half
     return saturn_row, saturn_col
+
+
+def rotation_for(pole_pos_angle_deg: float | None, centering: str) -> float:
+    """Rotation to apply so Saturn's pole stands upright, in degrees.
+
+    Zero when the pointing is untrusted (`centering == "source"`, i.e. inside a
+    degraded-pointing window) or when there is no predicted angle: if the roll
+    comes from the same broken record as the position, rotating by it would
+    convert a slow drift into noise.
+    """
+    if pole_pos_angle_deg is None or centering == "source":
+        return 0.0
+    delta = (config.SCALE_POLE_TARGET_PA_DEG - pole_pos_angle_deg) % 360.0
+    return delta - 360.0 if delta > 180.0 else delta

@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS saturn_centered_scaled (
   scaled_saturn_col     REAL,
   scaled_saturn_row     REAL,
   centering             TEXT,
+  rotation_deg          REAL,
   center_row            REAL,
   center_col            REAL,
   paste_col             INTEGER,
@@ -47,7 +48,7 @@ CREATE TABLE IF NOT EXISTS saturn_centered_scaled (
 
 COLUMNS = (
     "product_id, regime, theta_deg, output_scale_deg_px, zoom, displayed_diameter_px, "
-    "scaled_saturn_col, scaled_saturn_row, centering, center_row, center_col, "
+    "scaled_saturn_col, scaled_saturn_row, centering, rotation_deg, center_row, center_col, "
     "paste_col, paste_row, crop_window_px"
 )
 
@@ -117,6 +118,9 @@ def compute_row(row, anchors: dict[str, float]) -> dict:
         "scaled_saturn_col": zoom * row["saturn_col"],
         "scaled_saturn_row": zoom * row["saturn_row"],
         "centering": scale_schedule.centering_for(row["image_time"]),
+        "rotation_deg": scale_schedule.rotation_for(
+            row["pole_pos_angle_deg"], scale_schedule.centering_for(row["image_time"])
+        ),
         "center_row": center_row,
         "center_col": center_col,
         "paste_col": paste_col,
@@ -137,6 +141,7 @@ def fallback_row() -> dict:
         "scaled_saturn_col": None,
         "scaled_saturn_row": None,
         "centering": "source",
+        "rotation_deg": 0.0,
         "center_row": (config.EXPORT_SOURCE_SIZE - 1) / 2.0,
         "center_col": (config.EXPORT_SOURCE_SIZE - 1) / 2.0,
         "paste_col": offset,
@@ -170,7 +175,8 @@ class SaturnCenteredScaledStage(Stage):
         rows = conn.execute(
             """
             SELECT m.product_id, m.image_time, m.instrument_name,
-                   s.saturn_col, s.saturn_row, s.saturn_eq_radius_px, s.plate_scale_deg_px
+                   s.saturn_col, s.saturn_row, s.saturn_eq_radius_px, s.plate_scale_deg_px,
+                   s.pole_pos_angle_deg
             FROM image_metadata m
             LEFT JOIN spice_geometry s USING (product_id)
             WHERE m.is_used = 1
@@ -247,6 +253,11 @@ def summary(conn: sqlite3.Connection) -> str:
         for rg in scale_schedule.REGIMES
     )
     lines.append(f"[scaled] plus {other} row(s) for the non-selected camera (counterfactual)")
+    r = conn.execute(
+        "SELECT MIN(rotation_deg), MAX(rotation_deg), "
+        "SUM(rotation_deg = 0) FROM saturn_centered_scaled"
+    ).fetchone()
+    lines.append(f"[scaled] rotation: {r[0]:.1f} .. {r[1]:.1f} deg, {r[2]} row(s) unrotated")
     for mode in ("saturn", "source"):
         n = conn.execute(
             "SELECT COUNT(*) FROM saturn_centered_scaled WHERE centering = ?", (mode,)

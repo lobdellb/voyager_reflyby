@@ -22,12 +22,14 @@ All filter_name values pass through untouched -- expect visible brightness
 flicker, addressed in a later turn.
 """
 
+import math
 import pickle
 import sqlite3
 import subprocess
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
@@ -98,7 +100,10 @@ def paste_on_canvas(v: np.ndarray, offset: tuple[int, int]) -> np.ndarray:
     error -- deliberate, so frame numbering stays gapless for ffmpeg.
     """
     canvas_size = config.EXPORT_CANVAS_SIZE
-    canvas = np.zeros((canvas_size, canvas_size), dtype=np.uint8)
+    # Preserve the input dtype: this is called both with rescaled uint8 frames
+    # and with raw float32 ones (which must NOT be truncated before the
+    # percentile rescale -- raw DN values run into the thousands).
+    canvas = np.zeros((canvas_size, canvas_size), dtype=v.dtype)
     src_h, src_w = v.shape
     r0, c0 = offset
     sr0, sc0 = max(0, -r0), max(0, -c0)  # first source row/col landing on canvas
@@ -108,6 +113,77 @@ def paste_on_canvas(v: np.ndarray, offset: tuple[int, int]) -> np.ndarray:
     if h > 0 and w > 0:
         canvas[dr0 : dr0 + h, dc0 : dc0 + w] = v[sr0 : sr0 + h, sc0 : sc0 + w]
     return canvas
+
+
+def place_on_canvas(
+    image: np.ndarray,
+    zoom: float,
+    rotation_deg: float,
+    center_row: float,
+    center_col: float,
+    canvas: int | None = None,
+    filter_name: str | None = None,
+) -> np.ndarray:
+    """Crop, scale and rotate the source onto the canvas.
+
+    `center_row/col` is the source pixel placed at the canvas centre; the frame
+    is then rotated about that point by `rotation_deg`, measured like a position
+    angle (counter-clockwise from image-right, row axis flipped).
+
+    Two resampling steps, not one, and deliberately so. A single affine would be
+    nicer, but PIL's `transform` supports only NEAREST/BILINEAR/BICUBIC and
+    samples pointwise -- using it to *reduce* (regime A runs at zoom 0.66) would
+    alias, because unlike `resize` it does not widen the filter support. So:
+
+        1. `resize` with Lanczos, which filters correctly in both directions;
+        2. an affine rotation at 1:1, which cannot alias since it neither
+           enlarges nor reduces.
+
+    When `rotation_deg == 0` step 2 is skipped entirely, so the unrotated
+    recipes are byte-identical to the previous crop-then-resize path.
+    """
+    canvas = canvas if canvas is not None else config.EXPORT_CANVAS_SIZE
+    filter_name = filter_name or config.SCALE_RESAMPLE_FILTER
+    resample = getattr(Image.Resampling, filter_name)
+
+    # A rotated output square reaches sqrt(2) further into the source.
+    reach_scale = math.sqrt(2.0) if rotation_deg else 1.0
+    margin = scale_schedule.crop_margin_px(zoom)
+    reach = (canvas / 2.0) * reach_scale / zoom + margin
+    r_lo = max(0, int(math.floor(center_row - reach)))
+    r_hi = min(image.shape[0], int(math.ceil(center_row + reach)))
+    c_lo = max(0, int(math.floor(center_col - reach)))
+    c_hi = min(image.shape[1], int(math.ceil(center_col + reach)))
+    if r_hi <= r_lo or c_hi <= c_lo:
+        return np.zeros((canvas, canvas), dtype=np.float32)
+
+    crop = np.ascontiguousarray(image[r_lo:r_hi, c_lo:c_hi], dtype=np.float32)
+    out_h = max(1, int(round((r_hi - r_lo) * zoom)))
+    out_w = max(1, int(round((c_hi - c_lo) * zoom)))
+    scaled = Image.fromarray(crop, mode="F").resize((out_w, out_h), resample)
+
+    # centre point, in scaled-crop coordinates
+    cu = (center_col - c_lo) * zoom
+    cv = (center_row - r_lo) * zoom
+
+    if not rotation_deg:
+        offset = (int(round(canvas / 2.0 - cv)), int(round(canvas / 2.0 - cu)))
+        return paste_on_canvas(np.asarray(scaled, dtype=np.float32), offset)
+
+    th = math.radians(rotation_deg)
+    cos_t, sin_t = math.cos(th), math.sin(th)
+    half = canvas / 2.0
+    a, b = cos_t, -sin_t
+    d, e = sin_t, cos_t
+    c = cu - half * (a + b)
+    f = cv - half * (d + e)
+    out = scaled.transform(
+        (canvas, canvas),
+        Image.Transform.AFFINE,
+        (a, b, c, d, e, f),
+        resample=Image.Resampling.BICUBIC,
+    )
+    return np.asarray(out, dtype=np.float32)
 
 
 def is_clipped(offset: tuple[int, int], src_shape=None) -> bool:
@@ -149,35 +225,59 @@ def _offset_saturn_centered(row) -> tuple[int, int] | None:
     return int(round(half - row["saturn_row"])), int(round(half - row["saturn_col"]))
 
 
-def _place_basic(row) -> tuple[float, tuple[int, int]]:
-    return 1.0, _offset_basic(row)
+class Placement(NamedTuple):
+    """How one frame is laid on the canvas.
 
-
-def _place_saturn_centered(row) -> tuple[float, tuple[int, int]] | None:
-    offset = _offset_saturn_centered(row)
-    return None if offset is None else (1.0, offset)
-
-
-def _place_saturn_centered_scaled(row) -> tuple[float, tuple[int, int]] | None:
-    """Zoom and offset precomputed by the saturn_centered_scaled stage.
-
-    The stored offset assumes the whole scaled source is pasted; the renderer
-    crops for efficiency and recomputes the offset for the crop origin. They
-    agree when the crop starts at (0, 0), and differ by zoom * crop_origin
-    otherwise.
+    `center_row/col` is the source pixel that lands at the canvas centre --
+    Saturn's predicted position, or the frame centre where the pointing is
+    untrusted. Recipes differ in nothing else.
     """
+
+    zoom: float
+    rotation_deg: float
+    center_row: float
+    center_col: float
+
+
+def _source_center() -> float:
+    return (config.EXPORT_SOURCE_SIZE - 1) / 2.0
+
+
+def _place_basic(row) -> Placement:
+    c = _source_center()
+    return Placement(1.0, 0.0, c, c)
+
+
+def _place_saturn_centered(row) -> Placement | None:
     keys = row.keys()
-    if "zoom" not in keys or row["zoom"] is None or row["paste_row"] is None:
+    if "saturn_col" not in keys or row["saturn_col"] is None or row["saturn_row"] is None:
         return None
-    return float(row["zoom"]), (int(row["paste_row"]), int(row["paste_col"]))
+    if "has_pointing" in keys and not row["has_pointing"]:
+        return None
+    return Placement(1.0, 0.0, row["saturn_row"], row["saturn_col"])
 
 
-# A recipe maps a frame row to (zoom, paste offset), or None to fall back to
-# source-centered placement. Everything else about a render is shared.
+def _place_saturn_centered_scaled(row) -> Placement | None:
+    keys = row.keys()
+    if "zoom" not in keys or row["zoom"] is None or row["center_row"] is None:
+        return None
+    return Placement(float(row["zoom"]), 0.0, row["center_row"], row["center_col"])
+
+
+def _place_saturn_stabilized(row) -> Placement | None:
+    """As saturn_centered_scaled, plus de-rotation so Saturn's pole stands up."""
+    base = _place_saturn_centered_scaled(row)
+    if base is None:
+        return None
+    rot = row["rotation_deg"] if "rotation_deg" in row.keys() else None
+    return base._replace(rotation_deg=float(rot or 0.0))
+
+
 RECIPES = {
     "basic": _place_basic,
     "saturn_centered": _place_saturn_centered,
     "saturn_centered_scaled": _place_saturn_centered_scaled,
+    "saturn_stabilized": _place_saturn_stabilized,
 }
 
 
@@ -260,7 +360,15 @@ def select_frames(
         columns += ["saturn_col", "saturn_row", "has_pointing"]
     if "saturn_centered_scaled" in tables:
         joins += " LEFT JOIN saturn_centered_scaled USING (product_id)"
-        columns += ["zoom", "paste_row", "paste_col", "center_row", "center_col", "centering"]
+        columns += [
+            "zoom",
+            "paste_row",
+            "paste_col",
+            "center_row",
+            "center_col",
+            "centering",
+            "rotation_deg",
+        ]
     rows = conn.execute(
         f"""
         SELECT {", ".join(columns)}
@@ -369,29 +477,31 @@ def run_export(
         for recipe in recipes:
             placement = RECIPES[recipe](row)
             if placement is None:
-                placement = (1.0, _offset_basic(row))
+                placement = _place_basic(row)
                 fallbacks[recipe] += 1
-            zoom, offset = placement
 
-            if zoom == 1.0:
-                v = v_native
-            else:
-                # Crop around the SAME point the placement centres on, which is
-                # NOT always Saturn: inside a degraded-pointing window it is the
-                # frame centre. Passing saturn_row/col here instead silently
-                # ignores the centring mode -- it did exactly that once.
-                scaled, offset = crop_resize(image, zoom, row["center_row"], row["center_col"])
-                if scaled.size == 0:
-                    v = np.zeros((1, 1), dtype=np.uint8)
-                    offset = (-10, -10)  # entirely off-canvas -> black frame
-                else:
-                    v = rescale(scaled, row["p01"], row["p99"])
-
-            if is_clipped(offset, v.shape):
+            half = config.EXPORT_CANVAS_SIZE / 2.0
+            offset = (
+                int(round(half - placement.zoom * placement.center_row)),
+                int(round(half - placement.zoom * placement.center_col)),
+            )
+            if is_clipped(offset, (config.EXPORT_SOURCE_SIZE,) * 2):
                 clipped[recipe] += 1
-            img = Image.fromarray(paste_on_canvas(v, offset), mode="L")
+
+            if placement.zoom == 1.0 and not placement.rotation_deg:
+                canvas_arr = paste_on_canvas(v_native, offset)
+            else:
+                placed = place_on_canvas(
+                    image,
+                    placement.zoom,
+                    placement.rotation_deg,
+                    placement.center_row,
+                    placement.center_col,
+                )
+                canvas_arr = rescale(placed, row["p01"], row["p99"])
+
+            img = Image.fromarray(canvas_arr, mode="L")
             if annotate:
-                # ANNOTATE_COLOR is not grey, so annotation forces RGB
                 img = img.convert("RGB")
                 utc_naive = row["image_time"].astimezone(UTC).replace(tzinfo=None)
                 _annotate(
