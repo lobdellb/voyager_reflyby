@@ -30,6 +30,7 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-9 | Camera transitions pop Saturn's apparent size by 7.5x | Defect | **Fixed in turn 5** |
 | KI-10 | A silent no-op edit shipped a render that did not match its spec | Defect | **Fixed in turn 6** |
 | KI-11 | Second-moment ring-angle estimation is unreliable across most regimes | Limitation | Open (measurement tool) |
+| KI-12 | C3494104 is a valid faint ring frame that normalization destroys | Defect | Open — fix in the normalization turn |
 
 ---
 
@@ -457,3 +458,47 @@ roll, and de-rotated output then measured level at −1.3° ± 4.7°.
 without checking the elongation and the artifact content first. A ring-ellipse
 cross-correlation would be the right tool if a numeric estimate is ever needed —
 and is roughly the same machinery that image-based refinement (`KI-5`) will want.
+
+
+---
+
+## KI-12 — C3494104 is a valid faint ring frame that normalization destroys
+
+**Category:** Defect **Status:** Open — **must be handled by the normalization turn**
+**Found:** turn 7, hand review of `output/pathologicals/`
+
+`C3494104_GEOMED` renders as grey mush and was caught by the `p99 < 50` screen
+alongside genuinely broken frames — **but it is not broken**. It is a wide-angle
+frame taken 0.25 Mkm from Saturn, looking *down at the rings* from a ring opening
+angle of −30.7°, near closest approach. It is real, wanted imagery.
+
+Why the current normalizer wrecks it:
+
+| | |
+|---|---|
+| raw median / p99.9 / max | −3 / 18 / **150** DN |
+| stored `p01` / `p99` | −18 / **9** |
+| pixels above 50 DN | **0.003%** |
+| Saturn's predicted centre | (544, **5234**) — far off frame; radius 4087 px |
+
+The subject is faint *and* covers a tiny fraction of the frame, so a whole-frame
+99th percentile lands on **background**, not on the rings. The normalizer then
+stretches ~27 DN of noise across the full output range. The signal is genuinely
+there — it is just three orders of magnitude narrower than the percentile window
+being used.
+
+**This is the sharpest available test case for the normalization work.** A
+normalizer that handles this frame correctly is doing the right thing in
+general:
+
+- a fixed high percentile fails, because the subject occupies ~0.003% of pixels;
+- an area-driven percentile (option B in `turns/7/options.md`) also needs care,
+  since Saturn's *predicted* area is mostly off-frame here — the visible subject
+  is the rings, not the disc;
+- so it likely needs the ring geometry, not just the disc, to define where the
+  signal is.
+
+**Do not add this frame to the bad list.** It is kept deliberately. Three other
+frames caught by the same screen — `C3520520`, `C3520527`, `C3530003` — were also
+reviewed and are fine; the remaining twelve were confirmed broken and added to
+`data/inputs/saturn_bad_images.json` (119 → 131 entries).
