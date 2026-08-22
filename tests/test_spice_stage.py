@@ -99,7 +99,17 @@ def test_pointing_coverage_is_essentially_complete(cache_conn):
     with_pointing = cache_conn.execute(
         "SELECT COUNT(*) FROM spice_geometry WHERE has_pointing = 1"
     ).fetchone()[0]
-    assert rows == total, "every is_used image must get a row"
+    # Coverage, not equality: products flagged bad after the stage ran leave
+    # orphan rows behind, which are never selected and so are harmless.
+    missing = cache_conn.execute(
+        """
+        SELECT COUNT(*) FROM image_metadata m
+        WHERE m.is_used = 1
+          AND NOT EXISTS (SELECT 1 FROM spice_geometry g WHERE g.product_id = m.product_id)
+        """
+    ).fetchone()[0]
+    assert missing == 0, "every is_used image must get a row"
+    assert rows >= total
     assert with_pointing / total > 0.99
 
 

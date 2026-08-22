@@ -243,20 +243,59 @@ class TestDegradedPointingWindows:
             assert c0 + zoom * half == pytest.approx(1000, abs=0.5)
 
 
+class TestTiltTarget:
+    """Turn 8: hold a constant tilt per leg, rather than standing the pole up."""
+
+    INBOUND = datetime(1980, 9, 15, tzinfo=UTC)
+    OUTBOUND = datetime(1980, 12, 1, tzinfo=UTC)
+
+    def test_target_per_leg(self):
+        assert ss.tilt_target_for(self.INBOUND) == config.TILT_INBOUND_TARGET_PA_DEG
+        assert ss.tilt_target_for(self.OUTBOUND) == config.TILT_OUTBOUND_TARGET_PA_DEG
+
+    def test_boundary_is_closest_approach_and_start_inclusive_of_outbound(self):
+        b = config.TILT_SEGMENT_BOUNDARY
+        assert ss.tilt_target_for(b - timedelta(seconds=1)) == config.TILT_INBOUND_TARGET_PA_DEG
+        assert ss.tilt_target_for(b) == config.TILT_OUTBOUND_TARGET_PA_DEG
+
+    def test_the_two_targets_differ(self):
+        """Saturn is near-inverted on the way out; a single target would be wrong."""
+        d = abs(config.TILT_OUTBOUND_TARGET_PA_DEG - config.TILT_INBOUND_TARGET_PA_DEG)
+        assert d > 90
+
+
 class TestRotationFor:
-    def test_pole_already_up_needs_no_rotation(self):
-        assert ss.rotation_for(90.0, "saturn") == pytest.approx(0.0)
+    """Stated in terms of the OUTCOME -- where the pole ends up -- rather than
+    the arithmetic, so a sign error cannot pass."""
 
-    @pytest.mark.parametrize(("pa", "expected"), [(0.0, 90.0), (45.0, 45.0), (270.0, 180.0)])
-    def test_stands_the_pole_upright(self, pa, expected):
-        assert ss.rotation_for(pa, "saturn") == pytest.approx(expected)
+    INBOUND = datetime(1980, 9, 15, tzinfo=UTC)
+    OUTBOUND = datetime(1980, 12, 1, tzinfo=UTC)
 
-    def test_wraps_to_the_short_way_round(self):
-        """200 deg -> -110, not +250: never rotate more than half a turn."""
-        assert ss.rotation_for(200.0, "saturn") == pytest.approx(-110.0)
-        assert all(-180 < ss.rotation_for(pa, "saturn") <= 180 for pa in range(0, 360, 7))
+    @pytest.mark.parametrize("pole_pa", list(range(0, 360, 13)))
+    def test_pole_lands_on_its_legs_target(self, pole_pa):
+        for when in (self.INBOUND, self.OUTBOUND):
+            rot = ss.rotation_for(when, float(pole_pa), "saturn")
+            landed = (pole_pa + rot) % 360.0
+            target = ss.tilt_target_for(when) % 360.0
+            assert landed == pytest.approx(target, abs=1e-9), (when, pole_pa)
+
+    def test_a_frame_already_on_target_is_not_rotated(self):
+        assert ss.rotation_for(
+            self.INBOUND, config.TILT_INBOUND_TARGET_PA_DEG, "saturn"
+        ) == pytest.approx(0.0)
+
+    def test_the_tilt_is_preserved_not_flattened(self):
+        """Turn 7 stood the pole vertical; turn 8 must NOT."""
+        rot = ss.rotation_for(self.INBOUND, 40.0, "saturn")
+        assert (40.0 + rot) % 360 != pytest.approx(90.0)
+
+    def test_never_turns_more_than_half_a_turn(self):
+        assert all(
+            -180 < ss.rotation_for(self.INBOUND, float(pa), "saturn") <= 180
+            for pa in range(0, 360, 7)
+        )
 
     def test_untrusted_pointing_is_not_rotated(self):
         """Roll from a broken record would turn a slow drift into noise."""
-        assert ss.rotation_for(45.0, "source") == 0.0
-        assert ss.rotation_for(None, "saturn") == 0.0
+        assert ss.rotation_for(self.INBOUND, 45.0, "source") == 0.0
+        assert ss.rotation_for(self.INBOUND, None, "saturn") == 0.0

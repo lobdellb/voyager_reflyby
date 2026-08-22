@@ -234,15 +234,30 @@ def center_point(
     return saturn_row, saturn_col
 
 
-def rotation_for(pole_pos_angle_deg: float | None, centering: str) -> float:
-    """Rotation to apply so Saturn's pole stands upright, in degrees.
+def tilt_target_for(image_time: datetime) -> float:
+    """The pole position angle to hold, in degrees, for this epoch's leg.
+
+    Two constants rather than one: Saturn is close to inverted on the way out
+    (the targets are ~201 deg apart), because the spacecraft flew past and is
+    looking back.
+    """
+    if image_time < config.TILT_SEGMENT_BOUNDARY:
+        return config.TILT_INBOUND_TARGET_PA_DEG
+    return config.TILT_OUTBOUND_TARGET_PA_DEG
+
+
+def rotation_for(image_time: datetime, pole_pos_angle_deg: float | None, centering: str) -> float:
+    """Rotation that puts Saturn's pole on its leg's target angle, in degrees.
+
+    Holding a constant non-vertical target keeps the tilt -- which is wanted --
+    while still cancelling the frame-to-frame wobble, which is not. Wrapped to
+    (-180, 180] so no frame ever turns more than half a turn.
 
     Zero when the pointing is untrusted (`centering == "source"`, i.e. inside a
-    degraded-pointing window) or when there is no predicted angle: if the roll
-    comes from the same broken record as the position, rotating by it would
-    convert a slow drift into noise.
+    degraded-pointing window) or when there is no predicted angle: rotating by a
+    broken record would turn a slow drift into noise.
     """
     if pole_pos_angle_deg is None or centering == "source":
         return 0.0
-    delta = (config.SCALE_POLE_TARGET_PA_DEG - pole_pos_angle_deg) % 360.0
+    delta = (tilt_target_for(image_time) - pole_pos_angle_deg) % 360.0
     return delta - 360.0 if delta > 180.0 else delta

@@ -133,10 +133,18 @@ DEGRADED_POINTING_CAMERA = INSTRUMENT_WA
 # from the C-matrix's twist component, and predicted ring ellipses align with
 # the real rings across the full range of orientations. So it needs no
 # detection, only applying. Rotating each frame by
-#   rotation_deg = SCALE_POLE_TARGET_PA_DEG - pole_pos_angle_deg
-# stands the pole upright, which (rings being perpendicular to the pole) is the
-# same thing as levelling the rings. See turns/7/build.md.
-SCALE_POLE_TARGET_PA_DEG = 90.0  # 90 = pole up = rings level
+#   rotation_deg = tilt_target(t) - pole_pos_angle_deg
+# holds the pole at a fixed angle per leg -- see the TILT_* values below.
+# See turns/7/build.md and turns/8/build.md.
+# Turn 8: hold a constant TILT rather than standing the pole upright. Turn 7
+# targeted 90 deg (pole vertical), which removed the wobble but also removed a
+# tilt worth keeping. The target is now a per-leg constant, taken from the
+# opening frames of each leg where the pole angle is stable to <0.25 deg.
+# These are aesthetic dials -- change them freely, then
+#   inv mark-dirty saturn-centered-scaled && inv saturn-centered-scaled
+TILT_INBOUND_TARGET_PA_DEG = 47.5  # pole angle held before closest approach
+TILT_OUTBOUND_TARGET_PA_DEG = 248.5  # ... and after (Saturn is near-inverted)
+TILT_SEGMENT_BOUNDARY = CLOSEST_APPROACH
 EXPORT_SOURCE_SIZE = 1000
 EXPORT_CANVAS_SIZE = 2000
 EXPORT_FRAMERATE = 30

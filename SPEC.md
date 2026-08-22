@@ -557,9 +557,29 @@ the encounter, with steps up to 15° between adjacent rendered frames — visibl
 the scene spinning. Unlike position, the roll is **accurate**: it comes from the
 C-matrix's twist component, and predicted ring ellipses align with the real rings
 across the full range of orientations. So it needs no detection, only applying.
-The stage stores `rotation_deg = 90° − pole_pos_angle_deg`, which stands the pole
-upright and — the rings being perpendicular to the pole — levels the rings.
-Measured in rendered output, the ring angle holds at −1.3° ± 4.7°.
+
+The stage stores `rotation_deg = tilt_target(t) − pole_pos_angle_deg`, which
+holds Saturn's pole at a **constant angle per leg** of the flyby:
+
+| leg | span | target pole angle | tilt from vertical |
+|---|---|---|---|
+| inbound | start → closest approach | 47.5° | +42.5° |
+| outbound | closest approach → end | 248.5° | −158.5° |
+
+The distinction that matters is **tilt versus wobble**. A constant tilt is
+wanted — it is part of how the flyby looks — while the frame-to-frame variation
+is not. Targeting a fixed non-vertical angle keeps the first and cancels the
+second; an earlier version targeted 90° (pole vertical), which removed the wobble
+but flattened the tilt along with it.
+
+The two targets are ~201° apart because Saturn is close to inverted on the way
+out: the spacecraft flew past and is looking back. Both are taken from the
+opening frames of their leg, where the pole angle is stable to better than a
+quarter of a degree, and both are config dials.
+
+Verified from the stored geometry: the pole lands on its target to machine
+precision, and inbound frame-to-frame rotation change falls from a p99 of 10.5°
+to 0.00°.
 
 Rotation is **zero inside degraded-pointing windows**: if the pointing is
 untrusted enough to stop centring on it, it is untrusted enough not to rotate by

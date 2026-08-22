@@ -119,7 +119,9 @@ def compute_row(row, anchors: dict[str, float]) -> dict:
         "scaled_saturn_row": zoom * row["saturn_row"],
         "centering": scale_schedule.centering_for(row["image_time"]),
         "rotation_deg": scale_schedule.rotation_for(
-            row["pole_pos_angle_deg"], scale_schedule.centering_for(row["image_time"])
+            row["image_time"],
+            row["pole_pos_angle_deg"],
+            scale_schedule.centering_for(row["image_time"]),
         ),
         "center_row": center_row,
         "center_col": center_col,

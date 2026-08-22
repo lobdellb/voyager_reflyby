@@ -49,9 +49,17 @@ def selected(conn):
 
 
 def test_every_used_image_has_a_row(conn):
-    used = conn.execute("SELECT COUNT(*) FROM image_metadata WHERE is_used = 1").fetchone()[0]
-    rows = conn.execute("SELECT COUNT(*) FROM saturn_centered_scaled").fetchone()[0]
-    assert rows == used
+    """Coverage, not equality: flagging a product bad in QC leaves a harmless
+    orphan row behind until the stage is re-run, so extra rows are expected."""
+    missing = conn.execute(
+        """
+        SELECT COUNT(*) FROM image_metadata m
+        WHERE m.is_used = 1
+          AND NOT EXISTS (SELECT 1 FROM saturn_centered_scaled s
+                          WHERE s.product_id = m.product_id)
+        """
+    ).fetchone()[0]
+    assert missing == 0
 
 
 def test_all_four_regimes_are_populated(conn):
