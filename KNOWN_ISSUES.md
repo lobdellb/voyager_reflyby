@@ -31,6 +31,8 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-10 | A silent no-op edit shipped a render that did not match its spec | Defect | **Fixed in turn 6** |
 | KI-11 | Second-moment ring-angle estimation is unreliable across most regimes | Limitation | Open (measurement tool) |
 | KI-12 | C3494104 is a valid faint ring frame that normalization destroys | Defect | Open — fix in the normalization turn |
+| KI-13 | Passthrough frames interleave with placed ones; the scaled peak never renders | Compromise | Open |
+| KI-14 | The second camera cut trades resolution for framing over 785 frames | Compromise | Open (deliberate) |
 
 ---
 
@@ -502,3 +504,72 @@ general:
 frames caught by the same screen — `C3520520`, `C3520527`, `C3530003` — were also
 reviewed and are fine; the remaining twelve were confirmed broken and added to
 `data/inputs/saturn_bad_images.json` (119 → 131 entries).
+
+
+---
+
+## KI-13 — Passthrough frames interleave with placed ones; the scaled peak never renders
+
+**Category:** Compromise **Status:** Open **Found:** documenting `turns/9_missing`
+**Where:** `data/inputs/passthrough_images.json`,
+`src/voyager_flyby/stages/saturn_centered_scaled.py` (`passthrough_placement`)
+
+73 hand-listed wide-angle frames spanning **1980-11-12 10:04:34 →
+1980-11-14 03:47:47** render exactly as captured — no scale, no centring, no
+rotation — so their raw content can be judged. That much is deliberate, and is
+the diagnostic half of the closest-approach handling `turns/8/discussion.md`
+deferred. Three consequences are not:
+
+1. **The treatment alternates.** The span covers export frame indices 5,651 –
+   5,743 — 93 slots — but the list holds only 73 products, so **20 frames inside
+   it are still fully placed**: centred, magnified ~1.8× and tilted. Adjacent
+   frames therefore switch between two completely different treatments. The
+   window was curated as a *list of products*; `turns/8/discussion.md` had
+   already defined it as a *time range*, which would not have left holes.
+2. **Both edges jump**, as that discussion predicted: 3,903 px displayed
+   entering against 2,189 px raw, and 1,145 px raw against 1,548 px displayed
+   leaving. The 5-frame dwell that was meant to make this read as deliberate is
+   not built.
+3. **The peak is never rendered scaled.** Saturn's scheduled displayed diameter
+   at closest approach is ~11,345 px; every frame near it is passthrough, so the
+   largest that reaches the video is 5,168 px. Displayed size is still monotonic
+   on the placed frames (5,667/5,667 approach, 3,781/3,781 departure) but now
+   climbs to a gap rather than a peak.
+
+Passthrough frames are also **not centred**, so Saturn's predicted centre sits a
+median 1,042 px (max 5,470 px) from the frame centre — many render largely
+black. That is exactly what makes them useful for judging, and exactly what
+makes them wrong to ship.
+
+**Closes when** the closest-approach window is decided: keep the raw frames with
+the dwell, discard them, or place them like everything else. Defining the window
+by time rather than by product id closes (1) on its own.
+
+
+---
+
+## KI-14 — The second camera cut trades resolution for framing over 785 frames
+
+**Category:** Compromise **Status:** Open (deliberate) **Found:** documenting `turns/9_missing`
+**Where:** `src/voyager_flyby/config.py` (`CAMERA_SWITCH_END`)
+
+`CAMERA_SWITCH_END` moved from 1980-11-25 to **1980-12-01 21:00**, which also
+moves the scale schedule's cut-2 anchor since `SCALE_REGIME_C_END` is defined as
+the same constant. At the new cut Saturn is 0.273° across against the
+narrow-angle field of 0.4496° (61%), where at Nov 25 it was 0.400° (89%) — so
+the first narrow-angle frames of the departure now have real margin instead of
+being nearly edge to edge, and the transition lands at video 04:15.
+
+The cost: **785 wide-angle frames** over Nov 25 → the cut are used where
+narrow-angle frames of the same span exist in the archive, magnified a mean
+4.62× and up to 4.95× — roughly 20–22% of native resolution.
+
+Stretching regime C also lowers σ throughout it, so wide-angle frames *before*
+Nov 25 are slightly **less** enlarged than they were. The softness did not get
+worse; it moved later and covers more frames.
+
+σ continuity is unaffected — re-verified against the new anchors at Δσ =
+0.00e+00 at both cuts and 4.34e-19 at closest approach — because displayed
+diameter is θ/σ and σ carries no camera term (`KI-9`).
+
+Related: `KI-9`'s residual, which is the same trade at the other cut.

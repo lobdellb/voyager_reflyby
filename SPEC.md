@@ -152,6 +152,9 @@ Rules:
   as `datetime.datetime`.
 - Pickled numpy arrays: `data/cache/images/{product_id}.pkl` (pickle protocol 5,
   `numpy.ndarray[float32]` of shape `(1000, 1000)`).
+- Hand-curated inputs, checked in: `data/inputs/saturn_bad_images.json` (131
+  `product_id`s excluded by QC) and `data/inputs/passthrough_images.json` (73
+  rendered untouched — see *Scale continuity*).
 - Raw external responses: `data/external/opus/{product_id}.json`,
   `data/external/horizons/state.txt`.
 - NAIF SPICE kernels: `data/external/spice/*.{bc,bsp,tsc,ti,tls,tpc}` (~40 MB),
@@ -183,9 +186,12 @@ src/voyager_flyby/
 │   ├── horizons.py
 │   ├── normalize.py
 │   ├── cog.py
-│   └── spice.py
+│   ├── spice.py
+│   └── saturn_centered_scaled.py
 ├── spice_geom.py       # pure geometry maths (numpy only, kernel-free)
-├── export.py           # untracked "basic" export
+├── scale_schedule.py   # scale/centre/rotation maths + the passthrough list
+│                       #   (numpy only, no DB, Pillow or SPICE)
+├── export.py           # untracked export recipes and rendering
 └── io/
     ├── pvl.py
     └── vicar.py
@@ -549,9 +555,16 @@ Three anchors, all derived from the single dial `SCALE_Z_NA_CUT = 0.66`:
 exactly when Saturn grows faster than `σ` coarsens. Interpolating on time lets
 Saturn shrink while the spacecraft is closing.
 
-Measured over the 9,802 export frames: `σ` continuous at every boundary to
-machine precision, displayed diameter monotonic on 5,973/5,973 approach steps
-and 3,827/3,827 departure steps, spanning 143 → 11,345 px.
+Measured over the 9,450 scheduled frames in the current 9,523-frame export:
+`σ` continuous at every boundary to machine precision (Δσ = 0.00e+00 at both
+cuts, 4.34e-19 at closest approach), displayed diameter monotonic on 5,667/5,667
+approach steps and 3,781/3,781 departure steps, spanning 143 → 5,168 px. The
+scheduled peak of ~11,345 px at closest approach is never rendered, because the
+frames around it are passthrough (below, and `KI-13`).
+
+The second cutover is `CAMERA_SWITCH_END = 1980-12-01 21:00`, where Saturn is
+0.273° across against the narrow-angle field of 0.4496°. It lands at export
+frame 7,661 — video 04:15 at 30 fps.
 
 **Costs, stated so they are choices.** The approach is compressed — `θ` grows
 6.9× but displayed size only 4.6×. The wide-angle period is soft, bottoming at
@@ -613,10 +626,27 @@ Rotation is **zero inside degraded-pointing windows**: if the pointing is
 untrusted enough to stop centring on it, it is untrusted enough not to rotate by
 it, and rotating by a broken record would turn a slow drift into noise.
 
+**Passthrough frames.** A product listed in `PASSTHROUGH_IMAGES_JSON`
+(`data/inputs/passthrough_images.json`, hand-curated alongside the bad list) is
+given an **identity placement** — zoom 1.0, frame centre at the canvas centre,
+rotation 0 — and tagged `centering = 'passthrough'`. It renders exactly as
+captured. `regime` and `theta_deg` are still filled in, so the row stays
+queryable; every other scheduled quantity is the `fallback_row()` identity.
+
+The list is a judgement aid, not a correction: rendering a questionable frame
+untouched is how you tell a mis-pointed frame from an empty one before deciding
+whether to discard it. It currently holds **73 wide-angle frames spanning
+1980-11-12 10:04:34 → 1980-11-14 03:47:47**, straddling closest approach.
+They are not contiguous in the export — see `KI-13`.
+
+`centering` therefore takes three values: `saturn` (13,868 rows), `source`
+(512, inside degraded-pointing windows) and `passthrough` (73).
+
 **What lands at the canvas centre** is stored explicitly as `center_row` /
 `center_col` — Saturn's predicted position normally, the frame centre inside a
-window. Everything downstream (paste offset, crop window, the export's resample)
-reads that one point and needs no centring-mode branch.
+degraded window or for a passthrough frame. Everything downstream (paste offset,
+crop window, the export's resample) reads that one point and needs no
+centring-mode branch.
 
 Rows are written for **every** `is_used` image, including those the export's
 camera selection will not use — `σ` has no camera term, so `z` is well
@@ -630,7 +660,8 @@ Pillow or SPICE), so it unit-tests without fixtures.
 
 ### Export & compilation
 
-**`inv export [--name basic|saturn_centered] [--annotate] [--compare] [--limit N]`**
+**`inv export [--name RECIPE] [--annotate] [--compare] [--limit N]
+[--since D] [--until D] [--filter NAME]`**
 
 Not tracked in the DB. Not resumable. Overwrite-safe by output-path timestamping.
 
@@ -644,7 +675,11 @@ recipes meaningful.
 | `basic` | source-centered; every frame lands at the same canvas coordinates |
 | `saturn_centered` | pasted so the SPICE-predicted Saturn centre lands at the canvas centre: offset `(canvas/2 − saturn_row, canvas/2 − saturn_col)`, rounded to int |
 | `saturn_centered_scaled` | as above, **and** resampled by the `saturn_centered_scaled` stage's `zoom` so apparent size is continuous across the camera transitions. Inside a degraded-pointing window it selects wide angle and places source-centred |
-| `saturn_stabilized` | as above, **and** de-rotated so Saturn's pole stands upright and the rings run level |
+| `saturn_stabilized` | as above, **and** rotated by the stage's `rotation_deg`, which holds Saturn's pole at its leg's constant target angle (47.5° inbound, 248.5° outbound) so the tilt is fixed and the wobble is gone |
+
+A frame the stage tagged `centering = 'passthrough'` carries zoom 1 and rotation
+0, so under the scaled and stabilized recipes it renders exactly as captured —
+no branch in the renderer, it simply takes the fast paste path.
 
 `saturn_centered` **clips at the canvas edges**. Large shifts near closest
 approach push the source partly or wholly off-canvas (~3.9% of frames); the
@@ -687,12 +722,23 @@ to `BICUBIC` if limb ringing is objectionable.
 `--compare` renders `basic` and `saturn_centered` over one identical frame list,
 loading each source pickle once (~40% faster than two runs, and structurally
 unable to desynchronize the two videos). `--limit N` truncates the frame list
-for a quick look, as do `--since` / `--until` (`YYYY-MM-DD`). None of these
-flags reshape a pipeline, so all are consistent with the intent of the *named
-recipes only* rule below: a new export **shape** still means a new named recipe.
+for a quick look, as do `--since` / `--until` (`YYYY-MM-DD`). `--filter NAME`
+keeps only one spectral filter (`BLUE`, `GREEN`, `VIOLET`, `CLEAR`, `ORANGE`,
+`UV`, `CH4_JS`, `CH4_U`, `SODIUM`) and appends the lower-cased name to the
+output directory, so each filter renders into its own run: one video per filter,
+free of the brightness/colour flicker the mixed-filter render has. The filters
+partition the export set exactly — 1,749 BLUE, 1,688 GREEN, 1,682 VIOLET, 1,605
+CLEAR, 1,303 ORANGE, 1,233 UV, 221 CH4_JS, 21 SODIUM, 21 CH4_U. A single-filter
+render covers the same four months with ~5× fewer frames, so it plays coarser
+in time and its gaps are uneven.
 
-Measured cost, 9,802 frames: ~16 min and 3.4 GB for one recipe, ~27 min and
-6.9 GB for `--compare`. The run prints a rate and ETA every 200 frames and a
+None of these flags reshape a pipeline, so all are consistent with the intent of
+the *named recipes only* rule below: a new export **shape** still means a new
+named recipe.
+
+Measured cost, ~9,800 frames: ~16 min and 3.4 GB for one recipe, ~27 min and
+6.9 GB for `--compare`. The current full frame list is 9,523 (6,371 narrow
+angle, 3,152 wide angle). The run prints a rate and ETA every 200 frames and a
 summary of elapsed time, fallbacks, clipped frames and output size.
 
 ffmpeg is resolved from `PATH`, falling back to a pip-provided static build
@@ -711,6 +757,8 @@ output/export_compare_{yyyyMMdd_hhmmss}/       # --compare
 ├── images_saturn_centered/
 ├── video_basic.mp4
 └── video_saturn_centered.mp4
+
+output/export_{recipe}_{filter}_{yyyyMMdd_hhmmss}/   # --filter, e.g. ..._blue_...
 ```
 
 `{yyyyMMdd_hhmmss}` is the wall-clock UTC instant `inv export` was invoked.
@@ -726,8 +774,8 @@ Frame numbers are zero-padded to 5 digits, starting at `00000`.
     - Otherwise: keep rows where `instrument_name = INSTRUMENT_NA`.
     - Any row whose `instrument_name` is neither: log a warning and skip.
 3. Order by `(image_time ASC, product_id ASC)`.
-4. All `filter_name` values pass through untouched. Expect visible
-   brightness/colour flicker.
+4. All `filter_name` values pass through untouched unless `--filter NAME` is
+   given. In the mixed default, expect visible brightness/colour flicker.
 5. For each surviving row (index `i` starting at 0):
     - Load pickle → `image` (float32, 1000×1000). Loaded **once**, then reused by
       every recipe in the run.
@@ -737,13 +785,15 @@ Frame numbers are zero-padded to 5 digits, starting at `00000`.
     - If `--annotate`: draw at `ANNOTATE_POS_XY` in `ANNOTATE_COLOR` using
       `ANNOTATE_FONT_NAME` at `ANNOTATE_FONT_SIZE`, three lines:
       `frame {i:05d}`, `time  {image_time.isoformat()}Z`, `pid   {product_id}`.
-    - Save `images/image_{i:05d}.png` (Pillow, RGB mode).
+    - Save `images/image_{i:05d}.png` (Pillow, mode `L`; promoted to RGB only
+      by `--annotate`).
 6. Stitch: `ffmpeg -y -framerate {EXPORT_FRAMERATE} -i images/image_%05d.png
    {EXPORT_FFMPEG_ARGS} video.mp4`.
 
 **Named recipes only.** No `--through-stage` flag; adding a new export shape means
-adding a new named recipe. `--annotate`, `--compare` and `--limit` are not export
-shapes — they annotate, run two existing recipes, and truncate respectively.
+adding a new named recipe. `--annotate`, `--compare`, `--limit` and `--filter`
+are not export shapes — they annotate, run two existing recipes, and narrow the
+frame list respectively.
 
 
 ## Diagnostic notebooks
@@ -814,9 +864,10 @@ launched via `inv notebook-<stage>`.
 Each task declares and runs its dependencies.
 
 - `inv ingest`, `inv qc`, `inv opus`, `inv horizons`, `inv normalize`, `inv cog`,
-  `inv spice`
+  `inv spice`, `inv saturn-centered-scaled`
 - `inv run-all` — run everything through `cog` in dependency order.
-- `inv export --name basic [--annotate]` — run the untracked export.
+- `inv export [--name RECIPE] [--annotate] [--compare] [--limit N] [--since D]
+  [--until D] [--filter NAME]` — run the untracked export.
 - `inv mark-dirty <stage> [--product <pid>] [--cascade]` — dirty control.
 - `inv status` — per-stage counts of done vs pending, plus the SPICE pointing
   coverage breakdown once `spice_geometry` exists.
@@ -830,11 +881,16 @@ Each task declares and runs its dependencies.
 Called out so we don't drift back into them by accident:
 
 - Hough circle detection for Saturn's disc.
-- Frame-to-frame registration or Saturn-tracked centering (export is
-  source-centered only).
-- Colour / multi-filter stacking; all filters are treated identically.
+- **Image-based** registration or refinement. Centring tracks Saturn, but from
+  the SPICE *prediction* only — no frame-to-frame registration and nothing
+  measured off the pixels (`KI-5`).
+- Colour / multi-filter stacking. Filters are still processed identically; the
+  export's `--filter` selects one, it does not combine them.
 - A derived `cog_confidence` scalar (raw diagnostics only).
-- Manual per-frame intervention near closest approach.
+- Per-frame *retouching*. The two hand-curated lists — `saturn_bad_images.json`
+  and `passthrough_images.json` — are the only per-frame intervention: a frame
+  is excluded, passed through untouched, or placed by the schedule. Nothing is
+  adjusted by hand.
 - Cross-stage or intra-stage parallelism.
 - Ad-hoc export flags (`--through-stage` etc.); each named recipe is a fixed
   pipeline.
@@ -849,12 +905,14 @@ IDs that turn briefs cite when they fix something. Kept out of this file so that
 `SPEC.md` stays purely a description of current behaviour, and so issue status
 has one home rather than two.
 
-Currently open and relevant to anyone reading this spec: `KI-1` (OPUS
-`phase_angle_deg` is a footprint minimum), `KI-2` (`horizons_state.time` is TDB
-stored as UTC), `KI-3` (Horizons is barycenter- not body-centre-relative), `KI-4`
-(OPUS geometry covers 56% of used images, no December), `KI-5` (reconstructed
-pointing carries ~40 px of SEDR error), `KI-6` (CoG diagnostics not comparable
-across the dataset).
+Currently open and relevant to anyone reading this spec: `KI-2`
+(`horizons_state.time` is TDB stored as UTC), `KI-3` (Horizons is barycenter-
+not body-centre-relative), `KI-5` (reconstructed pointing carries ~40 px of SEDR
+error), `KI-6` (CoG diagnostics not comparable across the dataset), `KI-11`
+(second-moment ring-angle measurement is unreliable), `KI-12` (`C3494104` is a
+valid faint ring frame the normalizer destroys), `KI-13` (passthrough frames
+interleave with placed ones and the scaled peak never renders), `KI-14` (the
+second camera cut trades resolution for framing over 785 frames).
 
 One factual constraint worth stating here rather than as an issue: **the PDS
 archives contain no camera pointing.** `INDEX.TAB` / `CUMINDEX.TAB` carry only
