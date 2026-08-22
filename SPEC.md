@@ -46,6 +46,34 @@ The raw image set has the following issues which need to be overcome:
 The same kit is intended to work on other planetary datasets later.
 
 
+## Aesthetic decisions
+
+This project is for **art and inspiration, not science**. Where fidelity and
+beauty conflict, beauty wins — but deliberately, and recorded here so the
+choices are not mistaken for bugs or silently reversed.
+
+- **Tilt is wanted; wobble is not.** Saturn's roll about the camera axis is held
+  at a constant non-vertical angle per leg (47.5° inbound, 248.5° outbound)
+  rather than stood upright. The constant tilt is part of how the flyby looks;
+  only the frame-to-frame variation is removed.
+- **Moving black margins are wanted.** Centring makes the source frame translate
+  within the canvas and de-rotation makes it spin, so the borders swing. This is
+  liked, and is why the canvas is not cropped to an always-covered region.
+- **The plainest version first, every time.** Hard lock before smoothing; no
+  cross-fades, no blending, no derived confidence scalars until the unadorned
+  version has been watched and judged. Centring, scaling and de-rotation each
+  shipped unsmoothed for this reason.
+- **A little residual motion reads as real footage** from a real machine; a
+  perfect lock reads as CGI. There is no obligation to remove something the
+  instrument actually did.
+- **Compression of the approach is accepted** in exchange for continuity: over
+  the inbound leg Saturn's true angular size grows 6.9× but its displayed size
+  only 4.6×, because the scale schedule trades that against eliminating a 7.5×
+  pop at the camera transitions.
+- **All data sources stay available and documented** rather than being deleted
+  when superseded. `horizons` remains despite `spice` superseding it for
+  image-related work, because it is a genuinely independent trajectory solution.
+
 ## Architecture
 
 Guiding principles:

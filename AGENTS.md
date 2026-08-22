@@ -36,6 +36,24 @@ dirty. No cross-stage parallelism.
 - `inv lint` and `inv test` run the same checks pre-commit does, on demand.
 - **Never commit.** The user does all committing.
 
+Environment traps that have already cost time:
+
+- **ffmpeg** is resolved from `PATH`, falling back to a pip-provided
+  `imageio_ffmpeg` build. If neither exists the render still completes and the
+  PNGs are kept — only the encode fails.
+- **`pgrep -f "inv export"` matches its own command line**, so a wait loop built
+  on it never terminates. Poll a file count, or match on a PID.
+- **`tar ... | head -n` kills tar with SIGPIPE** and will silently truncate a
+  multi-archive extraction loop after the first archive.
+- **Background `nohup` jobs outlive the task that launched them.** A "task
+  completed" notification usually means the *launcher* returned, not that the
+  work finished. Check the artifact, not the notification.
+- **A schema change means dropping the table and re-running** (no migrations).
+  Stages that only change a value need `inv mark-dirty <stage>` instead.
+- **Flagging a product bad in QC leaves orphan rows** in downstream stage tables.
+  They are never selected, so they are harmless — but queries that assert
+  `rows == is_used` will fail. Assert coverage, not equality.
+
 
 # File layout
 

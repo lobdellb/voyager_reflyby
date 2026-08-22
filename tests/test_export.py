@@ -58,7 +58,7 @@ def test_select_camera_windows():
     na, wa = config.INSTRUMENT_NA, config.INSTRUMENT_WA
     before = datetime(1980, 10, 15, tzinfo=UTC)
     inside = datetime(1980, 11, 12, tzinfo=UTC)
-    after = datetime(1980, 12, 1, tzinfo=UTC)
+    after = datetime(1980, 12, 10, tzinfo=UTC)  # after CAMERA_SWITCH_END
     assert select_camera(before, na) and not select_camera(before, wa)
     assert select_camera(inside, wa) and not select_camera(inside, na)
     assert select_camera(after, na) and not select_camera(after, wa)

@@ -97,6 +97,9 @@ def theta_anchors(times: np.ndarray, theta: np.ndarray) -> dict[str, float]:
 
 def compute_row(row, anchors: dict[str, float]) -> dict:
     """The full scaling record for one image."""
+    if scale_schedule.is_passthrough(row["product_id"]):
+        # Rendered exactly as captured, so its raw content can be judged.
+        return passthrough_placement(row)
     regime = scale_schedule.regime_for(row["image_time"])
     theta = 2.0 * row["saturn_eq_radius_px"] * row["plate_scale_deg_px"]
     sigma = scale_schedule.output_scale(theta, regime, anchors)
@@ -129,6 +132,16 @@ def compute_row(row, anchors: dict[str, float]) -> dict:
         "paste_row": paste_row,
         "crop_window_px": max(r_hi - r_lo, c_hi - c_lo),
     }
+
+
+def passthrough_placement(row) -> dict:
+    """Identity placement: unit zoom, frame-centred, unrotated."""
+    fields = fallback_row()
+    fields["centering"] = "passthrough"
+    fields["regime"] = scale_schedule.regime_for(row["image_time"])
+    if row["saturn_eq_radius_px"] is not None:
+        fields["theta_deg"] = 2.0 * row["saturn_eq_radius_px"] * row["plate_scale_deg_px"]
+    return fields
 
 
 def fallback_row() -> dict:
@@ -260,7 +273,7 @@ def summary(conn: sqlite3.Connection) -> str:
         "SUM(rotation_deg = 0) FROM saturn_centered_scaled"
     ).fetchone()
     lines.append(f"[scaled] rotation: {r[0]:.1f} .. {r[1]:.1f} deg, {r[2]} row(s) unrotated")
-    for mode in ("saturn", "source"):
+    for mode in ("saturn", "source", "passthrough"):
         n = conn.execute(
             "SELECT COUNT(*) FROM saturn_centered_scaled WHERE centering = ?", (mode,)
         ).fetchone()[0]

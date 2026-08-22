@@ -27,6 +27,8 @@ Deliberately free of sqlite, Pillow and spiceypy so it unit-tests with no
 fixtures and runs inside pre-commit.
 """
 
+import functools
+import json
 import math
 from datetime import datetime
 
@@ -261,3 +263,22 @@ def rotation_for(image_time: datetime, pole_pos_angle_deg: float | None, centeri
         return 0.0
     delta = (tilt_target_for(image_time) - pole_pos_angle_deg) % 360.0
     return delta - 360.0 if delta > 180.0 else delta
+
+
+@functools.cache
+def passthrough_products() -> frozenset[str]:
+    """Products rendered exactly as captured -- no scale, centring or rotation.
+
+    Hand-curated, alongside the bad list. These are frames whose raw content is
+    in question (often black or nearly so near closest approach); rendering them
+    untouched is how you tell a mis-pointed frame from an empty one, before
+    deciding whether to discard it. Cached because it is consulted per frame.
+    """
+    path = config.PASSTHROUGH_IMAGES_JSON
+    if not path.exists():
+        return frozenset()
+    return frozenset(x.replace(".IMG", "") for x in json.loads(path.read_text()))
+
+
+def is_passthrough(product_id: str) -> bool:
+    return product_id in passthrough_products()

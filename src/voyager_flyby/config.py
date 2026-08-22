@@ -18,6 +18,9 @@ IMAGES_DIR = REPO_ROOT / "data/cache/images"
 EXTERNAL_DIR = REPO_ROOT / "data/external"
 SOURCE_FILES_DIR = REPO_ROOT / "source_files"
 SATURN_BAD_IMAGES_JSON = REPO_ROOT / "data/inputs/saturn_bad_images.json"
+# Frames rendered untouched -- no scale, no centring, no rotation -- so their
+# raw content can be judged before deciding whether to discard them.
+PASSTHROUGH_IMAGES_JSON = REPO_ROOT / "data/inputs/passthrough_images.json"
 
 # Instrument identifiers (PVL INSTRUMENT_NAME values)
 INSTRUMENT_NA = "IMAGING SCIENCE SUBSYSTEM - NARROW ANGLE"
@@ -85,7 +88,7 @@ CLOSEST_APPROACH = datetime(1980, 11, 12, 23, 46, tzinfo=UTC)
 
 # Export
 CAMERA_SWITCH_START = datetime(1980, 11, 1, tzinfo=UTC)
-CAMERA_SWITCH_END = datetime(1980, 11, 25, tzinfo=UTC)
+CAMERA_SWITCH_END = datetime(1980, 12, 1, 21, tzinfo=UTC)  # WA->NA; lands at video 04:15
 
 # Scale continuity (turn 5). The two cameras' plate scales differ by
 # R = s_WA / s_NA = 7.4956, so a hard camera switch pops Saturn's apparent size

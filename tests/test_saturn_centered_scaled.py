@@ -35,13 +35,20 @@ def conn():
 
 @pytest.fixture(scope="module")
 def selected(conn):
-    """The frames the export actually renders: regime's camera only, time-ordered."""
+    """The frames the export actually renders.
+
+    Filters on is_used because flagging a product bad leaves an orphan row with
+    values from an earlier schedule; and excludes passthrough frames, which are
+    deliberately off the schedule entirely.
+    """
     return conn.execute(
         """
         SELECT s.*, m.image_time, m.instrument_name
         FROM saturn_centered_scaled s JOIN image_metadata m USING (product_id)
-        WHERE (s.regime IN ('A','D') AND m.instrument_name = ?)
-           OR (s.regime IN ('B','C') AND m.instrument_name = ?)
+        WHERE ((s.regime IN ('A','D') AND m.instrument_name = ?)
+            OR (s.regime IN ('B','C') AND m.instrument_name = ?))
+          AND s.centering != 'passthrough'
+          AND m.is_used = 1
         ORDER BY m.image_time
         """,
         (config.INSTRUMENT_NA, config.INSTRUMENT_WA),
@@ -151,9 +158,12 @@ def test_crop_window_shrinks_as_zoom_grows(conn):
 
 
 def test_displayed_diameter_spans_the_expected_range(selected):
-    d = [r["displayed_diameter_px"] for r in selected]
+    d = [r["displayed_diameter_px"] for r in selected if r["displayed_diameter_px"] is not None]
     assert min(d) == pytest.approx(143, abs=20)
-    assert max(d) > 10000  # Saturn overflows the canvas near closest approach
+    # Saturn overflows the canvas near closest approach. The ceiling depends on
+    # which frames are on the schedule: the largest are now passthrough, and so
+    # excluded, which is why this is 5k rather than the 11k it was before.
+    assert max(d) > 4000
 
 
 class TestDegradedPointingWindow:
@@ -197,7 +207,7 @@ class TestDegradedPointingWindow:
             modes.add(r["centering"])
             assert r["paste_row"] + r["zoom"] * r["center_row"] == pytest.approx(half, abs=1.0)
             assert r["paste_col"] + r["zoom"] * r["center_col"] == pytest.approx(half, abs=1.0)
-        assert modes == {"saturn", "source"}
+        assert modes == {"saturn", "source", "passthrough"}
 
     def test_the_window_selects_wide_angle_only(self, conn):
         from voyager_flyby.export import select_camera
