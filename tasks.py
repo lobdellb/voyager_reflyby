@@ -81,25 +81,17 @@ def run_all(c):
 
 
 @task
-def export(
-    c,
-    name="basic",
-    annotate=False,
-    compare=False,
-    limit=None,
-    since=None,
-    until=None,
-    filter=None,
-):
+def export(c, name="basic", annotate=False, compare=False, limit=None, since=None, until=None):
     """Run the untracked export: PNG frames + video.
 
     Recipes: basic (source-centered), saturn_centered (Saturn pinned to the
     canvas centre), saturn_centered_scaled (also rescaled so apparent size is
-    continuous across the camera transitions). --compare renders two recipes
-    over one identical frame list; --limit N, --since and --until (YYYY-MM-DD)
-    narrow the frame list for a quick look. --filter NAME renders only one
-    spectral filter (BLUE, GREEN, VIOLET, ORANGE, UV, CLEAR, ...), into its own
-    output directory.
+    continuous across the camera transitions), saturn_stabilized (also rotated
+    to hold Saturn's tilt constant). --compare renders two recipes over one
+    identical frame list; --limit N, --since and --until (YYYY-MM-DD) narrow the
+    frame list for a quick look.
+
+    Frames whose filter is in config.EXPORT_EXCLUDED_FILTERS never appear.
     """
     from voyager_flyby.export import run_export
 
@@ -110,7 +102,6 @@ def export(
         limit=int(limit) if limit is not None else None,
         since=since,
         until=until,
-        filter_name=filter,
     )
 
 

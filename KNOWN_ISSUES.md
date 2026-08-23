@@ -33,6 +33,7 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-12 | C3494104 is a valid faint ring frame that normalization destroys | Defect | Open — fix in the normalization turn |
 | KI-13 | Passthrough frames interleave with placed ones; the scaled peak never renders | Compromise | Open |
 | KI-14 | The second camera cut trades resolution for framing over 785 frames | Compromise | Open (deliberate) |
+| KI-15 | Excluding the rare filters thins the wide-angle cadence | Compromise | Open (deliberate) |
 
 ---
 
@@ -520,12 +521,14 @@ rotation — so their raw content can be judged. That much is deliberate, and is
 the diagnostic half of the closest-approach handling `turns/8/discussion.md`
 deferred. Three consequences are not:
 
-1. **The treatment alternates.** The span covers export frame indices 5,651 –
-   5,743 — 93 slots — but the list holds only 73 products, so **20 frames inside
+1. **The treatment alternates.** The span covers export frame indices 5,407 –
+   5,492 — 86 slots — but only 68 of them are passthrough, so **18 frames inside
    it are still fully placed**: centred, magnified ~1.8× and tilted. Adjacent
    frames therefore switch between two completely different treatments. The
    window was curated as a *list of products*; `turns/8/discussion.md` had
    already defined it as a *time range*, which would not have left holes.
+   (Turn 10 dropped the CH4_JS filter from the export, so five of the 73 listed
+   products no longer render at all; the list itself is unchanged.)
 2. **Both edges jump**, as that discussion predicted: 3,903 px displayed
    entering against 2,189 px raw, and 1,145 px raw against 1,548 px displayed
    leaving. The 5-frame dwell that was meant to make this read as deliberate is
@@ -573,3 +576,41 @@ worse; it moved later and covers more frames.
 diameter is θ/σ and σ carries no camera term (`KI-9`).
 
 Related: `KI-9`'s residual, which is the same trade at the other cut.
+
+
+---
+
+## KI-15 — Excluding the rare filters thins the wide-angle cadence
+
+**Category:** Compromise **Status:** Open (deliberate) **Found:** turn 10
+**Where:** `src/voyager_flyby/config.py` (`EXPORT_EXCLUDED_FILTERS`)
+
+Turn 10 drops SODIUM, CH4_U and CH4_JS from every export recipe: 263 frames,
+all wide-angle, spanning 1980-10-29 → 1980-11-16. The export goes from 9,523
+frames to 9,260.
+
+It costs cadence, not continuity. Measured across the sequence before and after:
+
+| | before | after |
+|---|---|---|
+| median frame-to-frame gap | 5.6 min | 5.6 min |
+| p90 | 24.0 min | **39.2 min** |
+| p99 | 116.8 min | 116.8 min |
+| max | 4,277.6 min | 4,277.6 min |
+| five largest gaps | — | unchanged |
+
+No new hole competes with the holes the dataset already has, but the wide-angle
+stretch thins out. The largest gap the exclusion widens is **7.7 hours** on
+1980-11-07 00:06 → 07:45, where CH4_JS frames had been the only coverage.
+
+**Almost all of the cost is CH4_JS** — 221 of the 263 frames. The two 21-frame
+campaign filters cost nothing measurable, because their frames alternate ten
+minutes apart inside a stretch that has other coverage. **Re-including CH4_JS
+alone is a one-tuple edit**, which is why this lives in config rather than in
+code.
+
+Interacts with `KI-13`: five of the 73 passthrough products are CH4_JS, so 68
+now render.
+
+The real fix for uneven cadence is temporal re-spacing, which is its own piece
+of work (`where_to_go_next.md`) and would subsume this.

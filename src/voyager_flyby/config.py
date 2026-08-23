@@ -88,7 +88,17 @@ CLOSEST_APPROACH = datetime(1980, 11, 12, 23, 46, tzinfo=UTC)
 
 # Export
 CAMERA_SWITCH_START = datetime(1980, 11, 1, tzinfo=UTC)
-CAMERA_SWITCH_END = datetime(1980, 12, 1, 21, tzinfo=UTC)  # WA->NA; lands at video 04:15
+CAMERA_SWITCH_END = datetime(1980, 12, 1, 21, tzinfo=UTC)  # WA->NA; lands at video 04:07
+
+# Filters excluded from every export recipe (turn 10). Wide-angle-only
+# oddities: a designed methane/sodium photometry campaign plus CH4_JS riding
+# inside routine colour sequences (turns/8/rare_filters.md). Narrow passbands
+# and long exposures make brightness steps the normalizer cannot reconcile with
+# their neighbours. Excluded here rather than in QC because which filters make a
+# nice video is an export choice, not a data-quality one -- the rows stay
+# is_used and every stage still computes them. Costs cadence, not continuity;
+# re-including CH4_JS alone is a one-tuple edit. See KI-15.
+EXPORT_EXCLUDED_FILTERS = ("SODIUM", "CH4_U", "CH4_JS")
 
 # Scale continuity (turn 5). The two cameras' plate scales differ by
 # R = s_WA / s_NA = 7.4956, so a hard camera switch pops Saturn's apparent size

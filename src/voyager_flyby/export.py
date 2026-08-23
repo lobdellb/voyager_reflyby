@@ -345,14 +345,16 @@ def select_frames(
     limit: int | None = None,
     since: str | None = None,
     until: str | None = None,
-    filter_name: str | None = None,
 ) -> list[sqlite3.Row]:
-    """The export frame list: used images, camera-filtered, time-ordered.
+    """The export frame list: used images, camera- and filter-filtered, time-ordered.
 
     Built once and shared by every recipe in a run -- a comparison is only
     honest if both videos cover exactly the same frames. The join to
     spice_geometry is a LEFT join (and is skipped entirely when the table does
     not exist) so a missing geometry row never silently drops a frame.
+
+    Frames whose filter is in config.EXPORT_EXCLUDED_FILTERS are dropped here
+    rather than upstream: they stay is_used and keep their stage rows.
     """
     tables = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     joins, columns = (
@@ -394,7 +396,8 @@ def select_frames(
                 f"{row['instrument_name']!r}; skipping"
             )
             continue
-        if filter_name and row["filter_name"] != filter_name:
+        # An unknown (NULL) filter is kept: "unknown" must not mean "drop".
+        if row["filter_name"] in config.EXPORT_EXCLUDED_FILTERS:
             continue
         if since and row["image_time"].strftime("%Y-%m-%d") < since:
             continue
@@ -441,7 +444,6 @@ def run_export(
     limit: int | None = None,
     since: str | None = None,
     until: str | None = None,
-    filter_name: str | None = None,
     conn: sqlite3.Connection | None = None,
     images_dir: Path | None = None,
     output_root: Path | None = None,
@@ -459,16 +461,14 @@ def run_export(
 
     stamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
     label = "compare" if compare else name
-    if filter_name:
-        label = f"{label}_{filter_name.lower()}"
     out_dir = output_root / f"export_{label}_{stamp}"
     frame_dirs = {r: out_dir / (f"images_{r}" if compare else "images") for r in recipes}
     for d in frame_dirs.values():
         d.mkdir(parents=True)
 
-    frames = select_frames(conn, limit=limit, since=since, until=until, filter_name=filter_name)
+    frames = select_frames(conn, limit=limit, since=since, until=until)
     if not frames:
-        raise RuntimeError("no frames survived the camera-by-date filter")
+        raise RuntimeError("no frames survived the camera-by-date and filter rules")
     print(f"[export] {len(frames)} frames, recipes: {', '.join(recipes)}")
 
     font = _load_font() if annotate else None

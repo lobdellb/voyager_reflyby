@@ -70,6 +70,12 @@ choices are not mistaken for bugs or silently reversed.
   the inbound leg Saturn's true angular size grows 6.9× but its displayed size
   only 4.6×, because the scale schedule trades that against eliminating a 7.5×
   pop at the camera transitions.
+- **The most interesting frames scientifically are not the best frames
+  visually.** SODIUM, CH4_U and CH4_JS — a designed methane/sodium photometry
+  campaign and its companion (`turns/8/rare_filters.md`) — are excluded from the
+  export. Narrow passbands and long exposures put them at a brightness the
+  normalizer cannot reconcile with their neighbours, and the video is the
+  deliverable.
 - **All data sources stay available and documented** rather than being deleted
   when superseded. `horizons` remains despite `spice` superseding it for
   image-related work, because it is a genuinely independent trajectory solution.
@@ -555,16 +561,16 @@ Three anchors, all derived from the single dial `SCALE_Z_NA_CUT = 0.66`:
 exactly when Saturn grows faster than `σ` coarsens. Interpolating on time lets
 Saturn shrink while the spacecraft is closing.
 
-Measured over the 9,450 scheduled frames in the current 9,523-frame export:
+Measured over the 9,192 scheduled frames in the current 9,260-frame export:
 `σ` continuous at every boundary to machine precision (Δσ = 0.00e+00 at both
-cuts, 4.34e-19 at closest approach), displayed diameter monotonic on 5,667/5,667
-approach steps and 3,781/3,781 departure steps, spanning 143 → 5,168 px. The
+cuts, 4.34e-19 at closest approach), displayed diameter monotonic on 5,421/5,421
+approach steps and 3,769/3,769 departure steps, spanning 143 → 5,168 px. The
 scheduled peak of ~11,345 px at closest approach is never rendered, because the
 frames around it are passthrough (below, and `KI-13`).
 
 The second cutover is `CAMERA_SWITCH_END = 1980-12-01 21:00`, where Saturn is
 0.273° across against the narrow-angle field of 0.4496°. It lands at export
-frame 7,661 — video 04:15 at 30 fps.
+frame 7,398 — video 04:07 at 30 fps.
 
 **Costs, stated so they are choices.** The approach is compressed — `θ` grows
 6.9× but displayed size only 4.6×. The wide-angle period is soft, bottoming at
@@ -636,8 +642,9 @@ queryable; every other scheduled quantity is the `fallback_row()` identity.
 The list is a judgement aid, not a correction: rendering a questionable frame
 untouched is how you tell a mis-pointed frame from an empty one before deciding
 whether to discard it. It currently holds **73 wide-angle frames spanning
-1980-11-12 10:04:34 → 1980-11-14 03:47:47**, straddling closest approach.
-They are not contiguous in the export — see `KI-13`.
+1980-11-12 10:04:34 → 1980-11-14 03:47:47**, straddling closest approach; 68 of
+them reach the export, the other five being CH4_JS. They are not contiguous in
+the export — see `KI-13`.
 
 `centering` therefore takes three values: `saturn` (13,868 rows), `source`
 (512, inside degraded-pointing windows) and `passthrough` (73).
@@ -661,7 +668,7 @@ Pillow or SPICE), so it unit-tests without fixtures.
 ### Export & compilation
 
 **`inv export [--name RECIPE] [--annotate] [--compare] [--limit N]
-[--since D] [--until D] [--filter NAME]`**
+[--since D] [--until D]`**
 
 Not tracked in the DB. Not resumable. Overwrite-safe by output-path timestamping.
 
@@ -722,23 +729,17 @@ to `BICUBIC` if limb ringing is objectionable.
 `--compare` renders `basic` and `saturn_centered` over one identical frame list,
 loading each source pickle once (~40% faster than two runs, and structurally
 unable to desynchronize the two videos). `--limit N` truncates the frame list
-for a quick look, as do `--since` / `--until` (`YYYY-MM-DD`). `--filter NAME`
-keeps only one spectral filter (`BLUE`, `GREEN`, `VIOLET`, `CLEAR`, `ORANGE`,
-`UV`, `CH4_JS`, `CH4_U`, `SODIUM`) and appends the lower-cased name to the
-output directory, so each filter renders into its own run: one video per filter,
-free of the brightness/colour flicker the mixed-filter render has. The filters
-partition the export set exactly — 1,749 BLUE, 1,688 GREEN, 1,682 VIOLET, 1,605
-CLEAR, 1,303 ORANGE, 1,233 UV, 221 CH4_JS, 21 SODIUM, 21 CH4_U. A single-filter
-render covers the same four months with ~5× fewer frames, so it plays coarser
-in time and its gaps are uneven.
+for a quick look, as do `--since` / `--until` (`YYYY-MM-DD`). Neither reshapes a
+pipeline, so both are consistent with the intent of the *named recipes only*
+rule below: a new export **shape** still means a new named recipe.
 
-None of these flags reshape a pipeline, so all are consistent with the intent of
-the *named recipes only* rule below: a new export **shape** still means a new
-named recipe.
+There is no per-filter render flag. One video per filter was built and judged
+not much use — each is too sparse in time to read as motion, and none of them is
+a step toward colour.
 
 Measured cost, ~9,800 frames: ~16 min and 3.4 GB for one recipe, ~27 min and
-6.9 GB for `--compare`. The current full frame list is 9,523 (6,371 narrow
-angle, 3,152 wide angle). The run prints a rate and ETA every 200 frames and a
+6.9 GB for `--compare`. The current full frame list is 9,260 (6,371 narrow
+angle, 2,889 wide angle). The run prints a rate and ETA every 200 frames and a
 summary of elapsed time, fallbacks, clipped frames and output size.
 
 ffmpeg is resolved from `PATH`, falling back to a pip-provided static build
@@ -757,8 +758,6 @@ output/export_compare_{yyyyMMdd_hhmmss}/       # --compare
 ├── images_saturn_centered/
 ├── video_basic.mp4
 └── video_saturn_centered.mp4
-
-output/export_{recipe}_{filter}_{yyyyMMdd_hhmmss}/   # --filter, e.g. ..._blue_...
 ```
 
 `{yyyyMMdd_hhmmss}` is the wall-clock UTC instant `inv export` was invoked.
@@ -773,10 +772,14 @@ Frame numbers are zero-padded to 5 digits, starting at `00000`.
       `instrument_name = INSTRUMENT_WA`.
     - Otherwise: keep rows where `instrument_name = INSTRUMENT_NA`.
     - Any row whose `instrument_name` is neither: log a warning and skip.
-3. Order by `(image_time ASC, product_id ASC)`.
-4. All `filter_name` values pass through untouched unless `--filter NAME` is
-   given. In the mixed default, expect visible brightness/colour flicker.
-5. For each surviving row (index `i` starting at 0):
+3. Filter by spectral filter: drop any row whose `filter_name` is in
+   `EXPORT_EXCLUDED_FILTERS = ("SODIUM", "CH4_U", "CH4_JS")`. A NULL
+   `filter_name` is **kept** — unknown must not mean excluded.
+4. Order by `(image_time ASC, product_id ASC)`.
+5. Every surviving `filter_name` passes through untouched and they are
+   interleaved in time, so expect visible brightness/colour flicker: 1,749 BLUE,
+   1,688 GREEN, 1,682 VIOLET, 1,605 CLEAR, 1,303 ORANGE, 1,233 UV.
+6. For each surviving row (index `i` starting at 0):
     - Load pickle → `image` (float32, 1000×1000). Loaded **once**, then reused by
       every recipe in the run.
     - Rescale: `v = np.clip((image - p01) / (p99 - p01), 0, 1) * 255` → `uint8`.
@@ -787,13 +790,12 @@ Frame numbers are zero-padded to 5 digits, starting at `00000`.
       `frame {i:05d}`, `time  {image_time.isoformat()}Z`, `pid   {product_id}`.
     - Save `images/image_{i:05d}.png` (Pillow, mode `L`; promoted to RGB only
       by `--annotate`).
-6. Stitch: `ffmpeg -y -framerate {EXPORT_FRAMERATE} -i images/image_%05d.png
+7. Stitch: `ffmpeg -y -framerate {EXPORT_FRAMERATE} -i images/image_%05d.png
    {EXPORT_FFMPEG_ARGS} video.mp4`.
 
 **Named recipes only.** No `--through-stage` flag; adding a new export shape means
-adding a new named recipe. `--annotate`, `--compare`, `--limit` and `--filter`
-are not export shapes — they annotate, run two existing recipes, and narrow the
-frame list respectively.
+adding a new named recipe. `--annotate`, `--compare` and `--limit` are not export
+shapes — they annotate, run two existing recipes, and truncate respectively.
 
 
 ## Diagnostic notebooks
@@ -867,7 +869,7 @@ Each task declares and runs its dependencies.
   `inv spice`, `inv saturn-centered-scaled`
 - `inv run-all` — run everything through `cog` in dependency order.
 - `inv export [--name RECIPE] [--annotate] [--compare] [--limit N] [--since D]
-  [--until D] [--filter NAME]` — run the untracked export.
+  [--until D]` — run the untracked export.
 - `inv mark-dirty <stage> [--product <pid>] [--cascade]` — dirty control.
 - `inv status` — per-stage counts of done vs pending, plus the SPICE pointing
   coverage breakdown once `spice_geometry` exists.
@@ -884,8 +886,10 @@ Called out so we don't drift back into them by accident:
 - **Image-based** registration or refinement. Centring tracks Saturn, but from
   the SPICE *prediction* only — no frame-to-frame registration and nothing
   measured off the pixels (`KI-5`).
-- Colour / multi-filter stacking. Filters are still processed identically; the
-  export's `--filter` selects one, it does not combine them.
+- Colour / multi-filter stacking. The surviving filters are all processed
+  identically and interleaved; nothing combines them.
+- Per-filter renders. One video per filter was built, judged not much use, and
+  removed (turn 10).
 - A derived `cog_confidence` scalar (raw diagnostics only).
 - Per-frame *retouching*. The two hand-curated lists — `saturn_bad_images.json`
   and `passthrough_images.json` — are the only per-frame intervention: a frame
@@ -912,9 +916,29 @@ error), `KI-6` (CoG diagnostics not comparable across the dataset), `KI-11`
 (second-moment ring-angle measurement is unreliable), `KI-12` (`C3494104` is a
 valid faint ring frame the normalizer destroys), `KI-13` (passthrough frames
 interleave with placed ones and the scaled peak never renders), `KI-14` (the
-second camera cut trades resolution for framing over 785 frames).
+second camera cut trades resolution for framing over 785 frames), `KI-15`
+(excluding the rare filters thins the wide-angle cadence).
 
 One factual constraint worth stating here rather than as an issue: **the PDS
 archives contain no camera pointing.** `INDEX.TAB` / `CUMINDEX.TAB` carry only
 identification and instrument-state columns. Pointing must come from OPUS or
 from NAIF SPICE kernels.
+
+
+## Future work
+
+Roughly in the order they will be done.
+
+- Close-to-saturn section has few photos and they swing around the scan platform a lot so they don't do video well. Additionally, they are different-enough compositionally that they will be hard to auto-scale the brightness. Instead I'd like to pick a first and last photo for the video, then have a section where we dwell for a few seconds each on a hand-picked and possibly hand-tuned selection of photos of the closest approach, and then after those return to video. Need to add the machinery for this.
+
+- The SPICE stablization is pretty good but not perfect. We've previously had better success by using a frame-to-frame cross-correlation which we use to make the video look smooth from frame-to-the-next.  And then use the brightness center-of-gravity to pull Saturn back to the center of the view.  This needs to be (re)done to make the video experience sufficently smooth.
+
+- The brightness map is not great. We may want a non-linear brightness map to expose both background stars and moons, and also contrast on Saturn and the rings. A lot of times artifacts in the image mess up the color scaling so it is too bright or dark, or stars are invisible or Saturn is washed-out or the whole image looks hazy. We need to possibly cateogorize the different flavors of fail and come up with a strategy to fix their brightness. Also, we want the brightness profile/histogram to be similar from one framee-to-the-next so things aren't blinky and distracting.  This might involve having a gradually changing target image brightness histogram or something like that.
+
+- There are several color filters. Some of them stand-out from the others due to different types of reflection from Saturn and the rings and it makes the video seem blinky, ie., one of the filters has a color profile different from the others.  I want to prevent this, possibly by throwing-out some of the filters, or transforming them. 
+
+- There are a few pictures which look like nothing, ie., all same color or noise. I need to identify those and find out whether they are actually bad photos or had brightness scaling problems. 
+
+- The time scale is arbitrary. I want to find out what it means in terms of the experience of time as Saturn approaches. If feasible, I want make it so a person gets the impression of how much more quickly comes up due to the fact that voyager 1 is approaching Saturn at ~16 km/sec and picks up speed to ~25 km/sec at closest approach. There will likely be an artistic compromise here to work with the photos we have. Maybe slow down the frame rate too. Maybe duplicate some frames and delete others to warp the time scale so it looks good.
+
+- I might put some of telemetry on screen, eg., the speed, date, and distance to Saturn.

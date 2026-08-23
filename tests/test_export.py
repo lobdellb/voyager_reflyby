@@ -21,6 +21,7 @@ from voyager_flyby.export import (
     rescale,
     run_export,
     select_camera,
+    select_frames,
 )
 from voyager_flyby.stages.ingest import SCHEMA as METADATA_SCHEMA
 from voyager_flyby.stages.ingest import pickle_path
@@ -67,11 +68,12 @@ def test_select_camera_windows():
     assert select_camera(config.CAMERA_SWITCH_END, na)
 
 
-def _add(conn, images_dir, pid, time, instrument, value=50.0):
+def _add(conn, images_dir, pid, time, instrument, value=50.0, filter_name="CLEAR"):
     conn.execute(
-        "INSERT INTO image_metadata (product_id, image_time, instrument_name, is_used)"
-        " VALUES (?, ?, ?, 1)",
-        (pid, time, instrument),
+        "INSERT INTO image_metadata"
+        " (product_id, image_time, instrument_name, filter_name, is_used)"
+        " VALUES (?, ?, ?, ?, 1)",
+        (pid, time, instrument, filter_name),
     )
     conn.execute("INSERT INTO histogram_norm VALUES (?, 0.0, 100.0)", (pid,))
     with open(pickle_path(images_dir, pid), "wb") as f:
@@ -88,8 +90,77 @@ def exportable(conn, images_dir):
     _add(conn, images_dir, "CLOSEIN0_GEOMED", datetime(1980, 11, 12, tzinfo=UTC), wa)
     _add(conn, images_dir, "CLOSENA0_GEOMED", datetime(1980, 11, 12, 1, tzinfo=UTC), na)  # dropped
     _add(conn, images_dir, "DEPART00_GEOMED", datetime(1980, 12, 5, tzinfo=UTC), na)
+    # right camera, right date, excluded filter -- dropped by the filter rule
+    _add(
+        conn,
+        images_dir,
+        "CLOSECH4_GEOMED",
+        datetime(1980, 11, 12, 2, tzinfo=UTC),
+        wa,
+        filter_name="CH4_JS",
+    )
     conn.commit()
     return conn
+
+
+def test_select_frames_drops_excluded_filters(conn, images_dir):
+    conn.execute(METADATA_SCHEMA)
+    conn.execute(NORM_SCHEMA)
+    wa = config.INSTRUMENT_WA
+    hour = 0
+    for filt in ("CLEAR", "BLUE", "SODIUM", "CH4_U", "CH4_JS", "VIOLET"):
+        _add(
+            conn,
+            images_dir,
+            f"{filt}_GEOMED",
+            datetime(1980, 11, 12, hour, tzinfo=UTC),
+            wa,
+            filter_name=filt,
+        )
+        hour += 1
+    conn.commit()
+    kept = {r["product_id"] for r in select_frames(conn)}
+    assert kept == {"CLEAR_GEOMED", "BLUE_GEOMED", "VIOLET_GEOMED"}
+
+
+def test_select_frames_keeps_unknown_filter(conn, images_dir):
+    """NULL filter must not be read as 'exclude me'."""
+    conn.execute(METADATA_SCHEMA)
+    conn.execute(NORM_SCHEMA)
+    _add(
+        conn,
+        images_dir,
+        "NOFILTER_GEOMED",
+        datetime(1980, 11, 12, tzinfo=UTC),
+        config.INSTRUMENT_WA,
+        filter_name=None,
+    )
+    conn.commit()
+    assert [r["product_id"] for r in select_frames(conn)] == ["NOFILTER_GEOMED"]
+
+
+def test_excluded_filters_do_not_reach_the_rendered_frames(
+    exportable, images_dir, tmp_path, monkeypatch
+):
+    """The rule must reach the PNGs, not just the query (KI-10's lesson).
+
+    `exportable` holds one CH4_JS frame that passes the camera-by-date rule, so
+    turning the exclusion off must produce exactly one more rendered frame.
+    """
+
+    def render(root):
+        out = run_export(
+            "basic",
+            conn=exportable,
+            images_dir=images_dir,
+            output_root=root,
+            run_ffmpeg=False,
+        )
+        return len(list((out / "images").iterdir()))
+
+    assert render(tmp_path / "excluded") == 3
+    monkeypatch.setattr(config, "EXPORT_EXCLUDED_FILTERS", ())
+    assert render(tmp_path / "included") == 4
 
 
 def test_run_export_basic(exportable, images_dir, tmp_path):
