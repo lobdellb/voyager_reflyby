@@ -105,6 +105,30 @@ def export(c, name="basic", annotate=False, compare=False, limit=None, since=Non
     )
 
 
+@task(name="bad-image-triage")
+def bad_image_triage(c, out=None):
+    """Render every hand-flagged (and known-bad-pointing) frame five ways for review.
+
+    Writes output/bad_image_triage/{class}/{product_id}.png plus an index.csv
+    with a blank `verdict` column to hand-label. Reads the curated lists and the
+    image cache; writes nothing back to either.
+
+    Depends on ingest only (it needs the pickles), and deliberately not on qc:
+    the whole point is to look at frames qc has already excluded.
+    """
+    from pathlib import Path
+
+    from voyager_flyby import config, triage
+
+    _run_stage("ingest")
+    out_dir = Path(out) if out else config.REPO_ROOT / "output/bad_image_triage"
+    counts = triage.run(_connect(), out_dir)
+    total = sum(counts.values())
+    print(f"\n[triage] {total} frames -> {out_dir}")
+    for cls, n in sorted(counts.items(), key=lambda kv: -kv[1]):
+        print(f"  {cls:<12} {n:>4}   {triage.CLASS_NOTES[cls]}")
+
+
 @task
 def lint(c, fix=False):
     """Check formatting and lint (ruff). --fix applies safe fixes and formats.

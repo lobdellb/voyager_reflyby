@@ -158,9 +158,11 @@ Rules:
   as `datetime.datetime`.
 - Pickled numpy arrays: `data/cache/images/{product_id}.pkl` (pickle protocol 5,
   `numpy.ndarray[float32]` of shape `(1000, 1000)`).
-- Hand-curated inputs, checked in: `data/inputs/saturn_bad_images.json` (131
-  `product_id`s excluded by QC) and `data/inputs/passthrough_images.json` (73
-  rendered untouched — see *Scale continuity*).
+- Hand-curated inputs, checked in: `data/inputs/saturn_bad_images.json` (135
+  `product_id`s excluded by QC) and `data/inputs/passthrough_images.json` (70
+  rendered untouched — see *Scale continuity*). Neither records *why* an entry is
+  on it (`KI-17`). `data/inputs/image_quality_labels.json` does — a hand verdict,
+  note and dwell flag for all 156 triaged frames — but nothing reads it yet.
 - Raw external responses: `data/external/opus/{product_id}.json`,
   `data/external/horizons/state.txt`.
 - NAIF SPICE kernels: `data/external/spice/*.{bc,bsp,tsc,ti,tls,tpc}` (~40 MB),
@@ -198,6 +200,7 @@ src/voyager_flyby/
 ├── scale_schedule.py   # scale/centre/rotation maths + the passthrough list
 │                       #   (numpy only, no DB, Pillow or SPICE)
 ├── export.py           # untracked export recipes and rendering
+├── triage.py           # bad-image review sheets (stretches, stats, classes)
 └── io/
     ├── pvl.py
     └── vicar.py
@@ -641,10 +644,14 @@ queryable; every other scheduled quantity is the `fallback_row()` identity.
 
 The list is a judgement aid, not a correction: rendering a questionable frame
 untouched is how you tell a mis-pointed frame from an empty one before deciding
-whether to discard it. It currently holds **73 wide-angle frames spanning
-1980-11-12 10:04:34 → 1980-11-14 03:47:47**, straddling closest approach; 68 of
+whether to discard it. It currently holds **70 wide-angle frames spanning
+1980-11-12 11:08:34 → 1980-11-14 03:47:47**, straddling closest approach; 65 of
 them reach the export, the other five being CH4_JS. They are not contiguous in
 the export — see `KI-13`.
+
+The list is **transitional**. Every remaining entry falls inside the span the
+hand-curated dwell section will cover (future-work item 1), which supersedes this
+mechanism; the list is retired when that ships.
 
 `centering` therefore takes three values: `saturn` (13,868 rows), `source`
 (512, inside degraded-pointing windows) and `passthrough` (73).
@@ -828,6 +835,40 @@ launched via `inv notebook-<stage>`.
   frame-to-frame jitter with and without centring.
 
 
+### Bad-image triage
+
+**`inv bad-image-triage [--out DIR]`** renders every hand-flagged frame — the
+`saturn_bad_images.json` list, plus `triage.KNOWN_BAD_POINTING` (`KI-16`) and
+`triage.EXTRA_CANDIDATES`, 156 products in all — as one review sheet each, into
+`output/bad_image_triage/{class}/{product_id}.png`. Untracked, not a stage, and
+it writes nothing back to the database or the curated lists: the hand-labelling
+stays hand-labelling.
+
+Each sheet carries the same frame under five stretches chosen to fail
+differently from one another, plus its row- and column-mean profiles and the
+measured statistics:
+
+| panel | what it is for |
+|---|---|
+| `pipeline p1/p99` | what the export does today — the baseline to judge against |
+| `wide p0.5/p99.9` | a subject smaller than 1% of the frame, where p99 lands on empty sky (`KI-12`) |
+| `asinh` | faint structure beside a bright Saturn, which no linear pair of thresholds shows at once |
+| `flat-fielded` | background subtracted: gradients, DC pedestals and broad bands removed |
+| `equalized` | maximally unfaithful and maximally revealing — is there anything here at all |
+
+The point of the set is comparison, not fidelity. A frame that is unreadable
+under `pipeline` but readable under `flat` has good data and a broken brightness
+model; a frame that is empty under all five is empty.
+
+Sheets are grouped into one directory per diagnosed class — `banded`,
+`looks_ok`, `blank`, `pointing`, `saturated`, `low_signal`, `dc_offset` — and an
+`index.csv` lists every product with its statistics and a blank `verdict` column
+to fill in. The classes are a **grouping to make review efficient, not a
+verdict**; thresholds are calibrated against a 180-frame control sample of
+`is_used` frames, and `banded` in particular still fires on about 15% of healthy
+frames.
+
+
 ## Testing
 
 `pytest` under `uv`. The full suite runs on every commit via `pre-commit`.
@@ -853,6 +894,12 @@ launched via `inv notebook-<stage>`.
 - **Pipeline / resumability.** Unit tests using an in-memory SQLite DB: run a
   stage twice, assert the second run does no work; mark dirty (with and without
   `--cascade`), assert the third run redoes exactly the affected rows.
+- **Triage.** The stretches, the statistics and the classifier are pure numpy
+  and unit-test against synthetic frames with known answers — a subject below 1%
+  of the frame, a full-width band versus a limb, a gradient, a constant frame.
+  Two of those tests exist because they caught the metric being wrong: an
+  earlier `rowstep` divided by a spread the defect itself inflated, so a worse
+  band scored lower.
 - **SPICE.** Split by what it needs. The pure geometry maths lives in
   `voyager_flyby.spice_geom`, imports only numpy, and is unit-tested with
   hand-written C-matrices — no kernels, so it runs in `pre-commit`. Everything
@@ -873,6 +920,7 @@ Each task declares and runs its dependencies.
 - `inv mark-dirty <stage> [--product <pid>] [--cascade]` — dirty control.
 - `inv status` — per-stage counts of done vs pending, plus the SPICE pointing
   coverage breakdown once `spice_geometry` exists.
+- `inv bad-image-triage [--out DIR]` — render the hand-flagged frames for review.
 - `inv notebook-ingest`, `inv notebook-qc`, `inv notebook-opus`,
   `inv notebook-horizons`, `inv notebook-normalize`, `inv notebook-cog`,
   `inv notebook-spice`
@@ -880,7 +928,9 @@ Each task declares and runs its dependencies.
 
 ## Deliberately not implemented
 
-Called out so we don't drift back into them by accident:
+Called out so we don't drift back into them by accident. Two of them — per-frame
+retouching and image-based registration — are scheduled to be reversed on purpose;
+see *Scope reversals* at the end of *Future work* for the terms.
 
 - Hough circle detection for Saturn's disc.
 - **Image-based** registration or refinement. Centring tracks Saturn, but from
@@ -927,18 +977,190 @@ from NAIF SPICE kernels.
 
 ## Future work
 
-Roughly in the order they will be done.
+In the order they will be done. Each item states the intent first, then why it
+sits where it does. **Residual jitter is the worst defect in the current video**,
+which is what puts registration ahead of the brightness work rather than after
+it.
 
-- Close-to-saturn section has few photos and they swing around the scan platform a lot so they don't do video well. Additionally, they are different-enough compositionally that they will be hard to auto-scale the brightness. Instead I'd like to pick a first and last photo for the video, then have a section where we dwell for a few seconds each on a hand-picked and possibly hand-tuned selection of photos of the closest approach, and then after those return to video. Need to add the machinery for this.
 
-- The SPICE stablization is pretty good but not perfect. We've previously had better success by using a frame-to-frame cross-correlation which we use to make the video look smooth from frame-to-the-next.  And then use the brightness center-of-gravity to pull Saturn back to the center of the view.  This needs to be (re)done to make the video experience sufficently smooth.
+### 1. Hand-curated dwell section at closest approach
 
-- The brightness map is not great. We may want a non-linear brightness map to expose both background stars and moons, and also contrast on Saturn and the rings. A lot of times artifacts in the image mess up the color scaling so it is too bright or dark, or stars are invisible or Saturn is washed-out or the whole image looks hazy. We need to possibly cateogorize the different flavors of fail and come up with a strategy to fix their brightness. Also, we want the brightness profile/histogram to be similar from one framee-to-the-next so things aren't blinky and distracting.  This might involve having a gradually changing target image brightness histogram or something like that.
+Close-to-saturn section has few photos and they swing around the scan platform a
+lot so they don't do video well. Additionally, they are different-enough
+compositionally that they will be hard to auto-scale the brightness. Instead I'd
+like to pick a first and last photo for the video, then have a section where we
+dwell for a few seconds each on a hand-picked and possibly hand-tuned selection
+of photos of the closest approach, and then after those return to video. Need to
+add the machinery for this.
 
-- There are several color filters. Some of them stand-out from the others due to different types of reflection from Saturn and the rings and it makes the video seem blinky, ie., one of the filters has a color profile different from the others.  I want to prevent this, possibly by throwing-out some of the filters, or transforming them. 
+**Why first.** It shrinks the problem for everything after it: the frames that
+swing on the scan platform and resist auto-scaling are exactly the ones that will
+fight items 4 and 5, and pulling them out of the automatic path means those items
+only have to handle the well-behaved bulk. It closes `KI-13` and retires
+`passthrough_images.json`, which is a half-built version of the same idea. And it
+forces the structural change the rest of the list needs anyway: the export frame
+list stops being *a query ordered by `image_time`* and becomes an explicit
+**timeline** — an ordered list of segments, each with a source frame set and a
+duration. Item 7 is then a schedule computed over that same structure rather than
+a second, incompatible mechanism, so the timeline concept is built once, here,
+and built generously.
 
-- There are a few pictures which look like nothing, ie., all same color or noise. I need to identify those and find out whether they are actually bad photos or had brightness scaling problems. 
+### 2. Identify the frames that look like nothing
 
-- The time scale is arbitrary. I want to find out what it means in terms of the experience of time as Saturn approaches. If feasible, I want make it so a person gets the impression of how much more quickly comes up due to the fact that voyager 1 is approaching Saturn at ~16 km/sec and picks up speed to ~25 km/sec at closest approach. There will likely be an artistic compromise here to work with the photos we have. Maybe slow down the frame rate too. Maybe duplicate some frames and delete others to warp the time scale so it looks good.
+There are a few pictures which look like nothing, ie., all same color or noise. I
+need to identify those and find out whether they are actually bad photos or had
+brightness scaling problems.
 
-- I might put some of telemetry on screen, eg., the speed, date, and distance to Saturn.
+**Why here.** Cheap — `histogram_norm` already stores `p01`/`p99` per image and
+`image_cog` stores spread, so the degenerate cases should fall out of a query plus
+a contact sheet, with no new stage. It comes before item 4 because a blank or
+pure-noise frame gives cross-correlation a spurious peak, and before item 5
+because it is the extreme tail of the same failure it has to categorize.
+
+The answer is **not** a single bucket. A frame that looks like nothing *in the
+export* can have a pristine source: the first sample examined split into wrong
+C-kernel pointing (20 frames), a collapsed normalizer (1), and a genuinely
+damaged source (1). So the output is a decision per frame against a cause —
+which is why this item and item 3 are one investigation run twice, and why
+neither may write to `saturn_bad_images.json` before the cause is known.
+
+### 3. Catalogue the visual artifacts
+
+A bunch of the photos have some visual artifact which looks like it has a story,
+eg., cut off, or bar missing, or bar with weird image brightness, or noise, or
+incomplete or other things which are probaly interesting issues. I want to
+identify those types, figure out why they look fubar, and that may feed into how
+to deal with them. Another such visual artifact are little smeary spots on the
+image, usually multiple in each image. What are they?
+
+**Why here.** It is the same investigation as item 2 seen from the other end —
+item 2 starts from frames that look wrong and works back to a cause, this one
+starts from a repeated artifact and works forward to how many frames carry it —
+so it costs much less run immediately after. It has to precede item 5, because
+"artifacts in the image mess up the color scaling" is item 5's own diagnosis and
+it cannot be acted on until the artifacts are named and counted. It precedes
+item 4 for the same reason item 2 does: a bright bar or a dropout band is a
+strong false feature for a correlator to lock onto.
+
+The metadata to test a hypothesis against is already ingested — `edit_mode_id`,
+`scan_mode_id`, `gain_mode_id` and `exposure_duration` sit in `image_metadata`,
+and `pvl_json` preserves the rest of the label — so a class of artifact can be
+correlated with instrument state without touching the archives again. Two
+leading hypotheses, both cheap to falsify: the bars and cut-off frames are
+telemetry dropouts and partial readouts during transmission, and the smeary
+spots are **reseau marks**, the grid of fiducials etched on the vidicon
+faceplate, which GEOMED resamples to nominal positions but does not remove. The
+reseau hypothesis predicts they sit at the *same* pixel coordinates in every
+frame from a given camera; that is the test, and it has not been run.
+
+### 4. Frame-to-frame registration, with CoG re-centring
+
+The SPICE stablization is pretty good but not perfect. We've previously had
+better success by using a frame-to-frame cross-correlation which we use to make
+the video look smooth from frame-to-the-next.  And then use the brightness
+center-of-gravity to pull Saturn back to the center of the view.  This needs to
+be (re)done to make the video experience sufficently smooth.
+
+**Why here.** The jitter is the defect that most spoils watching the video, so it
+goes as early as its dependencies allow — after items 2 and 3, so the correlator
+is fed neither degenerate frames nor bright bars to lock onto, but ahead of the
+brightness work. The cost of that choice is accepted deliberately: registration
+measures off the pixels, and items 5 and 6 change what those pixels look like, so
+registration will likely want a second pass once the brightness model is settled.
+Fixing the worse defect sooner is worth one re-run.
+
+Registration is also **not the whole of the jitter**. A separate cause is already
+confirmed: the C-kernel sometimes returns a *fresh* pointing record — `dt` of a
+second or two, so `KI-7` does not catch it — that is simply wrong, putting
+Saturn thousands of pixels off a frame in which it is plainly centred. Those
+frames render flat, and no amount of frame-to-frame correlation fixes a frame
+with nothing in it to correlate. Detecting a pointing solution that contradicts
+the pixels belongs to this item.
+
+This reverses *Deliberately not implemented* — image-based registration and
+refinement. `KI-6` (CoG diagnostics not comparable across the dataset) has to be
+resolved for the CoG half to work, and `KI-5` sets what "good" means: SPICE
+pointing carries ~30 px absolute and ~11 px frame-to-frame error, and only the
+frame-to-frame part is what registration can remove.
+
+### 5. A better brightness map
+
+The brightness map is not great. We may want a non-linear brightness map to
+expose both background stars and moons, and also contrast on Saturn and the rings.
+A lot of times artifacts in the image mess up the color scaling so it is too
+bright or dark, or stars are invisible or Saturn is washed-out or the whole image
+looks hazy. We need to possibly cateogorize the different flavors of fail and come
+up with a strategy to fix their brightness. Also, we want the brightness
+profile/histogram to be similar from one framee-to-the-next so things aren't
+blinky and distracting.  This might involve having a gradually changing target
+image brightness histogram or something like that.
+
+**Why here.** It follows the two items that reduce what it has to cope with:
+item 1 removes the compositionally odd close-approach frames from the automatic
+path, and items 2 and 3 remove or explain the degenerate ones and name the
+artifacts that break it. It precedes item 6 because a per-frame match to a slowly-varying target histogram may erase much of
+the per-filter difference as a side effect, which changes how much work item 5
+turns out to be.
+
+The current normalizer is the two-number linear stretch described under
+*Low-fi histogram normalizer* — per-image `p01`/`p99` over an ROI, with no
+coupling between neighbouring frames. Replacing it means the stage stops being
+per-image-independent, which is a genuine change of shape, not a retune.
+`KI-12` is a worked example of the failure: `C3494104` is a valid faint ring
+frame the current normalizer destroys.
+
+### 6. Reconcile the spectral filters
+
+There are several color filters. Some of them stand-out from the others due to
+different types of reflection from Saturn and the rings and it makes the video
+seem blinky, ie., one of the filters has a color profile different from the
+others.  I want to prevent this, possibly by throwing-out some of the filters, or
+transforming them.
+
+**Why here.** It is judged empirically, after item 5 ships and the video has been
+watched: whatever per-filter difference survives a slowly-varying target histogram
+is the real problem, and it may be much smaller than it looks now. Designing the
+transform before then risks correcting something item 5 already handled. Note that
+`EXPORT_EXCLUDED_FILTERS` already throws out three filters on brightness grounds,
+and `KI-15` records what that cost — dropping more filters thins the cadence
+further, so exclusion is not free.
+
+### 7. Warp the time scale to the experience of the flyby
+
+The time scale is arbitrary. I want to find out what it means in terms of the
+experience of time as Saturn approaches. If feasible, I want make it so a person
+gets the impression of how much more quickly comes up due to the fact that voyager
+1 is approaching Saturn at ~16 km/sec and picks up speed to ~25 km/sec at closest
+approach. There will likely be an artistic compromise here to work with the photos
+we have. Maybe slow down the frame rate too. Maybe duplicate some frames and
+delete others to warp the time scale so it looks good.
+
+**Why here.** It needs item 1's timeline to already exist — duplicating and
+dropping frames and varying the rate is a schedule over segments, not a new
+mechanism — and it should not be tuned until the visual is otherwise settled,
+because pacing is judged by watching. The inputs are already stored:
+`spice_geometry` carries `distance_km` and `speed_km_s` per image.
+
+### 8. Telemetry on screen
+
+I might put some of telemetry on screen, eg., the speed, date, and distance to
+Saturn.
+
+**Why last.** Cheap, independent, and pure polish — `--annotate` is already a
+working overlay path and `spice_geometry` already holds the values. It also
+doubles as a diagnostic while item 6 is being tuned.
+
+### Scope reversals these items imply
+
+Two entries under *Deliberately not implemented* are reversed by the list above,
+and are called out here so the reversal is a decision rather than an erosion:
+
+- **Per-frame retouching** (item 1). Hand-tuning is permitted **only inside the
+  dwell segment**, where a still is looked at for seconds and earns individual
+  attention in a way a 1/30 s frame does not. Overrides are recorded in a
+  checked-in JSON alongside `saturn_bad_images.json`, never applied ad hoc at
+  render time. The automatic path stays untouched by hand.
+- **Image-based registration** (item 4). Measurement off the pixels becomes
+  permitted for frame-to-frame alignment. SPICE geometry stays the absolute
+  reference — registration corrects the frame-to-frame component, it does not
+  replace the prediction.

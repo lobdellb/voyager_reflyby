@@ -34,6 +34,8 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-13 | Passthrough frames interleave with placed ones; the scaled peak never renders | Compromise | Open |
 | KI-14 | The second camera cut trades resolution for framing over 785 frames | Compromise | Open (deliberate) |
 | KI-15 | Excluding the rare filters thins the wide-angle cadence | Compromise | Open (deliberate) |
+| KI-16 | Some C-kernel records are fresh but wrong, putting Saturn thousands of px off-frame | Defect | Open |
+| KI-17 | `saturn_bad_images.json` records a verdict with no reason and no alternative to exclusion | Compromise | Open |
 
 ---
 
@@ -614,3 +616,105 @@ now render.
 
 The real fix for uneven cadence is temporal re-spacing, which is its own piece
 of work (`where_to_go_next.md`) and would subsume this.
+
+
+---
+
+## KI-16 — Some C-kernel records are fresh but wrong, putting Saturn thousands of px off-frame
+
+**Category:** Defect **Status:** Open **Found:** turn 11
+**Where:** `spice_geometry.saturn_row` / `saturn_col`, consumed by
+`saturn_centered_scaled` and the export's placement
+
+Distinct from `KI-7`, and not covered by it. `KI-7` is about *borrowed* pointing:
+a record from a neighbouring observation, flagged by a large `|pointing_dt_s|`.
+These records have `has_pointing = 1` and `pointing_dt_s ≈ -1.3 s` — the C-kernel
+has a record at the image's own shutter close — and the answer is still wrong by
+thousands of pixels.
+
+Three contiguous sequences found so far, each internally consistent, all
+narrow-angle, all at 58-62 Mkm where Saturn is ~250 px across and sits visibly
+near the frame centre:
+
+| date | products | predicted Saturn centre |
+|---|---|---|
+| 1980-09-27 | `C3355241` `C3355459` `C3355505` `C3355511` `C3355517` `C3355523` `C3355733` `C3355739` `C3355745` `C3355751` | row 3230-3340 |
+| 1980-09-28 | `C3357305` `C3357307` `C3357309` `C3357311` `C3357313` | col 8810-9010 |
+| 1980-09-30 | `C3363949` `C3363951` `C3363953` `C3363955` `C3363957` | row 6140-6210 |
+
+The error being constant across a whole observation sequence points at a
+mis-attributed scan-platform record rather than a degraded solution.
+
+**Consequence.** The renderer crops to `canvas / zoom` source pixels around the
+predicted centre. When that centre is off the frame, the crop is empty and the
+output PNG is a single uniform value — `max == mean` across all 4,000,000 canvas
+pixels. The source images are pristine.
+
+**Why it is not fixed here.** There is no correct list to put these on:
+`saturn_bad_images.json` would set `is_used = 0` and discard 20 good images, and
+`DEGRADED_POINTING_WINDOWS` cannot be reused as-is because membership also forces
+`DEGRADED_POINTING_CAMERA` (wide angle) in `export.select_camera`, and these are
+narrow-angle frames with no wide-angle counterpart — selecting WA would drop them
+rather than fix them. Separating the centring rule from the camera rule is the
+minimum change.
+
+**The better fix is detection, not a list.** The condition is mechanically
+checkable: fresh pointing, yet a predicted centre far outside the frame while the
+frame is far from closest approach and the CoG reports a bright compact object
+near the middle. That belongs to future-work item 4 ("a pointing solution that
+contradicts the pixels"). Until then the twenty products are listed in
+`triage.KNOWN_BAD_POINTING` so the triage tool can group them, and they remain
+`is_used = 1` and broken in the export.
+
+**Unknown:** whether these three are all of them. They were found by watching a
+render, not by a sweep.
+
+
+---
+
+## KI-17 — `saturn_bad_images.json` records a verdict with no reason and no alternative to exclusion
+
+**Category:** Compromise **Status:** Open **Found:** turn 11
+**Where:** `data/inputs/saturn_bad_images.json`, `src/voyager_flyby/stages/qc.py`
+
+The list is a flat array of product ids. Membership means `is_used = 0`, which
+removes a frame from every downstream stage. Two things are missing.
+
+**No reason is attached.** None of the 135 entries records why it is there, so no
+verdict can be re-examined when the thing that caused it changes. A frame excluded
+because the normalizer destroyed it should come back when the normalizer improves,
+and nothing in the repo can identify which of the 135 those are.
+
+**Exclusion is the only verdict available.** Triage of 156 candidates (the list
+plus the `KI-16` products) found at least six distinct conditions, of which only
+one is "the source is bad":
+
+| class | n | what it means |
+|---|---|---|
+| `banded` | 57 | a step crossing the full width: dropped or mis-levelled scan lines |
+| `looks_ok` | 32 | nothing anomalous measured — likely mis-flagged |
+| `blank` | 21 | no structure above the noise floor |
+| `pointing` | 20 | source fine, geometry wrong (`KI-16`) |
+| `saturated` | 11 | a large fraction of pixels at the frame maximum |
+| `low_signal` | 8 | structure barely above the noise floor |
+| `dc_offset` | 7 | large negative pedestal, which breaks a percentile stretch |
+
+`looks_ok` is the load-bearing number: roughly a fifth of the flagged set shows
+nothing measurably wrong, and spot checks found frames excluded from the video
+that are simply good pictures. The list is treated as authoritative and has never
+been audited against the pixels.
+
+`inv bad-image-triage` renders the evidence for a hand audit; it deliberately
+writes nothing back.
+
+**The audit has now been done.** All 156 sheets were labelled by hand and the
+result structured into `data/inputs/image_quality_labels.json` — 86 bad, 69 good,
+1 unlabelled, 18 flagged as dwell-section candidates — with the note, its scope,
+and an independent model review per product. `turns/11/label_verification.md`
+records the process.
+
+**Nothing consumes that file yet**, so the issue stays open: `qc` still reads
+`saturn_bad_images.json`, and the two now disagree about `C3492654`, `C3492658`
+and `C3492707`, which the list excludes and the audit calls good. Reconciling
+them belongs with the dwell-section build, because several verdicts only resolve
+once a dwell section exists to hold them.

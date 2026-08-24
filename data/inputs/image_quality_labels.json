@@ -1,0 +1,2360 @@
+{
+  "schema_version": 1,
+  "description": "Hand verdicts on every frame rendered by `inv bad-image-triage`, with the note the reviewer wrote and an independent model review of each sheet. Supersedes the reason-free saturn_bad_images.json (KI-17); nothing consumes this yet.",
+  "verdicts": {
+    "bad": "not usable in the video",
+    "good": "worth keeping",
+    "null": "no human verdict recorded"
+  },
+  "review_agreement": {
+    "agree": "the reviewer's note matches what the model saw",
+    "agree_with_note": "verdict stands, but the description differs in a detail",
+    "disagree_mild": "verdict may understate the frame; worth a second look",
+    "not_reviewed_by_human": "rendered but never labelled"
+  },
+  "source_notes": "turns/11/image_quality_classifications.md",
+  "triage_run": "output/bad_image_triage (inv bad-image-triage)",
+  "labelled_on": "2026-08-23",
+  "labels": {
+    "C3252321_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "bad",
+      "note": "nothing",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-08-24 07:14:10+00:00",
+      "instrument": "NA",
+      "filter": "ORANGE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Mostly noise, no Saturn or rings visible"
+      }
+    },
+    "C3270301_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "bad",
+      "note": "sliver of ring",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-08-30 06:58:10+00:00",
+      "instrument": "NA",
+      "filter": "ORANGE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Clear ring sliver in lower panels"
+      }
+    },
+    "C3273347_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "good",
+      "note": "half of Saturn",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-08-31 07:34:58+00:00",
+      "instrument": "NA",
+      "filter": "BLUE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Substantial curved Saturn shape visible"
+      }
+    },
+    "C3275421_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "bad",
+      "note": "sliver of saturn",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-09-01 00:02:10+00:00",
+      "instrument": "NA",
+      "filter": "ORANGE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Small curved Saturn sliver at bottom"
+      }
+    },
+    "C3276201_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "bad",
+      "note": "sliver of saturn",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-09-01 06:10:10+00:00",
+      "instrument": "NA",
+      "filter": "BLUE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Small curved Saturn sliver at bottom"
+      }
+    },
+    "C3282337_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "bad",
+      "note": "nothing",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-09-03 07:26:58+00:00",
+      "instrument": "NA",
+      "filter": "BLUE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Mostly noise, no Saturn or rings visible"
+      }
+    },
+    "C3288239_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "bad",
+      "note": "nothing",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-09-05 06:40:34+00:00",
+      "instrument": "NA",
+      "filter": "BLUE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Mostly noise, no Saturn or rings visible"
+      }
+    },
+    "C3290545_GEOMED": {
+      "triage_class": "blank",
+      "verdict": "bad",
+      "note": "All of these from blank/ have a sliver of rings and nothing else, or nothing",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-06 01:09:22+00:00",
+      "instrument": "NA",
+      "filter": "BLUE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Small sliver of rings visible, mostly blank"
+      }
+    },
+    "C3290547_GEOMED": {
+      "triage_class": "blank",
+      "verdict": "bad",
+      "note": "All of these from blank/ have a sliver of rings and nothing else, or nothing",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-06 01:10:58+00:00",
+      "instrument": "NA",
+      "filter": "ORANGE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Minimal content, small bright peak visible"
+      }
+    },
+    "C3290549_GEOMED": {
+      "triage_class": "blank",
+      "verdict": "bad",
+      "note": "All of these from blank/ have a sliver of rings and nothing else, or nothing",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-06 01:12:34+00:00",
+      "instrument": "NA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Small bright feature, mostly blank"
+      }
+    },
+    "C3290551_GEOMED": {
+      "triage_class": "blank",
+      "verdict": "bad",
+      "note": "All of these from blank/ have a sliver of rings and nothing else, or nothing",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-06 01:14:10+00:00",
+      "instrument": "NA",
+      "filter": "UV",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Minimal content with small feature visible"
+      }
+    },
+    "C3290553_GEOMED": {
+      "triage_class": "blank",
+      "verdict": "bad",
+      "note": "All of these from blank/ have a sliver of rings and nothing else, or nothing",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-06 01:15:46+00:00",
+      "instrument": "NA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Mostly noise, no recognizable Saturn or rings visible"
+      }
+    },
+    "C3290819_GEOMED": {
+      "triage_class": "blank",
+      "verdict": "bad",
+      "note": "All of these from blank/ have a sliver of rings and nothing else, or nothing",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-06 03:12:34+00:00",
+      "instrument": "NA",
+      "filter": "BLUE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Small slivers at edges, mostly blank/noisy background"
+      }
+    },
+    "C3290823_GEOMED": {
+      "triage_class": "blank",
+      "verdict": "bad",
+      "note": "All of these from blank/ have a sliver of rings and nothing else, or nothing",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-06 03:15:46+00:00",
+      "instrument": "NA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Thin line sliver visible, otherwise blank"
+      }
+    },
+    "C3290825_GEOMED": {
+      "triage_class": "blank",
+      "verdict": "bad",
+      "note": "All of these from blank/ have a sliver of rings and nothing else, or nothing",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-06 03:17:22+00:00",
+      "instrument": "NA",
+      "filter": "UV",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Thin line at top, small edge features, blank"
+      }
+    },
+    "C3291053_GEOMED": {
+      "triage_class": "blank",
+      "verdict": "bad",
+      "note": "All of these from blank/ have a sliver of rings and nothing else, or nothing",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-06 05:15:46+00:00",
+      "instrument": "NA",
+      "filter": "BLUE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Thin line at top, small slivers, mostly blank"
+      }
+    },
+    "C3291055_GEOMED": {
+      "triage_class": "low_signal",
+      "verdict": "bad",
+      "note": "Either nothing or a sliver of Saturn",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-06 05:17:22+00:00",
+      "instrument": "NA",
+      "filter": "ORANGE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Sliver of Saturn at top edge, barely above noise"
+      }
+    },
+    "C3291057_GEOMED": {
+      "triage_class": "blank",
+      "verdict": "bad",
+      "note": "All of these from blank/ have a sliver of rings and nothing else, or nothing",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-06 05:18:58+00:00",
+      "instrument": "NA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Thin line at top, mostly blank background"
+      }
+    },
+    "C3291059_GEOMED": {
+      "triage_class": "low_signal",
+      "verdict": "bad",
+      "note": "Either nothing or a sliver of Saturn",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-06 05:20:34+00:00",
+      "instrument": "NA",
+      "filter": "UV",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Sliver of Saturn on left edge, barely above noise"
+      }
+    },
+    "C3291101_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "bad",
+      "note": "sliver of saturn",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-09-06 05:22:10+00:00",
+      "instrument": "NA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Clear Saturn sliver on left side"
+      }
+    },
+    "C3291329_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "bad",
+      "note": "sliver of ring",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-09-06 07:20:34+00:00",
+      "instrument": "NA",
+      "filter": "ORANGE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Small ring sliver in upper left area"
+      }
+    },
+    "C3291331_GEOMED": {
+      "triage_class": "blank",
+      "verdict": "bad",
+      "note": "All of these from blank/ have a sliver of rings and nothing else, or nothing",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-06 07:22:10+00:00",
+      "instrument": "NA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Thin line at top, few small features, blank"
+      }
+    },
+    "C3291333_GEOMED": {
+      "triage_class": "blank",
+      "verdict": "bad",
+      "note": "All of these from blank/ have a sliver of rings and nothing else, or nothing",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-06 07:23:46+00:00",
+      "instrument": "NA",
+      "filter": "UV",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Thin lines visible, mostly noisy/blank frame"
+      }
+    },
+    "C3291335_GEOMED": {
+      "triage_class": "low_signal",
+      "verdict": "bad",
+      "note": "Either nothing or a sliver of Saturn",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-06 07:25:22+00:00",
+      "instrument": "NA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Sliver of Saturn on left edge, barely above noise"
+      }
+    },
+    "C3291601_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "good",
+      "note": "half of Saturn",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-09-06 09:22:10+00:00",
+      "instrument": "NA",
+      "filter": "BLUE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Large Saturn portion in lower left"
+      }
+    },
+    "C3291603_GEOMED": {
+      "triage_class": "low_signal",
+      "verdict": "bad",
+      "note": "Either nothing or a sliver of Saturn",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-06 09:23:46+00:00",
+      "instrument": "NA",
+      "filter": "ORANGE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Horizontal sliver of Saturn across middle, barely visible"
+      }
+    },
+    "C3291605_GEOMED": {
+      "triage_class": "blank",
+      "verdict": "bad",
+      "note": "All of these from blank/ have a sliver of rings and nothing else, or nothing",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-06 09:25:22+00:00",
+      "instrument": "NA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Thin lines and small spots, mostly blank"
+      }
+    },
+    "C3291607_GEOMED": {
+      "triage_class": "blank",
+      "verdict": "bad",
+      "note": "All of these from blank/ have a sliver of rings and nothing else, or nothing",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-06 09:26:58+00:00",
+      "instrument": "NA",
+      "filter": "UV",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Thin lines at top, mostly blank background"
+      }
+    },
+    "C3294143_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "bad",
+      "note": "sliver of ring",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-09-07 05:55:46+00:00",
+      "instrument": "NA",
+      "filter": "ORANGE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Ring sliver visible at bottom"
+      }
+    },
+    "C3297231_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "bad",
+      "note": "nothing",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-09-08 06:34:10+00:00",
+      "instrument": "NA",
+      "filter": "ORANGE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Mostly noise, no Saturn or rings visible"
+      }
+    },
+    "C3300319_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "bad",
+      "note": "nothing",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-09-09 07:12:34+00:00",
+      "instrument": "NA",
+      "filter": "ORANGE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Mostly noise, no Saturn or rings visible"
+      }
+    },
+    "C3302349_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "bad",
+      "note": "sliver of saturn",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-09-09 23:36:34+00:00",
+      "instrument": "NA",
+      "filter": "BLUE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Small Saturn sliver in middle area"
+      }
+    },
+    "C3303133_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "bad",
+      "note": "sliver of ring",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-09-10 05:47:46+00:00",
+      "instrument": "NA",
+      "filter": "ORANGE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Ring sliver visible at bottom"
+      }
+    },
+    "C3306221_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "bad",
+      "note": "nothing",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-09-11 06:26:10+00:00",
+      "instrument": "NA",
+      "filter": "ORANGE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Mostly noise, no Saturn or rings visible"
+      }
+    },
+    "C3311436_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "good",
+      "note": "noisy horizontal bands",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-09-13 00:14:10+00:00",
+      "instrument": "NA",
+      "filter": "ORANGE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Saturn with horizontal banding artifacts"
+      }
+    },
+    "C3314230_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "good",
+      "note": "tiny noise horizontal band",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-09-13 22:33:22+00:00",
+      "instrument": "NA",
+      "filter": "ORANGE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Saturn with small horizontal noise band"
+      }
+    },
+    "C3315224_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "Looks_good and all fine.",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-14 06:28:34+00:00",
+      "instrument": "NA",
+      "filter": "ORANGE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Clear complete Saturn with visible rings"
+      }
+    },
+    "C3318301_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "bad",
+      "note": "sliver of saturn",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-09-15 06:58:10+00:00",
+      "instrument": "NA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Small Saturn sliver at right edge"
+      }
+    },
+    "C3324159_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "bad",
+      "note": "sliver of saturn",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-09-17 06:08:34+00:00",
+      "instrument": "NA",
+      "filter": "BLUE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Small Saturn sliver at bottom right"
+      }
+    },
+    "C3326741_GEOMED": {
+      "triage_class": "blank",
+      "verdict": "bad",
+      "note": "All of these from blank/ have a sliver of rings and nothing else, or nothing",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-18 02:42:10+00:00",
+      "instrument": "NA",
+      "filter": "ORANGE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Thin line sliver, small edge spots, blank"
+      }
+    },
+    "C3326745_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "good",
+      "note": "half of Saturn",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-09-18 02:45:22+00:00",
+      "instrument": "NA",
+      "filter": "UV",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Half of Saturn visible across multiple panels"
+      }
+    },
+    "C3326747_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "bad",
+      "note": "sliver of rings",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-09-18 02:46:58+00:00",
+      "instrument": "NA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Sliver of rings with significant horizontal banding"
+      }
+    },
+    "C3355003_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "bad",
+      "note": "nothing",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-09-27 12:35:46+00:00",
+      "instrument": "NA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "No recognizable Saturn or rings, just noise"
+      }
+    },
+    "C3355241_GEOMED": {
+      "triage_class": "pointing",
+      "verdict": "good",
+      "note": "All fine",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-27 14:42:10+00:00",
+      "instrument": "NA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Complete Saturn and rings, clear well-formed view"
+      }
+    },
+    "C3355459_GEOMED": {
+      "triage_class": "pointing",
+      "verdict": "good",
+      "note": "All fine",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-27 16:32:34+00:00",
+      "instrument": "NA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Complete Saturn and rings, clear well-formed view"
+      }
+    },
+    "C3355505_GEOMED": {
+      "triage_class": "pointing",
+      "verdict": "good",
+      "note": "All fine",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-27 16:37:22+00:00",
+      "instrument": "NA",
+      "filter": "ORANGE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Complete Saturn and rings, clear well-formed view"
+      }
+    },
+    "C3355511_GEOMED": {
+      "triage_class": "pointing",
+      "verdict": "good",
+      "note": "All fine",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-27 16:42:10+00:00",
+      "instrument": "NA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Complete Saturn and rings, clear well-formed view"
+      }
+    },
+    "C3355517_GEOMED": {
+      "triage_class": "pointing",
+      "verdict": "good",
+      "note": "All fine",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-27 16:46:58+00:00",
+      "instrument": "NA",
+      "filter": "UV",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Complete Saturn and rings, clear well-formed view"
+      }
+    },
+    "C3355523_GEOMED": {
+      "triage_class": "pointing",
+      "verdict": "good",
+      "note": "All fine",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-27 16:51:46+00:00",
+      "instrument": "NA",
+      "filter": "CLEAR",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Complete Saturn and rings, clear well-formed view"
+      }
+    },
+    "C3355733_GEOMED": {
+      "triage_class": "pointing",
+      "verdict": "good",
+      "note": "All fine",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-27 18:35:46+00:00",
+      "instrument": "NA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Complete Saturn and rings, clear well-formed view"
+      }
+    },
+    "C3355739_GEOMED": {
+      "triage_class": "pointing",
+      "verdict": "good",
+      "note": "All fine",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-27 18:40:34+00:00",
+      "instrument": "NA",
+      "filter": "ORANGE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Complete Saturn and rings, clear well-formed view"
+      }
+    },
+    "C3355745_GEOMED": {
+      "triage_class": "pointing",
+      "verdict": "good",
+      "note": "All fine",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-27 18:45:22+00:00",
+      "instrument": "NA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Complete Saturn and rings, clear well-formed view"
+      }
+    },
+    "C3355751_GEOMED": {
+      "triage_class": "pointing",
+      "verdict": "good",
+      "note": "All fine",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-27 18:50:10+00:00",
+      "instrument": "NA",
+      "filter": "UV",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Complete Saturn and rings, clear well-formed view"
+      }
+    },
+    "C3357305_GEOMED": {
+      "triage_class": "pointing",
+      "verdict": "good",
+      "note": "All fine",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-28 07:01:22+00:00",
+      "instrument": "NA",
+      "filter": "BLUE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Complete Saturn and rings, clear well-formed view"
+      }
+    },
+    "C3357307_GEOMED": {
+      "triage_class": "pointing",
+      "verdict": "good",
+      "note": "All fine",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-28 07:02:58+00:00",
+      "instrument": "NA",
+      "filter": "ORANGE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Complete Saturn and rings, dark line artifact present"
+      }
+    },
+    "C3357309_GEOMED": {
+      "triage_class": "pointing",
+      "verdict": "good",
+      "note": "All fine",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-28 07:04:34+00:00",
+      "instrument": "NA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Complete Saturn and rings, clear well-formed view"
+      }
+    },
+    "C3357311_GEOMED": {
+      "triage_class": "pointing",
+      "verdict": "good",
+      "note": "All fine",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-28 07:06:10+00:00",
+      "instrument": "NA",
+      "filter": "UV",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Complete Saturn and rings, clear well-formed view"
+      }
+    },
+    "C3357313_GEOMED": {
+      "triage_class": "pointing",
+      "verdict": "good",
+      "note": "All fine",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-28 07:07:46+00:00",
+      "instrument": "NA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Complete Saturn and rings, clear well-formed view"
+      }
+    },
+    "C3359339_GEOMED": {
+      "triage_class": "blank",
+      "verdict": "bad",
+      "note": "All of these from blank/ have a sliver of rings and nothing else, or nothing",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-28 23:28:34+00:00",
+      "instrument": "NA",
+      "filter": "ORANGE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Small slivers visible, mostly blank background"
+      }
+    },
+    "C3359341_GEOMED": {
+      "triage_class": "blank",
+      "verdict": "bad",
+      "note": "All of these from blank/ have a sliver of rings and nothing else, or nothing",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-28 23:30:10+00:00",
+      "instrument": "NA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Small curved piece visible, mostly blank frame"
+      }
+    },
+    "C3359343_GEOMED": {
+      "triage_class": "blank",
+      "verdict": "bad",
+      "note": "All of these from blank/ have a sliver of rings and nothing else, or nothing",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-28 23:31:46+00:00",
+      "instrument": "NA",
+      "filter": "UV",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Small curved feature visible, mostly blank background"
+      }
+    },
+    "C3359345_GEOMED": {
+      "triage_class": "low_signal",
+      "verdict": "bad",
+      "note": "Either nothing or a sliver of Saturn",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-28 23:33:22+00:00",
+      "instrument": "NA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Sliver of Saturn visible in multiple brightness stretches"
+      }
+    },
+    "C3360119_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "bad",
+      "note": "sliver of ring",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-09-29 05:36:34+00:00",
+      "instrument": "NA",
+      "filter": "BLUE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Sliver of rings visible in center panels"
+      }
+    },
+    "C3363949_GEOMED": {
+      "triage_class": "pointing",
+      "verdict": "good",
+      "note": "All fine",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-30 12:24:34+00:00",
+      "instrument": "NA",
+      "filter": "BLUE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Complete Saturn and rings, clear well-formed view"
+      }
+    },
+    "C3363951_GEOMED": {
+      "triage_class": "pointing",
+      "verdict": "good",
+      "note": "All fine",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-30 12:26:10+00:00",
+      "instrument": "NA",
+      "filter": "ORANGE",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "complete Saturn and rings, clean"
+      }
+    },
+    "C3363953_GEOMED": {
+      "triage_class": "pointing",
+      "verdict": "good",
+      "note": "All fine",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-30 12:27:46+00:00",
+      "instrument": "NA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "complete Saturn and rings, clean"
+      }
+    },
+    "C3363955_GEOMED": {
+      "triage_class": "pointing",
+      "verdict": "good",
+      "note": "All fine",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-30 12:29:22+00:00",
+      "instrument": "NA",
+      "filter": "UV",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "complete Saturn below a black dropped-scan band across the upper third"
+      }
+    },
+    "C3363957_GEOMED": {
+      "triage_class": "pointing",
+      "verdict": "good",
+      "note": "All fine",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-09-30 12:30:58+00:00",
+      "instrument": "NA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "complete Saturn and rings, clean"
+      }
+    },
+    "C3391153_GEOMED": {
+      "triage_class": "dc_offset",
+      "verdict": "bad",
+      "note": "None useful, some have a sliver of Saturn",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-10-09 14:03:46+00:00",
+      "instrument": "NA",
+      "filter": "BLUE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "DC offset gradient dominates, minimal Saturn visible"
+      }
+    },
+    "C3394013_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "bad",
+      "note": "sliver of ring",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-10-10 12:43:46+00:00",
+      "instrument": "NA",
+      "filter": "UV",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Sliver of ring at top center area"
+      }
+    },
+    "C3397051_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "Looks_good and all fine.",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-10-11 13:14:10+00:00",
+      "instrument": "NA",
+      "filter": "UV",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Clear well-formed Saturn with detailed rings"
+      }
+    },
+    "C3397333_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "good",
+      "note": "perfectly fine",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-10-11 15:23:46+00:00",
+      "instrument": "NA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Clear complete view Saturn and rings, perfectly fine"
+      }
+    },
+    "C3403209_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "bad",
+      "note": "nothing, but horizontal bars",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-10-13 14:16:34+00:00",
+      "instrument": "NA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "No content, prominent horizontal banding artifacts"
+      }
+    },
+    "C3414019_GEOMED": {
+      "triage_class": "dc_offset",
+      "verdict": "bad",
+      "note": "None useful, some have a sliver of Saturn",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-10-17 04:48:34+00:00",
+      "instrument": "NA",
+      "filter": "BLUE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "DC offset gradient pattern, possibly small sliver"
+      }
+    },
+    "C3430157_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "good",
+      "note": "most of Saturn, possible scaling difficulties",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-10-22 14:06:58+00:00",
+      "instrument": "NA",
+      "filter": "UV",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Most of Saturn with scaling/rendering issues visible"
+      }
+    },
+    "C3430221_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "bad",
+      "note": "sliver of Saturn",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-10-22 14:26:10+00:00",
+      "instrument": "NA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Sliver of Saturn crescent in bottom panels"
+      }
+    },
+    "C3435555_GEOMED": {
+      "triage_class": "dc_offset",
+      "verdict": "bad",
+      "note": "None useful, some have a sliver of Saturn",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-10-24 09:17:22+00:00",
+      "instrument": "NA",
+      "filter": "BLUE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Bright artifact at top, DC offset gradient"
+      }
+    },
+    "C3441514_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "bad",
+      "note": "sliver of Saturn, horizontal bars",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-10-26 08:44:34+00:00",
+      "instrument": "NA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Thin sliver Saturn with horizontal banding artifacts"
+      }
+    },
+    "C3443240_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "good",
+      "note": "most of Saturn",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-10-26 22:41:22+00:00",
+      "instrument": "NA",
+      "filter": "UV",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Substantial portion of Saturn with rings extended"
+      }
+    },
+    "C3443514_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "Looks_good and all fine.",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-10-27 00:44:34+00:00",
+      "instrument": "NA",
+      "filter": "UV",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Clear Saturn with visible ring structure"
+      }
+    },
+    "C3444526_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "Looks_good and all fine.",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-10-27 08:54:10+00:00",
+      "instrument": "NA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Bright clear Saturn with well-defined rings"
+      }
+    },
+    "C3445804_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "Looks_good and all fine.",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-10-27 19:00:34+00:00",
+      "instrument": "NA",
+      "filter": "UV",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Complete Saturn with visible rings, edge view"
+      }
+    },
+    "C3450702_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "Looks_good and all fine.",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-10-29 09:58:10+00:00",
+      "instrument": "NA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Clear Saturn with good ring definition"
+      }
+    },
+    "C3453246_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "Looks_good and all fine.",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-10-30 06:33:22+00:00",
+      "instrument": "NA",
+      "filter": "BLUE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Well-formed Saturn with detailed ring bands"
+      }
+    },
+    "C3454024_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "Looks_good and all fine.",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-10-30 12:39:46+00:00",
+      "instrument": "NA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Complete clear Saturn with defined rings"
+      }
+    },
+    "C3455528_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "Looks_good and all fine.",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-10-31 00:42:58+00:00",
+      "instrument": "NA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Well-defined complete Saturn across panels"
+      }
+    },
+    "C3456838_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "Looks_good and all fine.",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-10-31 11:14:58+00:00",
+      "instrument": "NA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Saturn with complete rings clearly visible"
+      }
+    },
+    "C3456842_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "Looks_good and all fine.",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-10-31 11:18:10+00:00",
+      "instrument": "NA",
+      "filter": "BLUE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Clear complete Saturn with rings defined"
+      }
+    },
+    "C3457120_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "Looks_good and all fine.",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-10-31 13:24:34+00:00",
+      "instrument": "NA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Complete Saturn with good ring detail"
+      }
+    },
+    "C3457354_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "Looks_good and all fine.",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-10-31 15:27:46+00:00",
+      "instrument": "NA",
+      "filter": "BLUE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Well-formed Saturn and rings clearly visible"
+      }
+    },
+    "C3458410_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "Looks_good and all fine.",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-10-31 23:40:34+00:00",
+      "instrument": "NA",
+      "filter": "BLUE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Complete Saturn with detailed ring structure"
+      }
+    },
+    "C3459418_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "Looks_good and all fine.",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-11-01 07:59:46+00:00",
+      "instrument": "NA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Clear Saturn with well-defined rings"
+      }
+    },
+    "C3460708_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "Looks_good and all fine.",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-11-01 18:15:46+00:00",
+      "instrument": "NA",
+      "filter": "ORANGE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Well-formed Saturn with good ring detail"
+      }
+    },
+    "C3460950_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "Looks_good and all fine.",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-11-01 20:25:22+00:00",
+      "instrument": "NA",
+      "filter": "BLUE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Saturn and rings completely visible, perfect framing"
+      }
+    },
+    "C3461458_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "Looks_good and all fine.",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-11-02 00:31:46+00:00",
+      "instrument": "NA",
+      "filter": "BLUE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Saturn and rings completely visible, perfect framing"
+      }
+    },
+    "C3462545_GEOMED": {
+      "triage_class": "dc_offset",
+      "verdict": "bad",
+      "note": "None useful, some have a sliver of Saturn",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-11-02 09:06:58+00:00",
+      "instrument": "WA",
+      "filter": "ORANGE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Mostly noise throughout, no clear Saturn detected"
+      }
+    },
+    "C3462548_GEOMED": {
+      "triage_class": "dc_offset",
+      "verdict": "bad",
+      "note": "None useful, some have a sliver of Saturn",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-11-02 09:11:46+00:00",
+      "instrument": "NA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Bright sliver at bottom corner, rest dark"
+      }
+    },
+    "C3463018_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "Looks_good and all fine.",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-11-02 12:47:46+00:00",
+      "instrument": "NA",
+      "filter": "BLUE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Saturn and rings completely visible, perfect framing"
+      }
+    },
+    "C3464548_GEOMED": {
+      "triage_class": "saturated",
+      "verdict": "good",
+      "note": "Perfectly fine",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-11-03 01:11:46+00:00",
+      "instrument": "NA",
+      "filter": "CLEAR",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "dramatic close limb and ring sweep; fine frame, though not a whole Saturn"
+      }
+    },
+    "C3471727_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "bad",
+      "note": "sliver of ring",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-11-05 10:28:34+00:00",
+      "instrument": "WA",
+      "filter": "BLUE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Small white sliver of rings visible in middle"
+      }
+    },
+    "C3473306_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "good",
+      "note": "very close, disruptive horizontal bars but maybe goes to the dwell section",
+      "note_scope": "line",
+      "dwell_candidate": true,
+      "image_time": "1980-11-05 23:02:10+00:00",
+      "instrument": "NA",
+      "filter": "BLUE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Close ring detail with disruptive horizontal white bars"
+      }
+    },
+    "C3473834_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "bad",
+      "note": "Small close in view of rings, but too mess, noise and cropped",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-11-06 03:24:34+00:00",
+      "instrument": "NA",
+      "filter": "CLEAR",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Cropped messy close ring views, fragmented sections"
+      }
+    },
+    "C3476419_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "good",
+      "note": "close, dramatic view of rings, big disruptive horizontal bar, still may show in dwell section",
+      "note_scope": "line",
+      "dwell_candidate": true,
+      "image_time": "1980-11-07 00:00:34+00:00",
+      "instrument": "NA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Dramatic close ring view with disruptive white bar"
+      }
+    },
+    "C3480553_GEOMED": {
+      "triage_class": "low_signal",
+      "verdict": "bad",
+      "note": "Either nothing or a sliver of Saturn",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-11-08 09:15:46+00:00",
+      "instrument": "NA",
+      "filter": "CLEAR",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Starfield with no recognizable Saturn or rings"
+      }
+    },
+    "C3480608_GEOMED": {
+      "triage_class": "low_signal",
+      "verdict": "bad",
+      "note": "Either nothing or a sliver of Saturn",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-11-08 09:27:46+00:00",
+      "instrument": "NA",
+      "filter": "CLEAR",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Starfield with no recognizable Saturn or rings"
+      }
+    },
+    "C3480642_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "bad",
+      "note": "Some have a corner with Saturn in it.",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-11-08 09:54:58+00:00",
+      "instrument": "NA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Mostly noise with small Saturn corner visible"
+      }
+    },
+    "C3481341_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "bad",
+      "note": "Some have a corner with Saturn in it.",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-11-08 15:30:10+00:00",
+      "instrument": "NA",
+      "filter": "CLEAR",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Saturn sliver on left edge, low signal frame"
+      }
+    },
+    "C3481401_GEOMED": {
+      "triage_class": "saturated",
+      "verdict": "bad",
+      "note": "Just a sliver of ring",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-11-08 15:46:10+00:00",
+      "instrument": "NA",
+      "filter": "CLEAR",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree_with_note",
+        "saw": "bright limb arc across the top -- Saturn's limb rather than a ring sliver"
+      }
+    },
+    "C3481405_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "bad",
+      "note": "Some have a corner with Saturn in it.",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-11-08 15:49:22+00:00",
+      "instrument": "NA",
+      "filter": "CLEAR",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Saturn corner visible bottom left, incomplete frame"
+      }
+    },
+    "C3481417_GEOMED": {
+      "triage_class": "saturated",
+      "verdict": "good",
+      "note": "Very close in, looks possibly cool if we fix the color scale, probably for dwell section",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-08 15:58:58+00:00",
+      "instrument": "NA",
+      "filter": "CLEAR",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "close-in disc, black under pipeline, full detail when equalized"
+      }
+    },
+    "C3481433_GEOMED": {
+      "triage_class": "saturated",
+      "verdict": "good",
+      "note": "Very close in, looks possibly cool if we fix the color scale, probably for dwell section",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-08 16:11:46+00:00",
+      "instrument": "NA",
+      "filter": "CLEAR",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "close-in disc with a dark diagonal ring edge; needs a new stretch"
+      }
+    },
+    "C3483201_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "From looks good and has dramatic ring shots, probably useful for the dwell section",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-09 06:10:10+00:00",
+      "instrument": "NA",
+      "filter": "CLEAR",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Dramatic edge-on ring view, clear structure"
+      }
+    },
+    "C3483205_GEOMED": {
+      "triage_class": "saturated",
+      "verdict": "bad",
+      "note": "Just a sliver of ring",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-11-09 06:13:22+00:00",
+      "instrument": "NA",
+      "filter": "CLEAR",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "small bright ring piece top-right plus one bright point source"
+      }
+    },
+    "C3483209_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "good",
+      "note": "dramatic sliver of rings",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-11-09 06:16:34+00:00",
+      "instrument": "NA",
+      "filter": "CLEAR",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Dramatic close edge-on view of Saturn's rings"
+      }
+    },
+    "C3483213_GEOMED": {
+      "triage_class": "saturated",
+      "verdict": "bad",
+      "note": "Just a sliver of ring",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-11-09 06:19:46+00:00",
+      "instrument": "NA",
+      "filter": "CLEAR",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "disagree_mild",
+        "saw": "broad sweeping ring arcs, more dramatic than 'just a sliver'; worth a dwell look"
+      }
+    },
+    "C3484710_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "bad",
+      "note": "Some have a corner with Saturn in it.",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-11-09 18:17:22+00:00",
+      "instrument": "NA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Saturn sliver on left edge, mostly empty frame"
+      }
+    },
+    "C3484728_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "bad",
+      "note": "Some have a corner with Saturn in it.",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-11-09 18:31:46+00:00",
+      "instrument": "NA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Saturn corner visible bottom right, incomplete frame"
+      }
+    },
+    "C3484740_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "bad",
+      "note": "Some have a corner with Saturn in it.",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-11-09 18:41:22+00:00",
+      "instrument": "NA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Saturn sliver on left edge, mostly empty frame"
+      }
+    },
+    "C3484958_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "good",
+      "note": "dramatic close sliver of Saturn, maybe for dwell section",
+      "note_scope": "line",
+      "dwell_candidate": true,
+      "image_time": "1980-11-09 20:31:46+00:00",
+      "instrument": "NA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Dramatic close crescent of Saturn visible"
+      }
+    },
+    "C3485028_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "bad",
+      "note": "Some have a corner with Saturn in it.",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-11-09 20:55:46+00:00",
+      "instrument": "NA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Saturn edge-cut on left and top, incomplete view"
+      }
+    },
+    "C3485058_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "bad",
+      "note": "Some have a corner with Saturn in it.",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-11-09 21:19:46+00:00",
+      "instrument": "NA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Saturn corner sliver upper left, mostly empty frame"
+      }
+    },
+    "C3487158_GEOMED": {
+      "triage_class": "saturated",
+      "verdict": "good",
+      "note": "Very close in, looks possibly cool if we fix the color scale, probably for dwell section",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-10 14:07:46+00:00",
+      "instrument": "NA",
+      "filter": "CLEAR",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "close-in banded disc, invisible until equalized"
+      }
+    },
+    "C3487625_GEOMED": {
+      "triage_class": "saturated",
+      "verdict": "good",
+      "note": "Very close in, looks possibly cool if we fix the color scale, probably for dwell section",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-10 17:41:22+00:00",
+      "instrument": "NA",
+      "filter": "CLEAR",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "close-in banded disc, invisible until equalized"
+      }
+    },
+    "C3487639_GEOMED": {
+      "triage_class": "saturated",
+      "verdict": "good",
+      "note": "Very close in, looks possibly cool if we fix the color scale, probably for dwell section",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-10 17:52:34+00:00",
+      "instrument": "NA",
+      "filter": "BLUE",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "close-in banded disc with limb at top-left"
+      }
+    },
+    "C3487903_GEOMED": {
+      "triage_class": "saturated",
+      "verdict": "good",
+      "note": "Very close in, looks possibly cool if we fix the color scale, probably for dwell section",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-10 19:47:46+00:00",
+      "instrument": "NA",
+      "filter": "CLEAR",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "close-in banded disc, reseau grid clearly visible"
+      }
+    },
+    "C3487917_GEOMED": {
+      "triage_class": "saturated",
+      "verdict": "good",
+      "note": "Very close in, looks possibly cool if we fix the color scale, probably for dwell section",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-10 19:58:58+00:00",
+      "instrument": "NA",
+      "filter": "BLUE",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "close-in banded disc, invisible until equalized"
+      }
+    },
+    "C3492654_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "From looks good and has dramatic ring shots, probably useful for the dwell section",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 10:04:34+00:00",
+      "instrument": "WA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Dramatic edge-on ring view, clear structure"
+      }
+    },
+    "C3492658_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "From looks good and has dramatic ring shots, probably useful for the dwell section",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 10:07:46+00:00",
+      "instrument": "WA",
+      "filter": "ORANGE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Dramatic edge-on ring view, clear structure"
+      }
+    },
+    "C3492707_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "From looks good and has dramatic ring shots, probably useful for the dwell section",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 10:12:34+00:00",
+      "instrument": "WA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Dramatic Saturn and ring view, excellent framing"
+      }
+    },
+    "C3492821_GEOMED": {
+      "triage_class": "low_signal",
+      "verdict": "good",
+      "note": "Has a dramatic ring view",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-11-12 11:14:10+00:00",
+      "instrument": "WA",
+      "filter": "CH4_JS",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Dramatic close-up of Saturn's rings filling frame"
+      }
+    },
+    "C3494214_GEOMED": {
+      "triage_class": "blank",
+      "verdict": "bad",
+      "note": "All of these from blank/ have a sliver of rings and nothing else, or nothing",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-11-12 22:20:34+00:00",
+      "instrument": "WA",
+      "filter": "CLEAR",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Uniform noise throughout, no recognizable features"
+      }
+    },
+    "C3496417_GEOMED": {
+      "triage_class": "blank",
+      "verdict": "bad",
+      "note": "All of these from blank/ have a sliver of rings and nothing else, or nothing",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-11-13 15:56:34+00:00",
+      "instrument": "WA",
+      "filter": "CLEAR",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Bright spot at corner, mostly blank background"
+      }
+    },
+    "C3496445_GEOMED": {
+      "triage_class": "blank",
+      "verdict": "bad",
+      "note": "All of these from blank/ have a sliver of rings and nothing else, or nothing",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-11-13 16:18:58+00:00",
+      "instrument": "WA",
+      "filter": "CLEAR",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Curved features at edges, mostly blank background"
+      }
+    },
+    "C3503623_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "bad",
+      "note": "nothing, vertical bars this time",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-11-16 01:39:47+00:00",
+      "instrument": "NA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "No content, vertical white and dark bars"
+      }
+    },
+    "C3503653_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "bad",
+      "note": "Some have a corner with Saturn in it.",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-11-16 02:03:47+00:00",
+      "instrument": "NA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Saturn corner visible upper left, incomplete frame"
+      }
+    },
+    "C3503723_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "good",
+      "note": "very close in, possibly dramatic, view lacks texture, maybe for dwell section",
+      "note_scope": "line",
+      "dwell_candidate": true,
+      "image_time": "1980-11-16 02:27:47+00:00",
+      "instrument": "NA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Close Saturn limb/edge detail lacking fine texture"
+      }
+    },
+    "C3503753_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "bad",
+      "note": "nothing, vertical bars",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-11-16 02:51:47+00:00",
+      "instrument": "NA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "No content, vertical white and dark banding"
+      }
+    },
+    "C3503823_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "bad",
+      "note": "nothing, vertical bars",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-11-16 03:15:47+00:00",
+      "instrument": "NA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Vertical bars, no recognizable Saturn"
+      }
+    },
+    "C3503847_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "good",
+      "note": "very close in, dramatic, maybe for dwell section",
+      "note_scope": "line",
+      "dwell_candidate": true,
+      "image_time": "1980-11-16 03:34:59+00:00",
+      "instrument": "NA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Bright Saturn crescent, dramatic closeup"
+      }
+    },
+    "C3503853_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "bad",
+      "note": "nothing, vertical bars",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-11-16 03:39:47+00:00",
+      "instrument": "NA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Vertical bars, no recognizable content"
+      }
+    },
+    "C3503923_GEOMED": {
+      "triage_class": "banded",
+      "verdict": null,
+      "note": "",
+      "note_scope": "none",
+      "dwell_candidate": false,
+      "image_time": "1980-11-16 04:03:47+00:00",
+      "instrument": "NA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "not_reviewed_by_human",
+        "saw": "heavy vertical bright/dark bar corruption, no recognizable Saturn; matches the C3503623/753/823/853 group the human called bad"
+      }
+    },
+    "C3503953_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "good",
+      "note": "very dramatic close up ring photo, will need work with presentation, dwell section",
+      "note_scope": "line",
+      "dwell_candidate": true,
+      "image_time": "1980-11-16 04:27:47+00:00",
+      "instrument": "NA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Horizontal ring structure, dramatic closeup"
+      }
+    },
+    "C3504023_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "good",
+      "note": "very dramatic close up ring photo, will need work with presentation, dwell section",
+      "note_scope": "line",
+      "dwell_candidate": true,
+      "image_time": "1980-11-16 04:51:47+00:00",
+      "instrument": "NA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Horizontal ring bands, dramatic closeup"
+      }
+    },
+    "C3512023_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "bad",
+      "note": "sliver of rings, horizontal bars",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-11-18 20:51:47+00:00",
+      "instrument": "WA",
+      "filter": "BLUE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Thin sliver of rings visible at edge"
+      }
+    },
+    "C3519759_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "bad",
+      "note": "nothing",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-11-21 10:54:11+00:00",
+      "instrument": "WA",
+      "filter": "CLEAR",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Mostly noise, no recognizable structure"
+      }
+    },
+    "C3532608_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "bad",
+      "note": "nothing",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-11-25 17:25:23+00:00",
+      "instrument": "WA",
+      "filter": "CLEAR",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Uniform noise throughout, nothing visible"
+      }
+    },
+    "C3535147_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "good",
+      "note": "saturn close up, may need work to present, lots of disruptive defects",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-11-26 13:58:59+00:00",
+      "instrument": "NA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Ring structure visible, heavily disrupted defects"
+      }
+    },
+    "C3551357_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "bad",
+      "note": "saturn visible, too much disruptive defects",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-12-01 23:42:59+00:00",
+      "instrument": "NA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Saturn visible but extremely disrupted artifacts"
+      }
+    },
+    "C3551404_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "bad",
+      "note": "nothing, all disruptive defects",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-12-01 23:48:35+00:00",
+      "instrument": "NA",
+      "filter": "UV",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Banded noise, no clear Saturn structure"
+      }
+    },
+    "C3551411_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "bad",
+      "note": "saturn visible, too much disruptive defects",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-12-01 23:54:11+00:00",
+      "instrument": "NA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Saturn edge visible, heavily disrupted defects"
+      }
+    },
+    "C3551425_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "bad",
+      "note": "saturn visible, too much disruptive defects",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-12-02 00:05:23+00:00",
+      "instrument": "NA",
+      "filter": "CLEAR",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Ring bands visible, heavy noise overlay"
+      }
+    },
+    "C3565107_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "bad",
+      "note": "sliver of Saturn",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-12-06 13:26:59+00:00",
+      "instrument": "NA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Thin curved Saturn sliver at middle edge"
+      }
+    },
+    "C3580842_GEOMED": {
+      "triage_class": "dc_offset",
+      "verdict": "bad",
+      "note": "None useful, some have a sliver of Saturn",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-12-11 19:30:59+00:00",
+      "instrument": "NA",
+      "filter": "BLUE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Saturn ring sliver visible at top"
+      }
+    },
+    "C3592025_GEOMED": {
+      "triage_class": "dc_offset",
+      "verdict": "bad",
+      "note": "None useful, some have a sliver of Saturn",
+      "note_scope": "section",
+      "dwell_candidate": false,
+      "image_time": "1980-12-15 12:53:23+00:00",
+      "instrument": "NA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Partial Saturn visible but BAD verdict reasonable"
+      }
+    },
+    "C3592547_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "bad",
+      "note": "sliver of saturn",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-12-15 17:10:59+00:00",
+      "instrument": "NA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Thin curved Saturn sliver visible"
+      }
+    },
+    "C3593116_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "bad",
+      "note": "nothing",
+      "note_scope": "line",
+      "dwell_candidate": false,
+      "image_time": "1980-12-15 21:34:11+00:00",
+      "instrument": "NA",
+      "filter": "BLUE",
+      "review": {
+        "reviewer": "claude-haiku-4-5",
+        "agreement": "agree",
+        "saw": "Mostly noise, no recognizable structure"
+      }
+    }
+  }
+}
