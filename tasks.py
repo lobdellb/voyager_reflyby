@@ -72,12 +72,74 @@ def saturn_centered_scaled(c):
 
 @task(name="run-all")
 def run_all(c):
-    """Run every stage through cog in dependency order."""
+    """Run every stage in dependency order (ingest through saturn_centered_scaled).
+
+    Each stage runs exactly ONCE. Calling run_with_deps per stage instead would
+    re-run every upstream stage for each downstream one -- ingest seven times over
+    -- and a completed stage is only *nearly* free: ingest still re-verifies every
+    archive against the database, which is minutes of work to conclude there is
+    nothing to do.
+    """
     from voyager_flyby import pipeline
 
     conn = _connect()
-    for name in pipeline.registry():
-        pipeline.run_with_deps(conn, name)
+    stages = pipeline.registry()
+    order: list[str] = []
+    for name in stages:
+        for dep in pipeline.dependency_order(stages, name):
+            if dep not in order:
+                order.append(dep)
+    for name in order:
+        print(f"[pipeline] running stage: {name}")
+        stages[name].run(conn)
+
+
+# Stages whose output depends on qc's verdicts, and the tables they own. Dropping
+# these is how a rebuild starts from nothing: mark-dirty alone leaves rows for
+# products that are no longer is_used, and those orphans are what make
+# "rows == is_used" assertions fail.
+DERIVED = {
+    "qc": None,  # mutates image_metadata in place; no table of its own
+    "normalize": "histogram_norm",
+    "cog": "image_cog",
+    "spice": "spice_geometry",
+    "saturn_centered_scaled": "saturn_centered_scaled",
+}
+
+
+@task(name="reset-derived")
+def reset_derived(c, yes=False):
+    """Drop every table derived from qc's verdicts, so the next run rebuilds them.
+
+    Deliberately does NOT touch ingest (image_metadata and the pickles are
+    expensive and independent of the labels), opus_geometry, horizons_state or
+    spice_kernels (functions of cached external responses, not of is_used).
+
+    Destructive: prints what it would do unless --yes is given.
+    """
+    from voyager_flyby import db
+
+    conn = _connect()
+    tables = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    plan = [(stage, table) for stage, table in DERIVED.items()]
+    for stage, table in plan:
+        state = len(db.done_ids(conn, stage))
+        rows = (
+            conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+            if table and table in tables
+            else 0
+        )
+        what = f"drop {table} ({rows} rows)" if table and table in tables else "no table"
+        print(f"  {stage:<24} {what}, clear {state} pipeline_state row(s)")
+    if not yes:
+        print("\nnothing done. re-run with --yes to actually drop them.")
+        return
+    for stage, table in plan:
+        if table and table in tables:
+            conn.execute(f"DROP TABLE {table}")
+        db.clear_state(conn, stage)
+    conn.commit()
+    print("\ndropped. run `inv run-all` to rebuild.")
 
 
 @task

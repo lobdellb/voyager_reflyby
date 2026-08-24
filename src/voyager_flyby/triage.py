@@ -356,14 +356,24 @@ def render_sheet(pid: str, a: np.ndarray, s: FrameStats, meta: dict, cls: str) -
 
 
 def candidate_ids(conn: sqlite3.Connection) -> list[str]:
-    """Every frame worth a second look: the hand-flagged list, plus the known
-    bad-pointing sequences and the odd extra, both of which are kept out of the
-    export by something other than that list."""
-    from voyager_flyby.stages.qc import load_bad_list
+    """Every frame worth a second look.
 
+    Four sources, unioned: everything the hand review has already labelled (so a
+    verdict can be re-examined when the thing that caused it changes), the known
+    bad-pointing sequences and the odd extra (both kept out of the export by
+    something other than a verdict), and every frame inside the dwell window.
+
+    The window is included explicitly rather than left to the fact that its 93
+    frames happen to be labelled already: if the endpoints move, the sheets
+    should follow them.
+    """
     known = {r[0] for r in conn.execute("SELECT product_id FROM image_metadata")}
-    flagged = load_bad_list(config.SATURN_BAD_IMAGES_JSON)
-    ids = (flagged | set(KNOWN_BAD_POINTING) | set(EXTRA_CANDIDATES)) & known
+    ids = (
+        set(load_labels())
+        | set(KNOWN_BAD_POINTING)
+        | set(EXTRA_CANDIDATES)
+        | set(dwell_window_ids(conn))
+    ) & known
     return sorted(ids)
 
 

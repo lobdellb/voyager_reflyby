@@ -153,18 +153,23 @@ Rules:
 - Single SQLite file: `data/cache/voyager_cache.sqlite`. All tables live there.
 - Schema: hand-written `CREATE TABLE IF NOT EXISTS` in each stage's setup. When
   a schema needs to change, drop the tables and re-run — no migration tool.
+  Indexes are `CREATE INDEX IF NOT EXISTS` alongside them; adding one changes no
+  stored value, so it needs neither a drop nor a dirty.
 - Timestamps: SQLite `TIMESTAMP` column affinity + `detect_types=sqlite3.PARSE_DECLTYPES`
   on the connection. Written as Python `datetime.datetime` (UTC-aware), read back
   as `datetime.datetime`.
 - Pickled numpy arrays: `data/cache/images/{product_id}.pkl` (pickle protocol 5,
   `numpy.ndarray[float32]` of shape `(1000, 1000)`).
-- Hand-curated inputs, checked in: `data/inputs/saturn_bad_images.json` (135
-  `product_id`s excluded by QC) and `data/inputs/passthrough_images.json` (70
-  rendered untouched — see *Scale continuity*). Neither records *why* an entry is
-  on it (`KI-17`). `data/inputs/image_quality_labels.json` does — a hand verdict,
-  note and dwell flag for all 245 reviewed frames (159 good, 86 bad, 109 dwell
-  candidates) — but only the dwell section reads it; `qc` does not yet.
-  `data/inputs/dwell_sequence.json` selects which candidates reach the film.
+- Hand-curated inputs, checked in. There are two, and only two:
+  `data/inputs/image_quality_labels.json` — the hand review's verdict, reason,
+  note, measured triage class and dwell flag for all 245 reviewed frames (159
+  good, 86 bad, 109 dwell candidates) — and `data/inputs/dwell_sequence.json`,
+  which selects which of those candidates reach the film and for how long. The
+  labels file is the **single quality input**: `qc` flags `verdict == "bad"`,
+  `inv excluded` renders the rejections, and the dwell machinery reads the same
+  file. Two earlier lists were deleted once it existed — `saturn_bad_images.json`
+  (a bare list of ids with no reason, `KI-17`) and `passthrough_images.json`
+  (`KI-13`).
 - Raw external responses: `data/external/opus/{product_id}.json`,
   `data/external/horizons/state.txt`.
 - NAIF SPICE kernels: `data/external/spice/*.{bc,bsp,tsc,ti,tls,tpc}` (~40 MB),
@@ -199,7 +204,7 @@ src/voyager_flyby/
 │   ├── spice.py
 │   └── saturn_centered_scaled.py
 ├── spice_geom.py       # pure geometry maths (numpy only, kernel-free)
-├── scale_schedule.py   # scale/centre/rotation maths + the passthrough list
+├── scale_schedule.py   # scale/centre/rotation maths
 │                       #   (numpy only, no DB, Pillow or SPICE)
 ├── export.py           # untracked export recipes and rendering
 ├── triage.py           # bad-image review sheets (stretches, stats, classes)
@@ -250,9 +255,12 @@ columns (populated by `qc`):
 | `is_used`              | INTEGER    | populated by `qc` (computed)              | NULL after ingest, 0/1 after QC   |
 
 `source_archive` is load-bearing, not merely informational: Pass 2 uses it to
-decide whether an archive still has outstanding work without reopening it
-(`ingest.py:122,131`). Streaming a 2.5 GB tarball to discover there is nothing
-to do is the cost it avoids.
+decide whether an archive still has outstanding work without reopening it.
+Streaming a 2.5 GB tarball to discover there is nothing to do is the cost it
+avoids. It carries an index (`idx_image_metadata_source_archive`) because that
+check runs once per archive on every pipeline run, and `image_metadata` rows are
+fat — `pvl_json` holds the whole label — so the unindexed version scanned the
+largest table in the database twenty-two times before any stage did real work.
 
 **Pass 2 — images.** For every `product_id` already in `image_metadata`, extract
 the matching `.IMG` file. Decode VICAR to a `numpy.ndarray` and cast to `float32`
@@ -277,17 +285,34 @@ recorded. If the pickle is missing on disk, treat that `product_id` as pending.
 **Mutates:** `image_metadata` — sets `is_hand_flagged_bad`, `is_saturn_target`,
 `is_used`.
 
-Reads `SATURN_BAD_IMAGES_JSON` (a JSON list of `product_id` strings) and, for
-every row in `image_metadata`, sets:
+Reads `IMAGE_QUALITY_LABELS_JSON` — the hand review, keyed by `product_id` —
+and, for every row in `image_metadata`, sets:
 
-- `is_hand_flagged_bad = 1 if product_id in bad_list else 0`
+- `is_hand_flagged_bad = 1 if labels[product_id].verdict == "bad" else 0`
 - `is_saturn_target   = 1 if target_name == "SATURN" else 0` — strictly. No
   rings, moons, sky.
 - `is_used            = 1 if (not is_hand_flagged_bad) and is_saturn_target else 0`
 
+Two rules about the labels are load-bearing:
+
+- **A product absent from the file is not flagged.** Absence means "nobody has
+  looked", not "it is bad". The file covers 245 products of 17,364; the other
+  rule would empty the film (`KI-21`).
+- **`verdict` describes the source, not renderability.** The 20 `KI-16` frames
+  have pristine sources and broken pointing: they are labelled `good`, they stay
+  `is_used`, and they render as blank frames. Broken geometry gets its own
+  mechanism rather than borrowing this field, which is the whole lesson of the
+  reasonless list this replaced.
+
+The run prints how many labelled products matched a row in `image_metadata`, so a
+mis-keyed file is visible in the log instead of silently flagging nothing.
+
 QC runs over every `image_metadata` row each time it is marked dirty — the whole
 table is cheap. Inserts one `pipeline_state('qc', product_id, now)` row per
 processed row.
+
+Current counts: 17,364 products, of which 14,572 are Saturn-targeted and 86 are
+flagged bad, leaving **14,486 `is_used`**.
 
 Downstream stages filter on `is_used = 1`.
 
@@ -324,7 +349,7 @@ a new field never requires a re-fetch.
 
 `pipeline_state` row per processed `product_id`.
 
-**Coverage.** OPUS geometry is populated for only 8,102 of 14,453 `is_used`
+**Coverage.** OPUS geometry is populated for only 8,127 of 14,486 `is_used`
 images (56%). It is entirely absent for December 1980 — the whole departure leg.
 The mission/instrument metadata sections are present for 100%; the ring and
 Saturn-surface geometry sections are the ones that are missing. See *Known
@@ -514,7 +539,7 @@ and a threshold chosen now would be wrong later — the same reasoning that keep
 **Pointing freshness.** `SPICE_CK_TOLERANCE_SEC = 800` is deliberately wide, so
 essentially every image gets geometry; `pointing_dt_s` records the signed offset
 to the record actually used (negative = the record precedes the image). About
-96.7% of images have a record at their own shutter close; the rest borrow one
+96.6% of images have a record at their own shutter close; the rest borrow one
 from a neighbouring observation, which is roughly 6× less accurate but still
 usable (`KI-7`). Filter on `ABS(pointing_dt_s)` rather than re-running with a
 tighter tolerance.
@@ -567,16 +592,18 @@ Three anchors, all derived from the single dial `SCALE_Z_NA_CUT = 0.66`:
 exactly when Saturn grows faster than `σ` coarsens. Interpolating on time lets
 Saturn shrink while the spacecraft is closing.
 
-Measured over the 9,192 scheduled frames in the current 9,260-frame export:
-`σ` continuous at every boundary to machine precision (Δσ = 0.00e+00 at both
-cuts, 4.34e-19 at closest approach), displayed diameter monotonic on 5,421/5,421
-approach steps and 3,769/3,769 departure steps, spanning 143 → 5,168 px. The
-scheduled peak of ~11,345 px at closest approach is never rendered, because the
-frames around it are passthrough (below, and `KI-13`).
+Measured over the 14,486 scheduled rows and the 9,186 of them the current
+export renders: `σ` continuous at every boundary to machine precision — evaluated
+on both branches at the same `θ`, Δσ = 0.00e+00 at both cuts and 4.34e-19 at
+closest approach — and displayed diameter monotonic on 5,419/5,419 approach steps
+and 3,765/3,765 departure steps, spanning 143 → 3,903 px. The scheduled peak of
+~11,345 px at closest approach is never rendered, because the frames around it
+fall inside the dwell window and are cut from the video; what plays there is a
+held still, placed by identity (`KI-13`).
 
 The second cutover is `CAMERA_SWITCH_END = 1980-12-01 21:00`, where Saturn is
-0.273° across against the narrow-angle field of 0.4496°. It lands at export
-frame 7,398 — video 04:07 at 30 fps.
+0.273° across against the narrow-angle field of 0.4496°. It lands at output frame
+7,774 — video 04:19 at 30 fps.
 
 **Costs, stated so they are choices.** The approach is compressed — `θ` grows
 6.9× but displayed size only 4.6×. The wide-angle period is soft, bottoming at
@@ -638,32 +665,17 @@ Rotation is **zero inside degraded-pointing windows**: if the pointing is
 untrusted enough to stop centring on it, it is untrusted enough not to rotate by
 it, and rotating by a broken record would turn a slow drift into noise.
 
-**Passthrough frames.** A product listed in `PASSTHROUGH_IMAGES_JSON`
-(`data/inputs/passthrough_images.json`, hand-curated alongside the bad list) is
-given an **identity placement** — zoom 1.0, frame centre at the canvas centre,
-rotation 0 — and tagged `centering = 'passthrough'`. It renders exactly as
-captured. `regime` and `theta_deg` are still filled in, so the row stays
-queryable; every other scheduled quantity is the `fallback_row()` identity.
-
-The list is a judgement aid, not a correction: rendering a questionable frame
-untouched is how you tell a mis-pointed frame from an empty one before deciding
-whether to discard it. It currently holds **70 wide-angle frames spanning
-1980-11-12 11:08:34 → 1980-11-14 03:47:47**, straddling closest approach; 65 of
-them reach the export, the other five being CH4_JS. They are not contiguous in
-the export — see `KI-13`.
-
-The list is **transitional**. Every remaining entry falls inside the span the
-hand-curated dwell section will cover (future-work item 1), which supersedes this
-mechanism; the list is retired when that ships.
-
-`centering` therefore takes three values: `saturn` (13,868 rows), `source`
-(512, inside degraded-pointing windows) and `passthrough` (73).
+**Every `is_used` frame is on the schedule.** There is no exemption mechanism:
+`centering` takes two values, `saturn` (13,965 rows) and `source` (521, inside
+degraded-pointing windows). A hand-curated passthrough list — identity placement
+for frames whose raw content was in question — lived here until the dwell section
+replaced it; all of its entries fell inside the dwell window, where the video is
+cut entirely (`KI-13`).
 
 **What lands at the canvas centre** is stored explicitly as `center_row` /
 `center_col` — Saturn's predicted position normally, the frame centre inside a
-degraded window or for a passthrough frame. Everything downstream (paste offset,
-crop window, the export's resample) reads that one point and needs no
-centring-mode branch.
+degraded window. Everything downstream (paste offset, crop window, the export's
+resample) reads that one point and needs no centring-mode branch.
 
 Rows are written for **every** `is_used` image, including those the export's
 camera selection will not use — `σ` has no camera term, so `z` is well
@@ -694,17 +706,16 @@ recipes meaningful.
 | `saturn_centered_scaled` | as above, **and** resampled by the `saturn_centered_scaled` stage's `zoom` so apparent size is continuous across the camera transitions. Inside a degraded-pointing window it selects wide angle and places source-centred |
 | `saturn_stabilized` | as above, **and** rotated by the stage's `rotation_deg`, which holds Saturn's pole at its leg's constant target angle (47.5° inbound, 248.5° outbound) so the tilt is fixed and the wobble is gone |
 
-A frame the stage tagged `centering = 'passthrough'` carries zoom 1 and rotation
-0, so under the scaled and stabilized recipes it renders exactly as captured —
-no branch in the renderer, it simply takes the fast paste path.
-
 `saturn_centered` **clips at the canvas edges**. Large shifts near closest
 approach push the source partly or wholly off-canvas (~3.9% of frames); the
-overlap is pasted and the rest discarded. A source entirely off-canvas yields a
-black frame rather than an error, so frame numbering stays gapless for ffmpeg —
-nothing is ever silently dropped. A frame with no `spice_geometry` row, or with
-`has_pointing = 0`, falls back to source-centered placement and is counted in
-the run summary.
+overlap is pasted and the rest discarded. Under the scaled and stabilized
+recipes clipping is the normal case rather than the exception — the current
+stabilized render reports 2,817 of 9,186 (31%) — because a magnified source is
+larger than the canvas by construction; that is the zoom working, not a fault.
+A source entirely off-canvas yields a black frame rather than an error, so frame
+numbering stays gapless for ffmpeg — nothing is ever silently dropped. A frame
+with no `spice_geometry` row, or with `has_pointing = 0`, falls back to
+source-centered placement and is counted in the run summary.
 
 Centring relocates the jitter from Saturn to the frame borders: the source
 slides within the canvas, so the black edges move. That is intended, not a
@@ -747,10 +758,18 @@ There is no per-filter render flag. One video per filter was built and judged
 not much use — each is too sparse in time to read as motion, and none of them is
 a step toward colour.
 
-Measured cost, ~9,800 frames: ~16 min and 3.4 GB for one recipe, ~27 min and
-6.9 GB for `--compare`. The current full frame list is 9,260 (6,371 narrow
-angle, 2,889 wide angle). The run prints a rate and ETA every 200 frames and a
-summary of elapsed time, fallbacks, clipped frames and output size.
+The current frame list is **9,186 sources** (6,384 narrow angle, 2,802 wide
+angle) which, with the dwell section's 450 held frames spliced in, becomes
+**9,636 output frames — 5:21 at 30 fps**.
+
+Measured cost depends heavily on the recipe, because rotation is a second
+resampling pass over the whole canvas: `saturn_stabilized` runs at ~1.2 source/s,
+so a full render is **~2 hours for the PNGs plus ~40 min to encode**, 4.6 GB of
+frames and a 415 MB video. The unrotated recipes are several times faster
+(~16 min and 3.4 GB for one, ~27 min and 6.9 GB for `--compare`). The run prints
+a rate and ETA every 200 frames and a summary of elapsed time, fallbacks, clipped
+frames and output size; the current stabilized render reports 0 fallbacks — every
+frame has geometry — and 2,817 frames clipped at the canvas edge.
 
 ffmpeg is resolved from `PATH`, falling back to a pip-provided static build
 (`imageio_ffmpeg`) when present. If neither exists the render still completes
@@ -761,14 +780,32 @@ output/export_{recipe}_{yyyyMMdd_hhmmss}/
 ├── images/
 │   ├── image_00000.png
 │   └── ...
+├── frames.csv
 └── video.mp4
 
 output/export_compare_{yyyyMMdd_hhmmss}/       # --compare
 ├── images_basic/
 ├── images_saturn_centered/
+├── frames.csv
 ├── video_basic.mp4
 └── video_saturn_centered.mp4
 ```
+
+**`frames.csv` is the run's own index**, one row per *output* frame:
+
+```
+frame,product_id,image_time,instrument,filter_name,kind,centering,stretch,hold_index
+```
+
+`kind` is `video` or `dwell`; `stretch` is `pipeline` for video frames and the
+entry's named stretch for a held still; `hold_index` counts output frames within
+a hold, so each of the 90 identical PNGs of one dwell still resolves on its own.
+It exists because a frame number stops resolving the moment the database moves
+on — `is_used` changes and the mapping from index to `product_id` is void — so a
+render has to carry its own index rather than have one reconstructed later. One
+file per run, not per recipe: numbering is identical across the recipes in a
+`--compare` run, which is what makes comparing them honest. Rows are flushed as
+frames are written, so a run that dies part-way still leaves a usable record.
 
 `{yyyyMMdd_hhmmss}` is the wall-clock UTC instant `inv export` was invoked.
 Frame numbers are zero-padded to 5 digits, starting at `00000`.
@@ -787,8 +824,8 @@ Frame numbers are zero-padded to 5 digits, starting at `00000`.
    `filter_name` is **kept** — unknown must not mean excluded.
 4. Order by `(image_time ASC, product_id ASC)`.
 5. Every surviving `filter_name` passes through untouched and they are
-   interleaved in time, so expect visible brightness/colour flicker: 1,749 BLUE,
-   1,688 GREEN, 1,682 VIOLET, 1,605 CLEAR, 1,303 ORANGE, 1,233 UV.
+   interleaved in time, so expect visible brightness/colour flicker: 1,742 BLUE,
+   1,672 GREEN, 1,655 VIOLET, 1,588 CLEAR, 1,290 ORANGE, 1,239 UV.
 6. For each surviving row (index `i` starting at 0):
     - Load pickle → `image` (float32, 1000×1000). Loaded **once**, then reused by
       every recipe in the run.
@@ -808,7 +845,8 @@ Frame numbers are zero-padded to 5 digits, starting at `00000`.
 drops everything strictly inside the window, and the frames listed in
 `data/inputs/dwell_sequence.json` are played instead, each held for its own
 `hold_seconds` (defaulting to `config.DWELL_HOLD_SECONDS`, 3.0 s). The section
-has no fixed duration — it is that hold times however many stills are enabled. Both endpoint frames remain as video. The cuts are hard.
+has no fixed duration — it is that hold times however many stills are enabled.
+Both endpoint frames remain as video. The cuts are hard.
 
 Near closest approach the cadence collapses and the scan platform swings, so
 those frames never read as motion; holding a few of them long enough to look at
@@ -819,10 +857,14 @@ its own `zoom` — and rescaled by its own named `stretch`, one of the five
 `triage` functions. `zoom` defaults to `canvas / source = 2.0`, which scales
 the 1000 px source to the 2000 px canvas exactly. **A dwell still is never
 rotated and its scale ignores the schedule** on either side of the cut: it is a
-picture being looked at, not a moment in a flyby, so it simply fills the screen. It reads neither
-`histogram_norm` nor `spice_geometry`, which is what lets it render frames that
-`qc` excluded: it needs only the pickle. That per-still stretch is the hand-tuning
-the dwell section is allowed, and it is confined to it.
+picture being looked at, not a moment in a flyby, so it simply fills the screen.
+
+It reads neither `histogram_norm` nor `spice_geometry` — only the pickle — so a
+still is renderable whatever `qc` decided about it. All 109 current candidates
+happen to be `verdict: good` and therefore have rows in both tables, but the
+dwell path does not depend on that and would render an excluded frame just as
+well. That per-still stretch is the hand-tuning the dwell section is allowed, and
+it is confined to it.
 
 A still is rendered once and its PNG copied for the remainder of its hold, so
 ffmpeg still sees one gapless numbered sequence at a fixed frame rate. The same
@@ -835,7 +877,11 @@ rendering starts rather than discovered part-way through a run.
 **Being a candidate is what keeps a frame in the film.** The window has already
 removed these frames from the video, so a frame that is kept but left out of the
 dwell sequence appears nowhere. All 93 frames inside the window are candidates
-for that reason; the pool is 109 in all, and the sequence currently enables 5.
+for that reason; the pool is 109 in all, and the sequence currently enables 5 —
+a seeded-random sample rather than a chosen cut (`KI-20`), 15 s of held stills
+spliced in after output frame 5,419. Sixteen of the 109 were captured outside the
+window the section plays in, so enabling one makes the film jump in time
+(`KI-19`).
 
 **Named recipes only.** No `--through-stage` flag; adding a new export shape means
 adding a new named recipe. `--annotate`, `--compare` and `--limit` are not export
@@ -874,12 +920,17 @@ launched via `inv notebook-<stage>`.
 
 ### Bad-image triage
 
-**`inv bad-image-triage [--out DIR]`** renders every hand-flagged frame — the
-`saturn_bad_images.json` list, plus `triage.KNOWN_BAD_POINTING` (`KI-16`) and
-`triage.EXTRA_CANDIDATES`, 156 products in all — as one review sheet each, into
-`output/bad_image_triage/{class}/{product_id}.png`. Untracked, not a stage, and
-it writes nothing back to the database or the curated lists: the hand-labelling
-stays hand-labelling.
+**`inv bad-image-triage [--out DIR]`** renders every frame worth a second look
+as one review sheet each, into
+`output/bad_image_triage/{class}/{product_id}.png`. The candidate set is the
+union of four things: every product already in `image_quality_labels.json` (so a
+verdict can be re-examined when the thing that caused it changes),
+`triage.KNOWN_BAD_POINTING` (`KI-16`), `triage.EXTRA_CANDIDATES`, and every
+`is_used` frame inside the dwell window — 245 products in all. The window is
+included explicitly rather than left to the fact that its frames are already
+labelled, so that moving the endpoints moves the sheets with them. Untracked, not
+a stage, and it writes nothing back to the database or the labels file: the
+hand-labelling stays hand-labelling.
 
 Each sheet carries the same frame under five stretches chosen to fail
 differently from one another, plus its row- and column-mean profiles and the
@@ -951,7 +1002,17 @@ Each task declares and runs its dependencies.
 
 - `inv ingest`, `inv qc`, `inv opus`, `inv horizons`, `inv normalize`, `inv cog`,
   `inv spice`, `inv saturn-centered-scaled`
-- `inv run-all` — run everything through `cog` in dependency order.
+- `inv run-all` — run every stage in dependency order, `ingest` through
+  `saturn_centered_scaled`.
+- `inv reset-derived [--yes]` — drop every table derived from QC's verdicts
+  (`histogram_norm`, `image_cog`, `spice_geometry`, `saturn_centered_scaled`) and
+  clear their `pipeline_state` rows, so the next `run-all` rebuilds them from
+  nothing. Without `--yes` it prints what it would drop and exits. It leaves
+  `ingest` alone (expensive, and independent of the labels) along with
+  `opus_geometry`, `horizons_state` and `spice_kernels`, which are functions of
+  cached external responses rather than of `is_used`. Use it rather than
+  `mark-dirty --cascade` when the *input set* changes: dirtying re-runs the
+  stages but leaves orphan rows for products that are no longer `is_used`.
 - `inv export [--name RECIPE] [--annotate] [--compare] [--limit N] [--since D]
   [--until D]` — run the untracked export.
 - `inv mark-dirty <stage> [--product <pid>] [--cascade]` — dirty control.
@@ -981,10 +1042,11 @@ see *Scope reversals* at the end of *Future work* for the terms.
 - Per-filter renders. One video per filter was built, judged not much use, and
   removed (turn 10).
 - A derived `cog_confidence` scalar (raw diagnostics only).
-- Per-frame *retouching*. The two hand-curated lists — `saturn_bad_images.json`
-  and `passthrough_images.json` — are the only per-frame intervention: a frame
-  is excluded, passed through untouched, or placed by the schedule. Nothing is
-  adjusted by hand.
+- Per-frame *retouching* **in the automatic path**. A frame is either excluded by
+  the hand review or placed by the schedule; nothing about how it is rendered is
+  adjusted by hand. The single exception is the dwell section, where a still is
+  looked at for seconds and carries its own named `stretch` and `zoom` — and that
+  permission stops at the cut.
 - Cross-stage or intra-stage parallelism.
 - Ad-hoc export flags (`--through-stage` etc.); each named recipe is a fixed
   pipeline.
@@ -1004,10 +1066,13 @@ Currently open and relevant to anyone reading this spec: `KI-2`
 not body-centre-relative), `KI-5` (reconstructed pointing carries ~40 px of SEDR
 error), `KI-6` (CoG diagnostics not comparable across the dataset), `KI-11`
 (second-moment ring-angle measurement is unreliable), `KI-12` (`C3494104` is a
-valid faint ring frame the normalizer destroys), `KI-13` (passthrough frames
-interleave with placed ones and the scaled peak never renders), `KI-14` (the
-second camera cut trades resolution for framing over 785 frames), `KI-15`
-(excluding the rare filters thins the wide-angle cadence).
+valid faint ring frame the normalizer destroys), `KI-14` (the second camera cut
+trades resolution for framing over 785 frames), `KI-15` (excluding the rare
+filters thins the wide-angle cadence), `KI-16` (some C-kernel records are fresh
+but wrong, so twenty good frames render blank), `KI-19` (the dwell section plays
+stills captured outside the window it occupies), `KI-20` (the enabled stills are
+a seeded-random sample, not a curated cut) and `KI-21` (the hand review covers
+245 products of 17,364; everything else is unreviewed).
 
 One factual constraint worth stating here rather than as an issue: **the PDS
 archives contain no camera pointing.** `INDEX.TAB` / `CUMINDEX.TAB` carry only
@@ -1022,47 +1087,20 @@ sits where it does. **Residual jitter is the worst defect in the current video**
 which is what puts registration ahead of the brightness work rather than after
 it.
 
+**Item numbers are stable and are never reused.** The list starts at 3 because
+items 1 (the dwell section) and 2 (identifying the frames that look like nothing)
+have shipped, and their numbers stay retired so that the citations in
+`KNOWN_ISSUES.md` and in frozen turn briefs keep resolving. What they built is
+described above, under *QC*, *Scale continuity* and *Export & compilation*.
 
-### 1. Hand-curated dwell section at closest approach
-
-Close-to-saturn section has few photos and they swing around the scan platform a
-lot so they don't do video well. Additionally, they are different-enough
-compositionally that they will be hard to auto-scale the brightness. Instead I'd
-like to pick a first and last photo for the video, then have a section where we
-dwell for a few seconds each on a hand-picked and possibly hand-tuned selection
-of photos of the closest approach, and then after those return to video. Need to
-add the machinery for this.
-
-**Why first.** It shrinks the problem for everything after it: the frames that
-swing on the scan platform and resist auto-scaling are exactly the ones that will
-fight items 4 and 5, and pulling them out of the automatic path means those items
-only have to handle the well-behaved bulk. It closes `KI-13` and retires
-`passthrough_images.json`, which is a half-built version of the same idea. And it
-forces the structural change the rest of the list needs anyway: the export frame
-list stops being *a query ordered by `image_time`* and becomes an explicit
-**timeline** — an ordered list of segments, each with a source frame set and a
-duration. Item 7 is then a schedule computed over that same structure rather than
-a second, incompatible mechanism, so the timeline concept is built once, here,
-and built generously.
-
-### 2. Identify the frames that look like nothing
-
-There are a few pictures which look like nothing, ie., all same color or noise. I
-need to identify those and find out whether they are actually bad photos or had
-brightness scaling problems.
-
-**Why here.** Cheap — `histogram_norm` already stores `p01`/`p99` per image and
-`image_cog` stores spread, so the degenerate cases should fall out of a query plus
-a contact sheet, with no new stage. It comes before item 4 because a blank or
-pure-noise frame gives cross-correlation a spurious peak, and before item 5
-because it is the extreme tail of the same failure it has to categorize.
-
-The answer is **not** a single bucket. A frame that looks like nothing *in the
-export* can have a pristine source: the first sample examined split into wrong
-C-kernel pointing (20 frames), a collapsed normalizer (1), and a genuinely
-damaged source (1). So the output is a decision per frame against a cause —
-which is why this item and item 3 are one investigation run twice, and why
-neither may write to `saturn_bad_images.json` before the cause is known.
+One structural note carried forward from item 1, because item 7 depends on it:
+the export frame list is **not** yet a general timeline. It is still a query
+ordered by `image_time`, with the dwell window cut out of it and a block of held
+stills spliced in at the cut. What does exist is the primitive item 7 needs — a
+still is rendered once and its PNG copied for the rest of its hold, so a source
+frame can occupy any number of output frames while ffmpeg still sees one gapless
+sequence at a fixed rate. Generalizing that into an ordered list of segments is
+work item 7 has to do; it has not been done in advance.
 
 ### 3. Catalogue the visual artifacts
 
@@ -1073,13 +1111,14 @@ identify those types, figure out why they look fubar, and that may feed into how
 to deal with them. Another such visual artifact are little smeary spots on the
 image, usually multiple in each image. What are they?
 
-**Why here.** It is the same investigation as item 2 seen from the other end —
-item 2 starts from frames that look wrong and works back to a cause, this one
-starts from a repeated artifact and works forward to how many frames carry it —
-so it costs much less run immediately after. It has to precede item 5, because
+**Why here.** It is the same investigation as the shipped item 2 seen from the
+other end — that one started from frames that look wrong and worked back to a
+cause; this one starts from a repeated artifact and works forward to how many
+frames carry it — so it costs much less run straight afterwards. It has to
+precede item 5, because
 "artifacts in the image mess up the color scaling" is item 5's own diagnosis and
 it cannot be acted on until the artifacts are named and counted. It precedes
-item 4 for the same reason item 2 does: a bright bar or a dropout band is a
+item 4 for the same reason item 2 did: a bright bar or a dropout band is a
 strong false feature for a correlator to lock onto.
 
 The metadata to test a hypothesis against is already ingested — `edit_mode_id`,
@@ -1119,11 +1158,12 @@ center-of-gravity to pull Saturn back to the center of the view.  This needs to
 be (re)done to make the video experience sufficently smooth.
 
 **Why here.** The jitter is the defect that most spoils watching the video, so it
-goes as early as its dependencies allow — after items 2 and 3, so the correlator
-is fed neither degenerate frames nor bright bars to lock onto, but ahead of the
-brightness work. The cost of that choice is accepted deliberately: registration
-measures off the pixels, and items 5 and 6 change what those pixels look like, so
-registration will likely want a second pass once the brightness model is settled.
+goes as early as its dependencies allow — after the degenerate frames were
+identified (item 2, shipped) and after item 3, so the correlator is fed neither
+blank frames nor bright bars to lock onto, but ahead of the brightness work. The
+cost of that choice is accepted deliberately: registration measures off the
+pixels, and items 5 and 6 change what those pixels look like, so registration
+will likely want a second pass once the brightness model is settled.
 Fixing the worse defect sooner is worth one re-run.
 
 Registration is also **not the whole of the jitter**. A separate cause is already
@@ -1152,10 +1192,11 @@ profile/histogram to be similar from one framee-to-the-next so things aren't
 blinky and distracting.  This might involve having a gradually changing target
 image brightness histogram or something like that.
 
-**Why here.** It follows the two items that reduce what it has to cope with:
-item 1 removes the compositionally odd close-approach frames from the automatic
-path, and items 2 and 3 remove or explain the degenerate ones and name the
-artifacts that break it. It precedes item 6 because a per-frame match to a slowly-varying target histogram may erase much of
+**Why here.** It follows the items that reduce what it has to cope with: the
+dwell section (item 1) took the compositionally odd close-approach frames out of
+the automatic path entirely, the hand review (item 2) removed or explained the
+degenerate ones, and item 3 names the artifacts that break it. It precedes item 6
+because a per-frame match to a slowly-varying target histogram may erase much of
 the per-filter difference as a side effect, which changes how much work item 5
 turns out to be.
 
@@ -1192,11 +1233,14 @@ approach. There will likely be an artistic compromise here to work with the phot
 we have. Maybe slow down the frame rate too. Maybe duplicate some frames and
 delete others to warp the time scale so it looks good.
 
-**Why here.** It needs item 1's timeline to already exist — duplicating and
-dropping frames and varying the rate is a schedule over segments, not a new
-mechanism — and it should not be tuned until the visual is otherwise settled,
-because pacing is judged by watching. The inputs are already stored:
-`spice_geometry` carries `distance_km` and `speed_km_s` per image.
+**Why here.** It should not be tuned until the visual is otherwise settled,
+because pacing is judged by watching. The mechanism is half-built: holding a
+frame for many output frames already works (the dwell section does it by
+rendering once and copying the PNG), but the general timeline — an ordered list
+of segments, each with a source frame set and a duration — does not exist yet,
+and building it is part of this item rather than a prerequisite met elsewhere.
+The inputs are already stored: `spice_geometry` carries `distance_km` and
+`speed_km_s` per image.
 
 ### 8. Telemetry on screen
 
@@ -1212,12 +1256,13 @@ doubles as a diagnostic while item 6 is being tuned.
 Two entries under *Deliberately not implemented* are reversed by the list above,
 and are called out here so the reversal is a decision rather than an erosion:
 
-- **Per-frame retouching** (item 1). Hand-tuning is permitted **only inside the
-  dwell segment**, where a still is looked at for seconds and earns individual
-  attention in a way a 1/30 s frame does not. Overrides are recorded in a
-  checked-in JSON alongside `saturn_bad_images.json`, never applied ad hoc at
-  render time. The automatic path stays untouched by hand.
-- **Image-based registration** (item 4). Measurement off the pixels becomes
+- **Per-frame retouching** (item 1, shipped). Hand-tuning is permitted **only
+  inside the dwell segment**, where a still is looked at for seconds and earns
+  individual attention in a way a 1/30 s frame does not. Overrides live in
+  `data/inputs/dwell_sequence.json` — a named `stretch` and a `zoom` per entry —
+  never applied ad hoc at render time. The automatic path stays untouched by
+  hand.
+- **Image-based registration** (item 4, not yet built). Measurement off the pixels becomes
   permitted for frame-to-frame alignment. SPICE geometry stays the absolute
   reference — registration corrects the frame-to-frame component, it does not
   replace the prediction.

@@ -17,12 +17,11 @@ DB_PATH = REPO_ROOT / "data/cache/voyager_cache.sqlite"
 IMAGES_DIR = REPO_ROOT / "data/cache/images"
 EXTERNAL_DIR = REPO_ROOT / "data/external"
 SOURCE_FILES_DIR = REPO_ROOT / "source_files"
-SATURN_BAD_IMAGES_JSON = REPO_ROOT / "data/inputs/saturn_bad_images.json"
-# Frames rendered untouched -- no scale, no centring, no rotation -- so their
-# raw content can be judged before deciding whether to discard them.
-PASSTHROUGH_IMAGES_JSON = REPO_ROOT / "data/inputs/passthrough_images.json"
-# Hand verdicts on every triaged frame. Supersedes SATURN_BAD_IMAGES_JSON; see
-# KI-17 and turns/11/brief.md for the migration.
+# The hand review's verdict, reason and note for every frame that has been
+# looked at. Read by qc, which flags `verdict == "bad"`; a product absent from
+# the file is not flagged. This is the single quality input -- it replaced the
+# reasonless `saturn_bad_images.json` in turn 11 (KI-17), and the dwell section
+# replaced `passthrough_images.json` (KI-13). Neither file exists any more.
 IMAGE_QUALITY_LABELS_JSON = REPO_ROOT / "data/inputs/image_quality_labels.json"
 # Which dwell-flagged frames actually appear in the video, and for how long.
 DWELL_SEQUENCE_JSON = REPO_ROOT / "data/inputs/dwell_sequence.json"

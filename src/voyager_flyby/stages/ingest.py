@@ -61,6 +61,18 @@ CREATE TABLE IF NOT EXISTS image_metadata (
 """
 
 
+# The per-archive completeness check queries image_metadata by source_archive,
+# once per archive on every single pipeline run. Without this index that is a
+# full scan of the largest table in the database (pvl_json makes each row fat),
+# so ~22 archives cost several gigabytes of reads and minutes of wall clock
+# before any stage does real work. Not a schema change in the sense that needs a
+# drop-and-rebuild: an index changes no stored value.
+INDEXES = (
+    "CREATE INDEX IF NOT EXISTS idx_image_metadata_source_archive "
+    "ON image_metadata(source_archive)",
+)
+
+
 class IngestError(RuntimeError):
     pass
 
@@ -87,6 +99,8 @@ class IngestStage(Stage):
 
     def run(self, conn: sqlite3.Connection) -> None:
         conn.execute(SCHEMA)
+        for statement in INDEXES:
+            conn.execute(statement)
         conn.commit()
         self.images_dir.mkdir(parents=True, exist_ok=True)
 

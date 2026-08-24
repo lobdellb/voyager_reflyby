@@ -533,3 +533,93 @@ def test_place_on_canvas_does_not_quantise_before_the_rescale():
         out = place_on_canvas(src, zoom, rot, 500.0, 500.0, canvas=400)
         assert out.dtype == np.float32
         assert out.max() > 2900, (zoom, rot, out.max())
+
+
+# --------------------------------------------------------------------------
+# frames.csv -- the per-run manifest
+# --------------------------------------------------------------------------
+
+
+def _manifest(out_dir):
+    import csv
+
+    with (out_dir / "frames.csv").open(newline="") as f:
+        return list(csv.DictReader(f))
+
+
+def test_frames_csv_maps_every_output_frame_to_its_product(exportable, images_dir, tmp_path):
+    out_dir = run_export(
+        "basic",
+        conn=exportable,
+        images_dir=images_dir,
+        output_root=tmp_path / "output",
+        run_ffmpeg=False,
+    )
+    rows = _manifest(out_dir)
+    pngs = sorted(p.name for p in (out_dir / "images").iterdir())
+    assert len(rows) == len(pngs)
+    assert [f"image_{r['frame']}.png" for r in rows] == pngs
+    assert [r["product_id"] for r in rows] == [
+        "APPROACH_GEOMED",
+        "CLOSEIN0_GEOMED",
+        "DEPART00_GEOMED",
+    ]
+    assert {r["kind"] for r in rows} == {"video"}
+    assert all(r["hold_index"] == "0" for r in rows)
+    assert rows[0]["image_time"].startswith("1980-10-01")
+    assert rows[0]["instrument"] == "NARROW ANGLE"
+
+
+def test_frames_csv_is_shared_by_both_recipes_in_a_compare_run(exportable, images_dir, tmp_path):
+    out_dir = run_export(
+        "basic",
+        compare=True,
+        conn=exportable,
+        images_dir=images_dir,
+        output_root=tmp_path / "output",
+        run_ffmpeg=False,
+    )
+    rows = _manifest(out_dir)
+    for recipe in ("basic", "saturn_centered"):
+        pngs = sorted(p.name for p in (out_dir / f"images_{recipe}").iterdir())
+        assert [f"image_{r['frame']}.png" for r in rows] == pngs
+
+
+def test_frames_csv_resolves_frames_inside_a_dwell_hold(
+    exportable, images_dir, tmp_path, monkeypatch
+):
+    """A held still occupies many output frames; every one has to resolve.
+
+    Without a per-output-frame row, a frame number inside a hold could only be
+    resolved by re-deriving the hold arithmetic -- which is exactly the kind of
+    thing that goes stale.
+    """
+    from voyager_flyby import dwell
+
+    _add(
+        exportable,
+        images_dir,
+        "DWELL001_GEOMED",
+        datetime(1980, 11, 13, tzinfo=UTC),
+        config.INSTRUMENT_WA,
+    )
+    exportable.commit()
+    entry = dwell.DwellEntry(
+        "DWELL001_GEOMED", hold_seconds=0.1, stretch="equalized", zoom=1.0, note=""
+    )
+    monkeypatch.setattr("voyager_flyby.triage.dwell_ids", lambda: ["DWELL001_GEOMED"])
+    out_dir = run_export(
+        "basic",
+        conn=exportable,
+        images_dir=images_dir,
+        output_root=tmp_path / "output",
+        run_ffmpeg=False,
+        dwell_sequence=[entry],
+    )
+    rows = _manifest(out_dir)
+    held = [r for r in rows if r["kind"] == "dwell"]
+    assert len(held) == entry.frame_count(config.EXPORT_FRAMERATE) > 1
+    assert {r["product_id"] for r in held} == {"DWELL001_GEOMED"}
+    assert [int(r["hold_index"]) for r in held] == list(range(len(held)))
+    assert {r["stretch"] for r in held} == {"equalized"}
+    assert len(rows) == len(list((out_dir / "images").iterdir()))

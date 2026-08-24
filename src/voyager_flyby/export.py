@@ -22,6 +22,7 @@ All filter_name values pass through untouched -- expect visible brightness
 flicker, addressed in a later turn.
 """
 
+import csv
 import math
 import pickle
 import sqlite3
@@ -346,7 +347,7 @@ def render_dwell_canvas(image: np.ndarray, stretch: str, zoom: float = 1.0) -> n
     Identity placement is deliberate. These frames are at closest approach where
     Saturn overfills the field, so the scale schedule's zoom is meaningless and
     the SPICE centre is often off-frame -- the same reasoning that made
-    `passthrough_images.json` exist, which this supersedes.
+    `passthrough_images.json` exist, which this replaced outright (KI-13).
 
     The stretch is named per still rather than taken from `histogram_norm`,
     because most of these frames have no `histogram_norm` row (they were
@@ -370,6 +371,84 @@ def render_dwell_canvas(image: np.ndarray, stretch: str, zoom: float = 1.0) -> n
         )
     half = (config.EXPORT_CANVAS_SIZE - v.shape[0]) // 2
     return paste_on_canvas(v, (half, half))
+
+
+# --------------------------------------------------------------------------
+# the run manifest
+# --------------------------------------------------------------------------
+
+MANIFEST_COLUMNS = (
+    "frame",
+    "product_id",
+    "image_time",
+    "instrument",
+    "filter_name",
+    "kind",
+    "centering",
+    "stretch",
+    "hold_index",
+)
+
+
+class FrameManifest:
+    """`frames.csv`: which source frame every output frame came from.
+
+    One row per *output* frame, so a frame number resolves by lookup and not by
+    arithmetic -- including inside a dwell hold, where 90 consecutive PNGs share
+    one product_id and differ only in `hold_index`.
+
+    It exists because frame numbers stop resolving the moment the database moves
+    on: every index quoted in turns/11/brief.md was invalidated by the very
+    rebuild that added this file. A render should carry its own index.
+
+    One file per run rather than per recipe: numbering is identical across the
+    recipes in a --compare run, which is the property that makes comparing them
+    honest.
+
+    Rows are written and flushed as frames are emitted, so a run that dies
+    part-way still leaves a usable record of what it did write.
+    """
+
+    def __init__(self, path: Path):
+        self.path = path
+        self._fh = path.open("w", newline="")
+        self._writer = csv.writer(self._fh)
+        self._writer.writerow(MANIFEST_COLUMNS)
+        self.rows = 0
+
+    def write(
+        self,
+        frame: int,
+        product_id: str,
+        image_time,
+        instrument: str | None,
+        filter_name: str | None,
+        kind: str,
+        centering: str | None = "",
+        stretch: str = "pipeline",
+        hold_index: int = 0,
+    ) -> None:
+        stamp = ""
+        if image_time is not None:
+            stamp = image_time.astimezone(UTC).replace(tzinfo=None).isoformat() + "Z"
+        self._writer.writerow(
+            [
+                f"{frame:05d}",
+                product_id,
+                stamp,
+                (instrument or "").split(" - ")[-1],
+                filter_name or "",
+                kind,
+                centering or "",
+                stretch,
+                hold_index,
+            ]
+        )
+        self.rows += 1
+        self._fh.flush()
+
+    def close(self) -> None:
+        self._fh.close()
 
 
 def split_at_dwell(frames: list[sqlite3.Row]) -> int:
@@ -486,6 +565,8 @@ def _render_dwell_section(
     images_dir: Path,
     annotate: bool,
     font,
+    manifest: FrameManifest | None = None,
+    meta: dict | None = None,
 ) -> int:
     """Emit the held stills. Returns the last output frame index written.
 
@@ -518,6 +599,20 @@ def _render_dwell_section(
             img.save(first)
             for k in range(1, count):
                 shutil.copyfile(first, frame_dirs[recipe] / f"image_{index + 1 + k:05d}.png")
+        if manifest is not None:
+            row = (meta or {}).get(entry.product_id)
+            for k in range(count):
+                manifest.write(
+                    frame=index + 1 + k,
+                    product_id=entry.product_id,
+                    image_time=row["image_time"] if row else None,
+                    instrument=row["instrument_name"] if row else "",
+                    filter_name=row["filter_name"] if row else "",
+                    kind="dwell",
+                    centering="identity",
+                    stretch=entry.stretch,
+                    hold_index=k,
+                )
         index += count
     return index
 
@@ -568,11 +663,15 @@ def run_export(
     ]
     if problems:
         raise RuntimeError("dwell sequence is invalid:\n  " + "\n  ".join(problems))
+    dwell_meta: dict = {}
     if dwell_entries:
-        times = {
-            r["product_id"]: r["image_time"]
-            for r in conn.execute("SELECT product_id, image_time FROM image_metadata")
+        dwell_meta = {
+            r["product_id"]: r
+            for r in conn.execute(
+                "SELECT product_id, image_time, instrument_name, filter_name FROM image_metadata"
+            )
         }
+        times = {pid: r["image_time"] for pid, r in dwell_meta.items()}
         dwell_entries = dwell.sort_chronologically(dwell_entries, times)
     dwell_at = split_at_dwell(frames) if dwell_entries else -1
     if dwell_entries:
@@ -588,13 +687,32 @@ def run_export(
     clipped = dict.fromkeys(recipes, 0)
     started = time.monotonic()
     index = -1  # output frame counter; dwell stills consume several each
+    manifest = FrameManifest(out_dir / "frames.csv")
 
     for position, row in enumerate(frames):
         if position == dwell_at:
             index = _render_dwell_section(
-                dwell_entries, index, frame_dirs, recipes, images_dir, annotate, font
+                dwell_entries,
+                index,
+                frame_dirs,
+                recipes,
+                images_dir,
+                annotate,
+                font,
+                manifest,
+                dwell_meta,
             )
         index += 1
+        keys = row.keys()
+        manifest.write(
+            frame=index,
+            product_id=row["product_id"],
+            image_time=row["image_time"],
+            instrument=row["instrument_name"],
+            filter_name=row["filter_name"],
+            kind="video",
+            centering=row["centering"] if "centering" in keys else "",
+        )
         with open(pickle_path(images_dir, row["product_id"]), "rb") as f:
             image = pickle.load(f)
         # Unzoomed recipes share one rescale; zoomed ones resample first, since
@@ -650,7 +768,9 @@ def run_export(
                 f"[export] {position + 1}/{len(frames)}  {rate:.1f} frame/s  eta {eta / 60:.1f} min"
             )
 
+    manifest.close()
     elapsed = time.monotonic() - started
+    print(f"[export] wrote {manifest.path} ({manifest.rows} rows)")
     print(
         f"[export] rendered {index + 1} output frames from {len(frames)} sources "
         f"x {len(recipes)} recipe(s) in {elapsed / 60:.1f} min "

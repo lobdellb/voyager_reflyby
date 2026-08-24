@@ -31,12 +31,15 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-10 | A silent no-op edit shipped a render that did not match its spec | Defect | **Fixed in turn 6** |
 | KI-11 | Second-moment ring-angle estimation is unreliable across most regimes | Limitation | Open (measurement tool) |
 | KI-12 | C3494104 is a valid faint ring frame that normalization destroys | Defect | Open — fix in the normalization turn |
-| KI-13 | Passthrough frames interleave with placed ones; the scaled peak never renders | Compromise | Superseded by the dwell section (turn 11) |
+| KI-13 | Passthrough frames interleave with placed ones; the scaled peak never renders | Compromise | **Fixed in turn 11** |
 | KI-14 | The second camera cut trades resolution for framing over 785 frames | Compromise | Open (deliberate) |
 | KI-15 | Excluding the rare filters thins the wide-angle cadence | Compromise | Open (deliberate) |
 | KI-16 | Some C-kernel records are fresh but wrong, putting Saturn thousands of px off-frame | Defect | Open |
-| KI-17 | `saturn_bad_images.json` records a verdict with no reason and no alternative to exclusion | Compromise | Open |
+| KI-17 | `saturn_bad_images.json` records a verdict with no reason and no alternative to exclusion | Compromise | **Fixed in turn 11** |
 | KI-18 | GEOMED carries a fixed grid of reseau-removal patches, which smear on sharp edges | Limitation | Open (external) |
+| KI-19 | The dwell section plays stills captured outside the window it occupies | Compromise | Open (deliberate) |
+| KI-20 | The enabled dwell stills are a seeded-random sample, not a curated cut | Compromise | Open |
+| KI-21 | The hand review covers 245 of 17,364 products; the rest is unreviewed | Limitation | Open |
 
 ---
 
@@ -514,9 +517,10 @@ reviewed and are fine; the remaining twelve were confirmed broken and added to
 
 ## KI-13 — Passthrough frames interleave with placed ones; the scaled peak never renders
 
-**Category:** Compromise **Status:** Open **Found:** documenting `turns/9_missing`
+**Category:** Compromise **Status:** **Fixed in turn 11** **Found:** documenting `turns/9_missing`
 **Where:** `data/inputs/passthrough_images.json`,
 `src/voyager_flyby/stages/saturn_centered_scaled.py` (`passthrough_placement`)
+— both deleted
 
 73 hand-listed wide-angle frames spanning **1980-11-12 10:04:34 →
 1980-11-14 03:47:47** render exactly as captured — no scale, no centring, no
@@ -547,9 +551,33 @@ median 1,042 px (max 5,470 px) from the frame centre — many render largely
 black. That is exactly what makes them useful for judging, and exactly what
 makes them wrong to ship.
 
-**Closes when** the closest-approach window is decided: keep the raw frames with
-the dwell, discard them, or place them like everything else. Defining the window
-by time rather than by product id closes (1) on its own.
+**Closed by the dwell section (turn 11).** The closest-approach window is now
+decided, and decided by *time*: between `DWELL_WINDOW_START` and
+`DWELL_WINDOW_END` the timelapse is cut entirely and hand-picked stills play
+instead. All 70 remaining passthrough entries fell strictly inside that window,
+so not one of them was reachable any more; the file, `PASSTHROUGH_IMAGES_JSON`,
+`scale_schedule.is_passthrough` and the `centering = 'passthrough'` branch were
+all deleted, and `centering` now takes two values rather than three.
+
+Each of the three consequences goes away for its own reason, which is worth
+separating:
+
+1. **The alternating treatment** is gone because the window is a time range, as
+   `turns/8/discussion.md` originally specified. There are no holes to fall
+   through: every frame inside it is cut, and every frame outside it is placed.
+2. **Both edges still cut hard**, but deliberately and in one place — the video
+   stops, the stills play, the video resumes. That is the intended shape rather
+   than an artifact of a list.
+3. **The peak is still never rendered.** The schedule's ~11,345 px displayed
+   diameter at closest approach is back *on* the schedule — the largest frames
+   are no longer excluded from it — but those frames are inside the dwell
+   window, so the video never shows them and the stills that replace them are
+   placed by identity at zoom 2.0. Recorded plainly: this consequence was not
+   fixed, it was made intentional.
+
+A held still is scaled to fill the canvas and never rotated, so the "not centred,
+often largely black" problem does not carry over: a dwell still is chosen by
+hand, from a review sheet, precisely because it is worth looking at.
 
 
 ---
@@ -670,13 +698,22 @@ contradicts the pixels"). Until then the twenty products are listed in
 **Unknown:** whether these three are all of them. They were found by watching a
 render, not by a sweep.
 
+**Where they stand after turn 11.** The hand review labelled all twenty `good`
+with `triage_class: "pointing"`, so the condition is now recorded per product in
+`image_quality_labels.json` as well as here. They remain `is_used` and remain
+broken: about 0.7 s of uniform blank frames at 30 fps, in three clumps on
+1980-09-27, 09-28 and 09-30. Suppressing them was considered and rejected —
+leaving them in forgets nothing, and a blank frame in the film is a standing
+reminder of an open defect.
+
 
 ---
 
 ## KI-17 — `saturn_bad_images.json` records a verdict with no reason and no alternative to exclusion
 
-**Category:** Compromise **Status:** Open **Found:** turn 11
-**Where:** `data/inputs/saturn_bad_images.json`, `src/voyager_flyby/stages/qc.py`
+**Category:** Compromise **Status:** **Fixed in turn 11** **Found:** turn 11
+**Where:** `data/inputs/saturn_bad_images.json` (deleted),
+`src/voyager_flyby/stages/qc.py`
 
 The list is a flat array of product ids. Membership means `is_used = 0`, which
 removes a frame from every downstream stage. Two things are missing.
@@ -721,11 +758,24 @@ result structured into `data/inputs/image_quality_labels.json` — 86 bad, 69 go
 and an independent model review per product. `turns/11/label_verification.md`
 records the process.
 
-**Nothing consumes that file yet**, so the issue stays open: `qc` still reads
-`saturn_bad_images.json`, and the two now disagree about `C3492654`, `C3492658`
-and `C3492707`, which the list excludes and the audit calls good. Reconciling
-them belongs with the dwell-section build, because several verdicts only resolve
-once a dwell section exists to hold them.
+**Fixed in turn 11: `qc` reads the labels file and the list is deleted.**
+`is_hand_flagged_bad = 1` iff `verdict == "bad"`. A product absent from the file
+is **not** flagged — absence has to keep meaning "nothing known against it", or
+the 17,000-odd frames nobody has reviewed would all disappear (`KI-21`).
+
+Two properties of the fix are load-bearing and easy to erode later:
+
+- **One file, not two.** The labels are a strict superset of the old list — every
+  one of its 135 entries was rendered, reviewed and given a verdict, a reason, a
+  note and the measured statistics — so keeping both would only let them drift,
+  which they already had. The disagreement about `C3492654`, `C3492658` and
+  `C3492707` resolved itself the moment the input changed: the hand review calls
+  all three good and dwell-worthy, and the hand review wins.
+- **`verdict` describes the source, not renderability.** The 20 `KI-16` frames
+  have pristine sources and broken pointing. They are labelled `good`, they stay
+  `is_used`, and they render blank. Marking them bad would hide a geometry defect
+  inside a quality field and recreate exactly the "one verdict for six different
+  conditions" problem this issue is about.
 
 
 ---
@@ -761,3 +811,88 @@ that is not high-passed above ~100 px will find it.
 archived `RESLOC.DAT` tables, which the volumes do supply. That is a much larger
 change than the video needs, and the patches are 2% features. Recorded so the
 grid is not rediscovered as a bug, and so item 4 knows to filter it out.
+
+
+---
+
+## KI-19 — The dwell section plays stills captured outside the window it occupies
+
+**Category:** Compromise **Status:** Open (deliberate) **Found:** turn 11
+**Where:** `data/inputs/dwell_sequence.json`, `src/voyager_flyby/dwell.py`
+
+The dwell section replaces the timelapse between 1980-11-12 09:55:46 and
+1980-11-15 08:19:47, and its stills are drawn from the 109 frames the hand review
+flagged `dwell_candidate`. Ninety-three of those come from inside the window, but
+sixteen do not: twelve were captured up to a week *before* it (1980-11-05 23:02
+onward) and four *after* it (1980-11-16 02:27 onward).
+
+The sequence is sorted by `image_time`, so the section is chronological **within
+itself** — but not with respect to the film around it. Enable one of the sixteen
+and the video jumps backwards (or forwards) in time at the cut, by up to seven
+days.
+
+**Why it is accepted.** This is option (a) of three, taken knowingly:
+
+- **(a)** play them anyway, out of time with their surroundings — chosen;
+- **(b)** move the window boundaries out to 11-05 → 11-16, which would cut
+  several more days of usable video to hold a handful of stills;
+- **(c)** several dwell blocks, each at its own true time, which is the only
+  fully monotonic answer and needs the timeline to carry more than one dwell
+  segment.
+
+The timeline structure supports (b) and (c) unchanged; neither is foreclosed.
+Nothing is lost by deferring the decision until the section has been watched,
+which is the point of shipping it plainly first.
+
+**Currently invisible:** all five enabled stills happen to lie inside the window
+(`KI-20`), so the defect is latent rather than on screen. Enabling any of the
+sixteen makes it visible immediately.
+
+
+---
+
+## KI-20 — The enabled dwell stills are a seeded-random sample, not a curated cut
+
+**Category:** Compromise **Status:** Open **Found:** turn 11
+**Where:** `data/inputs/dwell_sequence.json`
+
+All 109 dwell candidates are listed; five carry `enabled: true`. Those five were
+**sampled with a fixed seed (11)**, not chosen — nothing about the current
+selection carries any judgement about which frames are worth holding for three
+seconds. The file's own `description` says so, so a later reader cannot mistake
+it for a curated cut.
+
+This is deliberate scaffolding: the mechanism is what turn 11 built, and picking
+the actual stills is a viewing decision that wants the rendered sheets
+(`inv dwell-options`) and a watched film in front of it. At 3 s each, enabling
+all 109 would be 5.5 minutes of held stills against a ~5 minute video, which is
+why the answer is not "enable everything".
+
+**Closes when** the section has been watched and the stills are chosen by hand.
+Enabling or benching a frame is a one-word edit per entry; no code changes.
+
+
+---
+
+## KI-21 — The hand review covers 245 of 17,364 products; the rest is unreviewed
+
+**Category:** Limitation **Status:** Open **Found:** turn 11
+**Where:** `data/inputs/image_quality_labels.json`, `src/voyager_flyby/stages/qc.py`
+
+`qc` flags a frame bad iff the labels file gives it `verdict: "bad"`. A product
+absent from the file is not flagged, so **absence means "nobody has looked",
+not "it is fine"** — and that covers 98.6% of the archive.
+
+This is the only safe rule (the alternative empties the film), but it means the
+quality of the export rests on a review set that was assembled by two biased
+routes: frames that were already on a hand-flagged bad list, and frames inside
+the dwell window. A bad frame that was never flagged and never sat at closest
+approach has never been looked at by anyone, and nothing in the pipeline will
+catch it.
+
+The measured triage classes (`banded`, `blank`, `saturated`, …) are computed on
+demand by `inv bad-image-triage` and are **not** stored per product for the
+unreviewed bulk, so there is currently no way to ask "how many frames across the
+whole archive measure as blank?" without a full sweep. That sweep is cheap — the
+statistics are pure numpy over an already-cached pickle — and is the obvious
+next step if the film shows frames nobody has reviewed.
