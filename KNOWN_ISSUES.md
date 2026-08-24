@@ -31,11 +31,12 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-10 | A silent no-op edit shipped a render that did not match its spec | Defect | **Fixed in turn 6** |
 | KI-11 | Second-moment ring-angle estimation is unreliable across most regimes | Limitation | Open (measurement tool) |
 | KI-12 | C3494104 is a valid faint ring frame that normalization destroys | Defect | Open — fix in the normalization turn |
-| KI-13 | Passthrough frames interleave with placed ones; the scaled peak never renders | Compromise | Open |
+| KI-13 | Passthrough frames interleave with placed ones; the scaled peak never renders | Compromise | Superseded by the dwell section (turn 11) |
 | KI-14 | The second camera cut trades resolution for framing over 785 frames | Compromise | Open (deliberate) |
 | KI-15 | Excluding the rare filters thins the wide-angle cadence | Compromise | Open (deliberate) |
 | KI-16 | Some C-kernel records are fresh but wrong, putting Saturn thousands of px off-frame | Defect | Open |
 | KI-17 | `saturn_bad_images.json` records a verdict with no reason and no alternative to exclusion | Compromise | Open |
+| KI-18 | GEOMED carries a fixed grid of reseau-removal patches, which smear on sharp edges | Limitation | Open (external) |
 
 ---
 
@@ -707,6 +708,13 @@ been audited against the pixels.
 `inv bad-image-triage` renders the evidence for a hand audit; it deliberately
 writes nothing back.
 
+**All 86 rejections have since been re-examined** through `inv excluded`, which
+regroups them by measured class, and every one was confirmed — no good photo
+among them, including the nine that measure `looks_ok`. They carry
+`rejection_confirmed` in the labels file. Separately, `inv dwell-window-review`
+rendered the 93 frames the dwell section cuts out; all 93 were kept, taking the
+labels to 245 products, 159 good and 86 bad.
+
 **The audit has now been done.** All 156 sheets were labelled by hand and the
 result structured into `data/inputs/image_quality_labels.json` — 86 bad, 69 good,
 1 unlabelled, 18 flagged as dwell-section candidates — with the note, its scope,
@@ -718,3 +726,38 @@ records the process.
 and `C3492707`, which the list excludes and the audit calls good. Reconciling
 them belongs with the dwell-section build, because several verdicts only resolve
 once a dwell section exists to hold them.
+
+
+---
+
+## KI-18 — GEOMED carries a fixed grid of reseau-removal patches, which smear on sharp edges
+
+**Category:** Limitation **Status:** Open (external) **Found:** turn 11
+**Where:** every `data/cache/images/*.pkl`; inherited from the PDS archive
+
+The reseau markings *are* removed before GEOMED — the archive's
+`DOCUMENT/PROCESSING.TXT` describes `RESSAR77` replacing them "with the average
+of the nearest pixels", and `GEOMA` then reprojecting so they fall at nominal
+positions. What is left behind is the interpolation: a fixed grid of small
+patches whose texture differs from their surroundings.
+
+Measured on the close-approach frames, where a bright near-uniform disc makes
+them visible: **~100 px pitch, roughly 10 × 10 across the 1000 px frame,
+amplitude 2–5% of the local signal**, surviving a median stack of seven frames
+from different times and filters — fixed in detector coordinates, as a faceplate
+feature must be. (An unremoved opaque mark would obscure essentially all of the
+signal, not 2% of it; that is how the two hypotheses were separated.)
+
+**Why it matters.** `PROCESSING.TXT` warns that "artifacts can arise when a
+reseau marking lands atop a sharp brightness transition, such as a limb or ring
+boundary. The reseau marking remains visible as a blurry spot atop the sharp
+edge." So the patches are invisible on smooth terrain and smear on limbs and ring
+edges — exactly where the eye goes. They are also a fixed-pattern feature, which
+means frame-to-frame cross-correlation (future-work item 4) has a stationary
+signal to lock onto that has nothing to do with Saturn's motion; a correlator
+that is not high-passed above ~100 px will find it.
+
+**Not fixable here.** Undoing it would mean reprocessing from `RAW` with the
+archived `RESLOC.DAT` tables, which the volumes do supply. That is a much larger
+change than the video needs, and the patches are 2% features. Recorded so the
+grid is not rediscovered as a bug, and so item 4 knows to filter it out.

@@ -72,37 +72,51 @@ certainly what produced the unanimous agreement.
 - **`C3503923_GEOMED` was never labelled** — the only gap in 156. It is heavy
   vertical bar corruption with no recognizable Saturn, matching the
   `C3503623` / `C3503753` / `C3503823` / `C3503853` group the human called bad.
-  Recorded with `verdict: null` rather than assumed; it needs a human verdict.
+  Recorded with `verdict: null`, then **confirmed bad** on review.
 - **`C3487158_GEOMED` appears twice** in the notes, both times good. The second
   entry carries the dwell-section note, so that is the one kept.
-- **`C3483213_GEOMED`** is called "just a sliver of ring" and marked bad, but the
+- **`C3483213_GEOMED`** was called "just a sliver of ring" and marked bad, but the
   flat-fielded and equalized panels show broad sweeping ring arcs. Flagged
-  `disagree_mild` — worth a second look before the exclusion sticks.
-- **`C3481401_GEOMED`** is called "sliver of ring"; it is a bright arc of
-  Saturn's *limb*, not the rings. The verdict is unaffected.
+  `disagree_mild`, and on review **promoted to good and flagged for the dwell
+  section** — the one verdict this cross-check actually changed.
+- **`C3481401_GEOMED`** was called "sliver of ring"; it is a bright arc of
+  Saturn's *limb*, not the rings. Re-examined and **left bad**.
 - **`C3363955_GEOMED`** is complete and clean below a black dropped-scan band
   across the upper third — a good frame with a real, separable defect, which is
-  a useful specimen for future-work item 3.
-- **The reseau marks are confirmed.** The `equalized` panel of the very-close-in
-  saturated frames (`C3481417`, `C3487903` and friends) shows a clean regular
-  rectangular grid of dark dots across Saturn's disc — the fiducial grid etched
-  on the vidicon faceplate, which GEOMED resamples but does not remove. This is
-  the artifact the brief lists as an open question under item 3; a bright
-  featureless disc is what makes it obvious, which is why the earlier attempt to
-  find it in a median stack of empty sky failed.
+  a useful specimen for future-work item 3. It was already labelled good; the
+  band is now recorded in its note.
+- **The regular grid of dots is reseau *removal residue*, not reseau marks** —
+  see `KI-18`. The archive's `DOCUMENT/PROCESSING.TXT` shows the marks are
+  replaced by an average of neighbouring pixels before GEOMED; what survives is
+  the interpolated patch. Measured at ~100 px pitch and 2–5% of local signal,
+  surviving a median stack of seven frames from different times and filters. A
+  bright featureless disc is what makes it visible, which is why the earlier
+  attempt to find it in a median stack of empty sky failed.
 
 
 ## Where the labels went
 
-`data/inputs/image_quality_labels.json` — 156 products, 86 bad, 69 good, 1
-unlabelled, **18 flagged as dwell-section candidates**:
+`data/inputs/image_quality_labels.json`. After the first pass: 156 products,
+**86 bad, 70 good, none unlabelled**, and **19 flagged as dwell-section
+candidates**:
 
-`C3473306` `C3476419` `C3481417` `C3481433` `C3483201` `C3484958` `C3487158`
-`C3487625` `C3487639` `C3487903` `C3487917` `C3492654` `C3492658` `C3492707`
-`C3503723` `C3503847` `C3503953` `C3504023`
+`C3473306` `C3476419` `C3481417` `C3481433` `C3483201` `C3483213` `C3484958`
+`C3487158` `C3487625` `C3487639` `C3487903` `C3487917` `C3492654` `C3492658`
+`C3492707` `C3503723` `C3503847` `C3503953` `C3504023`
+
+Four records were amended after the first pass; each carries an `amended` field,
+and `image_quality_classifications.md` stays the frozen original.
+
+**Two later passes** grew the file to its current **245 products, 159 good, 86
+bad, 109 dwell candidates**: `inv excluded` re-examined all 86 rejections and
+confirmed every one (they carry `rejection_confirmed`), and
+`inv dwell-window-review` reviewed the 93 frames inside the dwell window and kept
+all 93, every one becoming a dwell candidate.
 
 **Nothing consumes this file yet.** `qc` still reads `saturn_bad_images.json`,
-which is unchanged. Reconciling the two is the work `KI-17` describes, and it
+which is unchanged. Concretely, a re-run today would exclude **49 frames labelled
+good — including all 19 dwell candidates** — and would include the 20 `KI-16`
+pointing frames, which are labelled good and render blank anyway. Reconciling the two is the work `KI-17` describes, and it
 should happen with the dwell-section build (item 1), because three of the labels
 only make sense once a dwell section exists to put them in.
 

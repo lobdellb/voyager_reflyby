@@ -34,7 +34,7 @@ from typing import NamedTuple
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from voyager_flyby import config, scale_schedule
+from voyager_flyby import config, dwell, scale_schedule, triage
 from voyager_flyby.stages.ingest import pickle_path
 
 FONT_DIRS = [
@@ -340,6 +340,43 @@ def _annotate(img: Image.Image, font: ImageFont.FreeTypeFont, lines: list[str]) 
 # --------------------------------------------------------------------------
 
 
+def render_dwell_canvas(image: np.ndarray, stretch: str, zoom: float = 1.0) -> np.ndarray:
+    """A dwell still on the export canvas: source-centred, unzoomed, unrotated.
+
+    Identity placement is deliberate. These frames are at closest approach where
+    Saturn overfills the field, so the scale schedule's zoom is meaningless and
+    the SPICE centre is often off-frame -- the same reasoning that made
+    `passthrough_images.json` exist, which this supersedes.
+
+    The stretch is named per still rather than taken from `histogram_norm`,
+    because most of these frames have no `histogram_norm` row (they were
+    excluded) and because the close-in ones render black under p1/p99. That is
+    the hand-tuning the dwell section is allowed, and it is confined to it.
+    """
+    from voyager_flyby import triage
+
+    fn = triage.STRETCH_BY_NAME.get(stretch)
+    if fn is None:
+        raise ValueError(
+            f"unknown dwell stretch {stretch!r}; choices are: {', '.join(triage.STRETCH_BY_NAME)}"
+        )
+    v = fn(image)
+    if zoom != 1.0:
+        size = max(1, int(round(v.shape[0] * zoom)))
+        v = np.asarray(
+            Image.fromarray(v, mode="L").resize(
+                (size, size), getattr(Image.Resampling, config.SCALE_RESAMPLE_FILTER)
+            )
+        )
+    half = (config.EXPORT_CANVAS_SIZE - v.shape[0]) // 2
+    return paste_on_canvas(v, (half, half))
+
+
+def split_at_dwell(frames: list[sqlite3.Row]) -> int:
+    """Where the dwell section goes: the count of frames before the window."""
+    return sum(1 for r in frames if r["image_time"] <= config.DWELL_WINDOW_START)
+
+
 def select_frames(
     conn: sqlite3.Connection,
     limit: int | None = None,
@@ -403,6 +440,10 @@ def select_frames(
             continue
         if until and row["image_time"].strftime("%Y-%m-%d") >= until:
             continue
+        # The dwell section replaces the timelapse strictly between its two
+        # endpoints; the endpoints themselves stay as video frames.
+        if config.DWELL_WINDOW_START < row["image_time"] < config.DWELL_WINDOW_END:
+            continue
         if select_camera(row["image_time"], row["instrument_name"]):
             selected.append(row)
     return selected[:limit] if limit else selected
@@ -437,6 +478,50 @@ def ffmpeg_exe() -> str:
     )
 
 
+def _render_dwell_section(
+    entries: list[dwell.DwellEntry],
+    index: int,
+    frame_dirs: dict[str, Path],
+    recipes: list[str],
+    images_dir: Path,
+    annotate: bool,
+    font,
+) -> int:
+    """Emit the held stills. Returns the last output frame index written.
+
+    A still is rendered once and its PNG copied for the remaining frames of its
+    hold. Re-rendering identical pixels 89 more times would cost minutes per
+    still and change nothing; ffmpeg still sees a gapless numbered sequence, so
+    no concat demuxer and no variable frame rate are involved.
+    """
+    import shutil
+
+    for entry in entries:
+        with open(pickle_path(images_dir, entry.product_id), "rb") as f:
+            image = pickle.load(f)
+        canvas_arr = render_dwell_canvas(image, entry.stretch, entry.zoom)
+        img = Image.fromarray(canvas_arr, mode="L")
+        if annotate:
+            img = img.convert("RGB")
+            _annotate(
+                img,
+                font,
+                [
+                    f"frame {index + 1:05d}  DWELL",
+                    f"hold  {entry.hold_seconds:g}s  [{entry.stretch}]",
+                    f"pid   {entry.product_id}",
+                ],
+            )
+        count = entry.frame_count(config.EXPORT_FRAMERATE)
+        for recipe in recipes:
+            first = frame_dirs[recipe] / f"image_{index + 1:05d}.png"
+            img.save(first)
+            for k in range(1, count):
+                shutil.copyfile(first, frame_dirs[recipe] / f"image_{index + 1 + k:05d}.png")
+        index += count
+    return index
+
+
 def run_export(
     name: str = "basic",
     annotate: bool = False,
@@ -448,6 +533,7 @@ def run_export(
     images_dir: Path | None = None,
     output_root: Path | None = None,
     run_ffmpeg: bool = True,
+    dwell_sequence: list[dwell.DwellEntry] | None = None,
 ) -> Path:
     recipes = ["basic", "saturn_centered"] if compare else [name]
     for recipe in recipes:
@@ -471,12 +557,44 @@ def run_export(
         raise RuntimeError("no frames survived the camera-by-date and filter rules")
     print(f"[export] {len(frames)} frames, recipes: {', '.join(recipes)}")
 
+    dwell_entries = dwell.load_sequence() if dwell_sequence is None else dwell_sequence
+    problems = dwell.validate(dwell_entries, set(triage.dwell_ids()))
+    # Check the pickles up front: discovering a missing one 6,000 frames into a
+    # 20-minute render is the kind of failure this codebase has paid for before.
+    problems += [
+        f"{e.product_id}: no pickle at {pickle_path(images_dir, e.product_id)}"
+        for e in dwell_entries
+        if not pickle_path(images_dir, e.product_id).exists()
+    ]
+    if problems:
+        raise RuntimeError("dwell sequence is invalid:\n  " + "\n  ".join(problems))
+    if dwell_entries:
+        times = {
+            r["product_id"]: r["image_time"]
+            for r in conn.execute("SELECT product_id, image_time FROM image_metadata")
+        }
+        dwell_entries = dwell.sort_chronologically(dwell_entries, times)
+    dwell_at = split_at_dwell(frames) if dwell_entries else -1
+    if dwell_entries:
+        held = sum(e.frame_count(config.EXPORT_FRAMERATE) for e in dwell_entries)
+        print(
+            f"[export] dwell section: {len(dwell_entries)} still(s), "
+            f"{dwell.total_seconds(dwell_entries):.0f}s = {held} frames, "
+            f"inserted after video frame {dwell_at - 1}"
+        )
+
     font = _load_font() if annotate else None
     fallbacks = dict.fromkeys(recipes, 0)
     clipped = dict.fromkeys(recipes, 0)
     started = time.monotonic()
+    index = -1  # output frame counter; dwell stills consume several each
 
-    for index, row in enumerate(frames):
+    for position, row in enumerate(frames):
+        if position == dwell_at:
+            index = _render_dwell_section(
+                dwell_entries, index, frame_dirs, recipes, images_dir, annotate, font
+            )
+        index += 1
         with open(pickle_path(images_dir, row["product_id"]), "rb") as f:
             image = pickle.load(f)
         # Unzoomed recipes share one rescale; zoomed ones resample first, since
@@ -524,16 +642,19 @@ def run_export(
                 )
             img.save(frame_dirs[recipe] / f"image_{index:05d}.png")
 
-        if (index + 1) % PROGRESS_EVERY == 0:
+        if (position + 1) % PROGRESS_EVERY == 0:
             elapsed = time.monotonic() - started
-            rate = (index + 1) / elapsed
-            eta = (len(frames) - index - 1) / rate
-            print(f"[export] {index + 1}/{len(frames)}  {rate:.1f} frame/s  eta {eta / 60:.1f} min")
+            rate = (position + 1) / elapsed
+            eta = (len(frames) - position - 1) / rate
+            print(
+                f"[export] {position + 1}/{len(frames)}  {rate:.1f} frame/s  eta {eta / 60:.1f} min"
+            )
 
     elapsed = time.monotonic() - started
     print(
-        f"[export] rendered {len(frames)} frames x {len(recipes)} recipe(s) in "
-        f"{elapsed / 60:.1f} min ({len(frames) / elapsed:.1f} frame/s)"
+        f"[export] rendered {index + 1} output frames from {len(frames)} sources "
+        f"x {len(recipes)} recipe(s) in {elapsed / 60:.1f} min "
+        f"({len(frames) / elapsed:.1f} source/s)"
     )
     for recipe in recipes:
         print(

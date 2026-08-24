@@ -28,6 +28,17 @@ from voyager_flyby.stages.ingest import pickle_path
 from voyager_flyby.stages.normalize import SCHEMA as NORM_SCHEMA
 
 
+@pytest.fixture(autouse=True)
+def _no_dwell_section(monkeypatch):
+    """These tests exercise the video path over synthetic frames.
+
+    The checked-in dwell sequence names real products whose pickles are not in
+    the temp images dir, and run_export now (deliberately) refuses to start when
+    a named still is missing. Dwell rendering has its own tests.
+    """
+    monkeypatch.setattr("voyager_flyby.dwell.load_sequence", lambda *a, **k: [])
+
+
 def test_render_frame_placement_and_scaling():
     image = np.full((1000, 1000), 10.0, dtype=np.float32)
     image[0, 0] = 110.0

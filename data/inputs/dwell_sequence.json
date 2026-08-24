@@ -1,0 +1,768 @@
+{
+  "description": "The dwell section: stills held for a few seconds each, played where the timelapse stops between config.DWELL_WINDOW_START and DWELL_WINDOW_END. Entries render in capture order regardless of the order here. Every product_id must be flagged dwell_candidate in image_quality_labels.json. hold_seconds defaults to config.DWELL_HOLD_SECONDS; stretch is one of pipeline|wide|asinh|flat|equalized and is needed because some of these frames render black under the pipeline's p1/p99. All 109 candidates are listed and available; 5 are enabled as a placeholder, drawn at random (seed 11) from the whole set rather than chosen, so nothing about the current selection should be read as a judgement. Enabling more is a one-word edit per entry.",
+  "sequence": [
+    {
+      "product_id": "C3473306_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "flat",
+      "note": "1980-11-05 23:02 - very close, disruptive horizontal bars"
+    },
+    {
+      "product_id": "C3476419_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "flat",
+      "note": "1980-11-07 00:00 - close dramatic rings, one big horizontal bar"
+    },
+    {
+      "product_id": "C3481417_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "equalized",
+      "note": "1980-11-08 15:58 - close-in disc with a dark diagonal ring edge"
+    },
+    {
+      "product_id": "C3481433_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "equalized",
+      "note": "1980-11-08 16:11 - close-in disc, dark diagonal"
+    },
+    {
+      "product_id": "C3483201_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "asinh",
+      "note": "1980-11-09 06:10 - dramatic edge-on rings, clean frame"
+    },
+    {
+      "product_id": "C3483213_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "equalized",
+      "note": "1980-11-09 06:19 - broad sweeping ring arcs; promoted from bad on review"
+    },
+    {
+      "product_id": "C3484958_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "flat",
+      "note": "1980-11-09 20:31 - dramatic close crescent of Saturn"
+    },
+    {
+      "product_id": "C3487158_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "equalized",
+      "note": "1980-11-10 14:07 - close-in banded disc"
+    },
+    {
+      "product_id": "C3487625_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "equalized",
+      "note": "1980-11-10 17:41 - close-in banded disc"
+    },
+    {
+      "product_id": "C3487639_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "equalized",
+      "note": "1980-11-10 17:52 - close-in banded disc with limb at top-left"
+    },
+    {
+      "product_id": "C3487903_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "equalized",
+      "note": "1980-11-10 19:47 - close-in banded disc; black under any linear stretch"
+    },
+    {
+      "product_id": "C3487917_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "equalized",
+      "note": "1980-11-10 19:58 - close-in banded disc"
+    },
+    {
+      "product_id": "C3492654_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-12 10:04 - wide-angle rings, inside the window"
+    },
+    {
+      "product_id": "C3492658_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-12 10:07 - wide-angle rings, inside the window"
+    },
+    {
+      "product_id": "C3492707_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-12 10:12 - wide-angle Saturn and rings, the only picks inside the window"
+    },
+    {
+      "product_id": "C3492714_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-12 10:18 - WA GREEN, looks_ok"
+    },
+    {
+      "product_id": "C3492721_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "flat",
+      "note": "1980-11-12 10:23 - WA ORANGE, banded"
+    },
+    {
+      "product_id": "C3492728_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-12 10:29 - WA VIOLET, looks_ok"
+    },
+    {
+      "product_id": "C3492734_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "equalized",
+      "note": "1980-11-12 10:36 - WA GREEN, saturated"
+    },
+    {
+      "product_id": "C3492740_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "equalized",
+      "note": "1980-11-12 10:41 - WA ORANGE, saturated"
+    },
+    {
+      "product_id": "C3492746_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "equalized",
+      "note": "1980-11-12 10:46 - WA BLUE, saturated"
+    },
+    {
+      "product_id": "C3492756_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "flat",
+      "note": "1980-11-12 10:51 - WA GREEN, banded"
+    },
+    {
+      "product_id": "C3492803_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-12 10:57 - WA ORANGE, looks_ok"
+    },
+    {
+      "product_id": "C3492810_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-12 11:02 - WA BLUE, looks_ok"
+    },
+    {
+      "product_id": "C3492817_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-12 11:08 - WA VIOLET, looks_ok"
+    },
+    {
+      "product_id": "C3492821_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "wide",
+      "note": "1980-11-12 11:14 - WA CH4_JS, low_signal"
+    },
+    {
+      "product_id": "C3492832_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-12 11:22 - WA VIOLET, looks_ok"
+    },
+    {
+      "product_id": "C3492836_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-12 11:26 - WA GREEN, looks_ok"
+    },
+    {
+      "product_id": "C3492840_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-12 11:29 - WA ORANGE, looks_ok"
+    },
+    {
+      "product_id": "C3492844_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-12 11:32 - WA CH4_JS, looks_ok"
+    },
+    {
+      "product_id": "C3493316_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "equalized",
+      "note": "1980-11-12 15:10 - WA BLUE, saturated"
+    },
+    {
+      "product_id": "C3493320_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-12 15:13 - WA VIOLET, looks_ok"
+    },
+    {
+      "product_id": "C3493334_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-12 15:22 - WA ORANGE, looks_ok"
+    },
+    {
+      "product_id": "C3493638_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-12 17:51 - WA VIOLET, looks_ok"
+    },
+    {
+      "product_id": "C3493644_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-12 17:56 - WA VIOLET, looks_ok"
+    },
+    {
+      "product_id": "C3493654_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-12 18:02 - WA VIOLET, looks_ok"
+    },
+    {
+      "product_id": "C3493701_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-12 18:07 - WA GREEN, looks_ok"
+    },
+    {
+      "product_id": "C3493827_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-12 19:16 - WA GREEN, looks_ok"
+    },
+    {
+      "product_id": "C3493834_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-12 19:22 - WA GREEN, looks_ok"
+    },
+    {
+      "product_id": "C3493845_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-12 19:30 - WA VIOLET, looks_ok"
+    },
+    {
+      "product_id": "C3493853_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-12 19:37 - WA GREEN, looks_ok"
+    },
+    {
+      "product_id": "C3493903_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-12 19:45 - WA VIOLET, looks_ok"
+    },
+    {
+      "product_id": "C3493910_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-12 19:50 - WA GREEN, looks_ok"
+    },
+    {
+      "product_id": "C3493921_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-12 19:59 - WA VIOLET, looks_ok"
+    },
+    {
+      "product_id": "C3494048_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-12 21:11 - WA CLEAR, looks_ok"
+    },
+    {
+      "product_id": "C3494052_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-12 21:14 - WA VIOLET, looks_ok"
+    },
+    {
+      "product_id": "C3494056_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "flat",
+      "note": "1980-11-12 21:18 - WA GREEN, banded"
+    },
+    {
+      "product_id": "C3494100_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "equalized",
+      "note": "1980-11-12 21:21 - WA ORANGE, saturated"
+    },
+    {
+      "product_id": "C3494104_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "equalized",
+      "note": "1980-11-12 21:24 - WA BLUE, blank"
+    },
+    {
+      "product_id": "C3494108_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-12 21:27 - WA CLEAR, looks_ok"
+    },
+    {
+      "product_id": "C3494112_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "flat",
+      "note": "1980-11-12 21:30 - WA VIOLET, banded"
+    },
+    {
+      "product_id": "C3494116_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "equalized",
+      "note": "1980-11-12 21:34 - WA GREEN, saturated"
+    },
+    {
+      "product_id": "C3494126_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-12 21:39 - WA ORANGE, looks_ok"
+    },
+    {
+      "product_id": "C3494150_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-12 22:01 - WA CLEAR, looks_ok"
+    },
+    {
+      "product_id": "C3494154_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-12 22:04 - WA CLEAR, looks_ok"
+    },
+    {
+      "product_id": "C3494158_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-12 22:07 - WA CLEAR, looks_ok"
+    },
+    {
+      "product_id": "C3494202_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-12 22:10 - WA CLEAR, looks_ok"
+    },
+    {
+      "product_id": "C3494206_GEOMED",
+      "enabled": true,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-12 22:14 - WA CLEAR, looks_ok"
+    },
+    {
+      "product_id": "C3494210_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "wide",
+      "note": "1980-11-12 22:17 - WA CLEAR, low_signal"
+    },
+    {
+      "product_id": "C3494401_GEOMED",
+      "enabled": true,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-12 23:46 - WA VIOLET, looks_ok"
+    },
+    {
+      "product_id": "C3494405_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-12 23:49 - WA VIOLET, looks_ok"
+    },
+    {
+      "product_id": "C3494440_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-13 00:17 - WA VIOLET, looks_ok"
+    },
+    {
+      "product_id": "C3494444_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-13 00:20 - WA VIOLET, looks_ok"
+    },
+    {
+      "product_id": "C3494841_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-13 03:30 - WA VIOLET, looks_ok"
+    },
+    {
+      "product_id": "C3495622_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "flat",
+      "note": "1980-11-13 09:38 - WA BLUE, banded"
+    },
+    {
+      "product_id": "C3495626_GEOMED",
+      "enabled": true,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-13 09:42 - WA ORANGE, looks_ok"
+    },
+    {
+      "product_id": "C3496331_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-13 15:19 - WA CLEAR, looks_ok"
+    },
+    {
+      "product_id": "C3496338_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-13 15:25 - WA VIOLET, looks_ok"
+    },
+    {
+      "product_id": "C3496345_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-13 15:30 - WA GREEN, looks_ok"
+    },
+    {
+      "product_id": "C3496352_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-13 15:36 - WA ORANGE, looks_ok"
+    },
+    {
+      "product_id": "C3496359_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "flat",
+      "note": "1980-11-13 15:42 - WA BLUE, banded"
+    },
+    {
+      "product_id": "C3496424_GEOMED",
+      "enabled": true,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-13 16:02 - WA CLEAR, looks_ok"
+    },
+    {
+      "product_id": "C3496431_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-13 16:07 - WA CLEAR, looks_ok"
+    },
+    {
+      "product_id": "C3496438_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "wide",
+      "note": "1980-11-13 16:13 - WA CLEAR, low_signal"
+    },
+    {
+      "product_id": "C3496452_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-13 16:24 - WA CLEAR, looks_ok"
+    },
+    {
+      "product_id": "C3496459_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-13 16:30 - WA CLEAR, looks_ok"
+    },
+    {
+      "product_id": "C3496506_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "wide",
+      "note": "1980-11-13 16:35 - WA CLEAR, low_signal"
+    },
+    {
+      "product_id": "C3496526_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-13 16:51 - WA VIOLET, looks_ok"
+    },
+    {
+      "product_id": "C3496533_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-13 16:57 - WA ORANGE, looks_ok"
+    },
+    {
+      "product_id": "C3496540_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-13 17:02 - WA GREEN, looks_ok"
+    },
+    {
+      "product_id": "C3496547_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-13 17:08 - WA CH4_JS, looks_ok"
+    },
+    {
+      "product_id": "C3496554_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-13 17:14 - WA VIOLET, looks_ok"
+    },
+    {
+      "product_id": "C3496601_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-13 17:19 - WA ORANGE, looks_ok"
+    },
+    {
+      "product_id": "C3496608_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-13 17:25 - WA GREEN, looks_ok"
+    },
+    {
+      "product_id": "C3496615_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-13 17:30 - WA CH4_JS, looks_ok"
+    },
+    {
+      "product_id": "C3496622_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-13 17:36 - WA VIOLET, looks_ok"
+    },
+    {
+      "product_id": "C3496629_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-13 17:42 - WA ORANGE, looks_ok"
+    },
+    {
+      "product_id": "C3496636_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-13 17:47 - WA GREEN, looks_ok"
+    },
+    {
+      "product_id": "C3496643_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-13 17:53 - WA CH4_JS, looks_ok"
+    },
+    {
+      "product_id": "C3496650_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-13 17:58 - WA BLUE, looks_ok"
+    },
+    {
+      "product_id": "C3496657_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-13 18:04 - WA CLEAR, looks_ok"
+    },
+    {
+      "product_id": "C3496704_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-13 18:10 - WA VIOLET, looks_ok"
+    },
+    {
+      "product_id": "C3496711_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-13 18:15 - WA GREEN, looks_ok"
+    },
+    {
+      "product_id": "C3496718_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-13 18:21 - WA ORANGE, looks_ok"
+    },
+    {
+      "product_id": "C3497436_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-14 00:11 - WA BLUE, looks_ok"
+    },
+    {
+      "product_id": "C3497443_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-14 00:17 - WA VIOLET, looks_ok"
+    },
+    {
+      "product_id": "C3497450_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-14 00:22 - WA ORANGE, looks_ok"
+    },
+    {
+      "product_id": "C3497457_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-14 00:28 - WA CH4_JS, looks_ok"
+    },
+    {
+      "product_id": "C3497504_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-14 00:34 - WA BLUE, looks_ok"
+    },
+    {
+      "product_id": "C3497511_GEOMED",
+      "enabled": true,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-14 00:39 - WA VIOLET, looks_ok"
+    },
+    {
+      "product_id": "C3497518_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "flat",
+      "note": "1980-11-14 00:45 - WA ORANGE, banded"
+    },
+    {
+      "product_id": "C3497525_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "flat",
+      "note": "1980-11-14 00:50 - WA CH4_JS, banded"
+    },
+    {
+      "product_id": "C3497851_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-14 03:38 - WA VIOLET, looks_ok"
+    },
+    {
+      "product_id": "C3497857_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-14 03:42 - WA VIOLET, looks_ok"
+    },
+    {
+      "product_id": "C3497903_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "pipeline",
+      "note": "1980-11-14 03:47 - WA VIOLET, looks_ok"
+    },
+    {
+      "product_id": "C3503723_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "equalized",
+      "note": "1980-11-16 02:27 - very close in, view lacks texture"
+    },
+    {
+      "product_id": "C3503847_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "equalized",
+      "note": "1980-11-16 03:34 - very close in, dramatic"
+    },
+    {
+      "product_id": "C3503953_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "equalized",
+      "note": "1980-11-16 04:27 - very dramatic close-up ring photo"
+    },
+    {
+      "product_id": "C3504023_GEOMED",
+      "enabled": false,
+      "hold_seconds": 3.0,
+      "stretch": "equalized",
+      "note": "1980-11-16 04:51 - very dramatic close-up ring photo"
+    }
+  ]
+}

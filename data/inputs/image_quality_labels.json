@@ -29,7 +29,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Mostly noise, no Saturn or rings visible"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3270301_GEOMED": {
       "triage_class": "banded",
@@ -44,7 +45,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Clear ring sliver in lower panels"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3273347_GEOMED": {
       "triage_class": "banded",
@@ -74,7 +76,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Small curved Saturn sliver at bottom"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3276201_GEOMED": {
       "triage_class": "banded",
@@ -89,7 +92,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Small curved Saturn sliver at bottom"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3282337_GEOMED": {
       "triage_class": "banded",
@@ -104,7 +108,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Mostly noise, no Saturn or rings visible"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3288239_GEOMED": {
       "triage_class": "banded",
@@ -119,7 +124,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Mostly noise, no Saturn or rings visible"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3290545_GEOMED": {
       "triage_class": "blank",
@@ -134,7 +140,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Small sliver of rings visible, mostly blank"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3290547_GEOMED": {
       "triage_class": "blank",
@@ -149,7 +156,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Minimal content, small bright peak visible"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3290549_GEOMED": {
       "triage_class": "blank",
@@ -164,7 +172,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Small bright feature, mostly blank"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3290551_GEOMED": {
       "triage_class": "blank",
@@ -179,7 +188,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Minimal content with small feature visible"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3290553_GEOMED": {
       "triage_class": "blank",
@@ -194,7 +204,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Mostly noise, no recognizable Saturn or rings visible"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3290819_GEOMED": {
       "triage_class": "blank",
@@ -209,7 +220,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Small slivers at edges, mostly blank/noisy background"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3290823_GEOMED": {
       "triage_class": "blank",
@@ -224,7 +236,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Thin line sliver visible, otherwise blank"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3290825_GEOMED": {
       "triage_class": "blank",
@@ -239,7 +252,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Thin line at top, small edge features, blank"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3291053_GEOMED": {
       "triage_class": "blank",
@@ -254,7 +268,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Thin line at top, small slivers, mostly blank"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3291055_GEOMED": {
       "triage_class": "low_signal",
@@ -269,7 +284,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Sliver of Saturn at top edge, barely above noise"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3291057_GEOMED": {
       "triage_class": "blank",
@@ -284,7 +300,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Thin line at top, mostly blank background"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3291059_GEOMED": {
       "triage_class": "low_signal",
@@ -299,7 +316,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Sliver of Saturn on left edge, barely above noise"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3291101_GEOMED": {
       "triage_class": "banded",
@@ -314,7 +332,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Clear Saturn sliver on left side"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3291329_GEOMED": {
       "triage_class": "banded",
@@ -329,7 +348,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Small ring sliver in upper left area"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3291331_GEOMED": {
       "triage_class": "blank",
@@ -344,7 +364,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Thin line at top, few small features, blank"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3291333_GEOMED": {
       "triage_class": "blank",
@@ -359,7 +380,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Thin lines visible, mostly noisy/blank frame"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3291335_GEOMED": {
       "triage_class": "low_signal",
@@ -374,7 +396,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Sliver of Saturn on left edge, barely above noise"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3291601_GEOMED": {
       "triage_class": "banded",
@@ -404,7 +427,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Horizontal sliver of Saturn across middle, barely visible"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3291605_GEOMED": {
       "triage_class": "blank",
@@ -419,7 +443,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Thin lines and small spots, mostly blank"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3291607_GEOMED": {
       "triage_class": "blank",
@@ -434,7 +459,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Thin lines at top, mostly blank background"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3294143_GEOMED": {
       "triage_class": "banded",
@@ -449,7 +475,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Ring sliver visible at bottom"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3297231_GEOMED": {
       "triage_class": "banded",
@@ -464,7 +491,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Mostly noise, no Saturn or rings visible"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3300319_GEOMED": {
       "triage_class": "banded",
@@ -479,7 +507,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Mostly noise, no Saturn or rings visible"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3302349_GEOMED": {
       "triage_class": "banded",
@@ -494,7 +523,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Small Saturn sliver in middle area"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3303133_GEOMED": {
       "triage_class": "banded",
@@ -509,7 +539,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Ring sliver visible at bottom"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3306221_GEOMED": {
       "triage_class": "banded",
@@ -524,7 +555,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Mostly noise, no Saturn or rings visible"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3311436_GEOMED": {
       "triage_class": "banded",
@@ -584,7 +616,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Small Saturn sliver at right edge"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3324159_GEOMED": {
       "triage_class": "banded",
@@ -599,7 +632,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Small Saturn sliver at bottom right"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3326741_GEOMED": {
       "triage_class": "blank",
@@ -614,7 +648,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Thin line sliver, small edge spots, blank"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3326745_GEOMED": {
       "triage_class": "banded",
@@ -644,7 +679,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Sliver of rings with significant horizontal banding"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3355003_GEOMED": {
       "triage_class": "banded",
@@ -659,7 +695,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "No recognizable Saturn or rings, just noise"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3355241_GEOMED": {
       "triage_class": "pointing",
@@ -899,7 +936,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Small slivers visible, mostly blank background"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3359341_GEOMED": {
       "triage_class": "blank",
@@ -914,7 +952,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Small curved piece visible, mostly blank frame"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3359343_GEOMED": {
       "triage_class": "blank",
@@ -929,7 +968,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Small curved feature visible, mostly blank background"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3359345_GEOMED": {
       "triage_class": "low_signal",
@@ -944,7 +984,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Sliver of Saturn visible in multiple brightness stretches"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3360119_GEOMED": {
       "triage_class": "banded",
@@ -959,7 +1000,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Sliver of rings visible in center panels"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3363949_GEOMED": {
       "triage_class": "pointing",
@@ -1009,7 +1051,7 @@
     "C3363955_GEOMED": {
       "triage_class": "pointing",
       "verdict": "good",
-      "note": "All fine",
+      "note": "All fine (dropped-scan band across the upper third)",
       "note_scope": "section",
       "dwell_candidate": false,
       "image_time": "1980-09-30 12:29:22+00:00",
@@ -1019,7 +1061,8 @@
         "reviewer": "claude-opus-5",
         "agreement": "agree",
         "saw": "complete Saturn below a black dropped-scan band across the upper third"
-      }
+      },
+      "amended": "revised in conversation after the first review pass"
     },
     "C3363957_GEOMED": {
       "triage_class": "pointing",
@@ -1049,7 +1092,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "DC offset gradient dominates, minimal Saturn visible"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3394013_GEOMED": {
       "triage_class": "banded",
@@ -1064,7 +1108,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Sliver of ring at top center area"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3397051_GEOMED": {
       "triage_class": "looks_ok",
@@ -1109,7 +1154,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "No content, prominent horizontal banding artifacts"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3414019_GEOMED": {
       "triage_class": "dc_offset",
@@ -1124,7 +1170,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "DC offset gradient pattern, possibly small sliver"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3430157_GEOMED": {
       "triage_class": "banded",
@@ -1154,7 +1201,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Sliver of Saturn crescent in bottom panels"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3435555_GEOMED": {
       "triage_class": "dc_offset",
@@ -1169,7 +1217,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Bright artifact at top, DC offset gradient"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3441514_GEOMED": {
       "triage_class": "banded",
@@ -1184,7 +1233,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Thin sliver Saturn with horizontal banding artifacts"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3443240_GEOMED": {
       "triage_class": "banded",
@@ -1454,7 +1504,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Mostly noise throughout, no clear Saturn detected"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3462548_GEOMED": {
       "triage_class": "dc_offset",
@@ -1469,7 +1520,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Bright sliver at bottom corner, rest dark"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3463018_GEOMED": {
       "triage_class": "looks_ok",
@@ -1514,7 +1566,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Small white sliver of rings visible in middle"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3473306_GEOMED": {
       "triage_class": "banded",
@@ -1544,7 +1597,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Cropped messy close ring views, fragmented sections"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3476419_GEOMED": {
       "triage_class": "banded",
@@ -1574,7 +1628,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Starfield with no recognizable Saturn or rings"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3480608_GEOMED": {
       "triage_class": "low_signal",
@@ -1589,7 +1644,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Starfield with no recognizable Saturn or rings"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3480642_GEOMED": {
       "triage_class": "looks_ok",
@@ -1604,7 +1660,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Mostly noise with small Saturn corner visible"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3481341_GEOMED": {
       "triage_class": "looks_ok",
@@ -1619,7 +1676,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Saturn sliver on left edge, low signal frame"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3481401_GEOMED": {
       "triage_class": "saturated",
@@ -1634,7 +1692,9 @@
         "reviewer": "claude-opus-5",
         "agreement": "agree_with_note",
         "saw": "bright limb arc across the top -- Saturn's limb rather than a ring sliver"
-      }
+      },
+      "amended": "re-examined and left bad",
+      "rejection_confirmed": true
     },
     "C3481405_GEOMED": {
       "triage_class": "looks_ok",
@@ -1649,7 +1709,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Saturn corner visible bottom left, incomplete frame"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3481417_GEOMED": {
       "triage_class": "saturated",
@@ -1709,7 +1770,8 @@
         "reviewer": "claude-opus-5",
         "agreement": "agree",
         "saw": "small bright ring piece top-right plus one bright point source"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3483209_GEOMED": {
       "triage_class": "banded",
@@ -1728,18 +1790,19 @@
     },
     "C3483213_GEOMED": {
       "triage_class": "saturated",
-      "verdict": "bad",
-      "note": "Just a sliver of ring",
-      "note_scope": "section",
-      "dwell_candidate": false,
+      "verdict": "good",
+      "note": "maybe dramatic, dwell section",
+      "note_scope": "line",
+      "dwell_candidate": true,
       "image_time": "1980-11-09 06:19:46+00:00",
       "instrument": "NA",
       "filter": "CLEAR",
       "review": {
         "reviewer": "claude-opus-5",
-        "agreement": "disagree_mild",
+        "agreement": "agree",
         "saw": "broad sweeping ring arcs, more dramatic than 'just a sliver'; worth a dwell look"
-      }
+      },
+      "amended": "revised in conversation after the first review pass"
     },
     "C3484710_GEOMED": {
       "triage_class": "looks_ok",
@@ -1754,7 +1817,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Saturn sliver on left edge, mostly empty frame"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3484728_GEOMED": {
       "triage_class": "looks_ok",
@@ -1769,7 +1833,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Saturn corner visible bottom right, incomplete frame"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3484740_GEOMED": {
       "triage_class": "looks_ok",
@@ -1784,7 +1849,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Saturn sliver on left edge, mostly empty frame"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3484958_GEOMED": {
       "triage_class": "banded",
@@ -1814,7 +1880,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Saturn edge-cut on left and top, incomplete view"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3485058_GEOMED": {
       "triage_class": "looks_ok",
@@ -1829,7 +1896,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Saturn corner sliver upper left, mostly empty frame"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3487158_GEOMED": {
       "triage_class": "saturated",
@@ -1919,7 +1987,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Dramatic edge-on ring view, clear structure"
-      }
+      },
+      "amended": "kept in the dwell-window review pass"
     },
     "C3492658_GEOMED": {
       "triage_class": "looks_ok",
@@ -1934,7 +2003,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Dramatic edge-on ring view, clear structure"
-      }
+      },
+      "amended": "kept in the dwell-window review pass"
     },
     "C3492707_GEOMED": {
       "triage_class": "looks_ok",
@@ -1949,14 +2019,15 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Dramatic Saturn and ring view, excellent framing"
-      }
+      },
+      "amended": "kept in the dwell-window review pass"
     },
     "C3492821_GEOMED": {
       "triage_class": "low_signal",
       "verdict": "good",
       "note": "Has a dramatic ring view",
       "note_scope": "section",
-      "dwell_candidate": false,
+      "dwell_candidate": true,
       "image_time": "1980-11-12 11:14:10+00:00",
       "instrument": "WA",
       "filter": "CH4_JS",
@@ -1964,7 +2035,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Dramatic close-up of Saturn's rings filling frame"
-      }
+      },
+      "amended": "kept in the dwell-window review pass"
     },
     "C3494214_GEOMED": {
       "triage_class": "blank",
@@ -1979,7 +2051,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Uniform noise throughout, no recognizable features"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3496417_GEOMED": {
       "triage_class": "blank",
@@ -1994,7 +2067,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Bright spot at corner, mostly blank background"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3496445_GEOMED": {
       "triage_class": "blank",
@@ -2009,7 +2083,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Curved features at edges, mostly blank background"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3503623_GEOMED": {
       "triage_class": "banded",
@@ -2024,7 +2099,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "No content, vertical white and dark bars"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3503653_GEOMED": {
       "triage_class": "looks_ok",
@@ -2039,7 +2115,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Saturn corner visible upper left, incomplete frame"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3503723_GEOMED": {
       "triage_class": "banded",
@@ -2069,7 +2146,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "No content, vertical white and dark banding"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3503823_GEOMED": {
       "triage_class": "banded",
@@ -2084,7 +2162,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Vertical bars, no recognizable Saturn"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3503847_GEOMED": {
       "triage_class": "banded",
@@ -2114,22 +2193,25 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Vertical bars, no recognizable content"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3503923_GEOMED": {
       "triage_class": "banded",
-      "verdict": null,
-      "note": "",
-      "note_scope": "none",
+      "verdict": "bad",
+      "note": "nothing, vertical bars",
+      "note_scope": "line",
       "dwell_candidate": false,
       "image_time": "1980-11-16 04:03:47+00:00",
       "instrument": "NA",
       "filter": "GREEN",
       "review": {
         "reviewer": "claude-opus-5",
-        "agreement": "not_reviewed_by_human",
+        "agreement": "agree",
         "saw": "heavy vertical bright/dark bar corruption, no recognizable Saturn; matches the C3503623/753/823/853 group the human called bad"
-      }
+      },
+      "amended": "revised in conversation after the first review pass",
+      "rejection_confirmed": true
     },
     "C3503953_GEOMED": {
       "triage_class": "banded",
@@ -2174,7 +2256,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Thin sliver of rings visible at edge"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3519759_GEOMED": {
       "triage_class": "banded",
@@ -2189,7 +2272,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Mostly noise, no recognizable structure"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3532608_GEOMED": {
       "triage_class": "banded",
@@ -2204,7 +2288,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Uniform noise throughout, nothing visible"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3535147_GEOMED": {
       "triage_class": "banded",
@@ -2234,7 +2319,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Saturn visible but extremely disrupted artifacts"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3551404_GEOMED": {
       "triage_class": "banded",
@@ -2249,7 +2335,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Banded noise, no clear Saturn structure"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3551411_GEOMED": {
       "triage_class": "banded",
@@ -2264,7 +2351,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Saturn edge visible, heavily disrupted defects"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3551425_GEOMED": {
       "triage_class": "banded",
@@ -2279,7 +2367,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Ring bands visible, heavy noise overlay"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3565107_GEOMED": {
       "triage_class": "banded",
@@ -2294,7 +2383,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Thin curved Saturn sliver at middle edge"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3580842_GEOMED": {
       "triage_class": "dc_offset",
@@ -2309,7 +2399,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Saturn ring sliver visible at top"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3592025_GEOMED": {
       "triage_class": "dc_offset",
@@ -2324,7 +2415,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Partial Saturn visible but BAD verdict reasonable"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3592547_GEOMED": {
       "triage_class": "banded",
@@ -2339,7 +2431,8 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Thin curved Saturn sliver visible"
-      }
+      },
+      "rejection_confirmed": true
     },
     "C3593116_GEOMED": {
       "triage_class": "banded",
@@ -2354,7 +2447,1344 @@
         "reviewer": "claude-haiku-4-5",
         "agreement": "agree",
         "saw": "Mostly noise, no recognizable structure"
+      },
+      "rejection_confirmed": true
+    },
+    "C3492714_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 10:18:10+00:00",
+      "instrument": "WA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3492721_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 10:23:46+00:00",
+      "instrument": "WA",
+      "filter": "ORANGE",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured banded; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3492728_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 10:29:22+00:00",
+      "instrument": "WA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3492734_GEOMED": {
+      "triage_class": "saturated",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 10:36:34+00:00",
+      "instrument": "WA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured saturated; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3492740_GEOMED": {
+      "triage_class": "saturated",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 10:41:22+00:00",
+      "instrument": "WA",
+      "filter": "ORANGE",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured saturated; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3492746_GEOMED": {
+      "triage_class": "saturated",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 10:46:10+00:00",
+      "instrument": "WA",
+      "filter": "BLUE",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured saturated; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3492756_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 10:51:46+00:00",
+      "instrument": "WA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured banded; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3492803_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 10:57:22+00:00",
+      "instrument": "WA",
+      "filter": "ORANGE",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3492810_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 11:02:58+00:00",
+      "instrument": "WA",
+      "filter": "BLUE",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3492817_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 11:08:34+00:00",
+      "instrument": "WA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3492832_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 11:22:58+00:00",
+      "instrument": "WA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3492836_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 11:26:10+00:00",
+      "instrument": "WA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3492840_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 11:29:22+00:00",
+      "instrument": "WA",
+      "filter": "ORANGE",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3492844_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 11:32:34+00:00",
+      "instrument": "WA",
+      "filter": "CH4_JS",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3493316_GEOMED": {
+      "triage_class": "saturated",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 15:10:10+00:00",
+      "instrument": "WA",
+      "filter": "BLUE",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured saturated; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3493320_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 15:13:22+00:00",
+      "instrument": "WA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3493334_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 15:22:10+00:00",
+      "instrument": "WA",
+      "filter": "ORANGE",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3493638_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 17:51:46+00:00",
+      "instrument": "WA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3493644_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 17:56:34+00:00",
+      "instrument": "WA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3493654_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 18:02:10+00:00",
+      "instrument": "WA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3493701_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 18:07:46+00:00",
+      "instrument": "WA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3493827_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 19:16:34+00:00",
+      "instrument": "WA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3493834_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 19:22:10+00:00",
+      "instrument": "WA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3493845_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 19:30:58+00:00",
+      "instrument": "WA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3493853_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 19:37:22+00:00",
+      "instrument": "WA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3493903_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 19:45:22+00:00",
+      "instrument": "WA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3493910_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 19:50:58+00:00",
+      "instrument": "WA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3493921_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 19:59:46+00:00",
+      "instrument": "WA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3494048_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 21:11:46+00:00",
+      "instrument": "WA",
+      "filter": "CLEAR",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3494052_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 21:14:58+00:00",
+      "instrument": "WA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3494056_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 21:18:10+00:00",
+      "instrument": "WA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured banded; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3494100_GEOMED": {
+      "triage_class": "saturated",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 21:21:22+00:00",
+      "instrument": "WA",
+      "filter": "ORANGE",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured saturated; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3494104_GEOMED": {
+      "triage_class": "blank",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 21:24:34+00:00",
+      "instrument": "WA",
+      "filter": "BLUE",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured blank; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3494108_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 21:27:46+00:00",
+      "instrument": "WA",
+      "filter": "CLEAR",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3494112_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 21:30:58+00:00",
+      "instrument": "WA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured banded; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3494116_GEOMED": {
+      "triage_class": "saturated",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 21:34:10+00:00",
+      "instrument": "WA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured saturated; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3494126_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 21:39:46+00:00",
+      "instrument": "WA",
+      "filter": "ORANGE",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3494150_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 22:01:22+00:00",
+      "instrument": "WA",
+      "filter": "CLEAR",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3494154_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 22:04:34+00:00",
+      "instrument": "WA",
+      "filter": "CLEAR",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3494158_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 22:07:46+00:00",
+      "instrument": "WA",
+      "filter": "CLEAR",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3494202_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 22:10:58+00:00",
+      "instrument": "WA",
+      "filter": "CLEAR",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3494206_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 22:14:10+00:00",
+      "instrument": "WA",
+      "filter": "CLEAR",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3494210_GEOMED": {
+      "triage_class": "low_signal",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 22:17:22+00:00",
+      "instrument": "WA",
+      "filter": "CLEAR",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured low_signal; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3494401_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 23:46:10+00:00",
+      "instrument": "WA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3494405_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-12 23:49:22+00:00",
+      "instrument": "WA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3494440_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-13 00:17:22+00:00",
+      "instrument": "WA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3494444_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-13 00:20:34+00:00",
+      "instrument": "WA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3494841_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-13 03:30:10+00:00",
+      "instrument": "WA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3495622_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-13 09:38:58+00:00",
+      "instrument": "WA",
+      "filter": "BLUE",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured banded; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3495626_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-13 09:42:10+00:00",
+      "instrument": "WA",
+      "filter": "ORANGE",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3496331_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-13 15:19:46+00:00",
+      "instrument": "WA",
+      "filter": "CLEAR",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3496338_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-13 15:25:22+00:00",
+      "instrument": "WA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3496345_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-13 15:30:58+00:00",
+      "instrument": "WA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3496352_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-13 15:36:34+00:00",
+      "instrument": "WA",
+      "filter": "ORANGE",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3496359_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-13 15:42:10+00:00",
+      "instrument": "WA",
+      "filter": "BLUE",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured banded; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3496424_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-13 16:02:10+00:00",
+      "instrument": "WA",
+      "filter": "CLEAR",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3496431_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-13 16:07:46+00:00",
+      "instrument": "WA",
+      "filter": "CLEAR",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3496438_GEOMED": {
+      "triage_class": "low_signal",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-13 16:13:22+00:00",
+      "instrument": "WA",
+      "filter": "CLEAR",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured low_signal; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3496452_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-13 16:24:34+00:00",
+      "instrument": "WA",
+      "filter": "CLEAR",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3496459_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-13 16:30:10+00:00",
+      "instrument": "WA",
+      "filter": "CLEAR",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3496506_GEOMED": {
+      "triage_class": "low_signal",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-13 16:35:46+00:00",
+      "instrument": "WA",
+      "filter": "CLEAR",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured low_signal; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3496526_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-13 16:51:46+00:00",
+      "instrument": "WA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3496533_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-13 16:57:22+00:00",
+      "instrument": "WA",
+      "filter": "ORANGE",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3496540_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-13 17:02:58+00:00",
+      "instrument": "WA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3496547_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-13 17:08:34+00:00",
+      "instrument": "WA",
+      "filter": "CH4_JS",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3496554_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-13 17:14:10+00:00",
+      "instrument": "WA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3496601_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-13 17:19:46+00:00",
+      "instrument": "WA",
+      "filter": "ORANGE",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3496608_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-13 17:25:22+00:00",
+      "instrument": "WA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3496615_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-13 17:30:58+00:00",
+      "instrument": "WA",
+      "filter": "CH4_JS",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3496622_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-13 17:36:34+00:00",
+      "instrument": "WA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3496629_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-13 17:42:10+00:00",
+      "instrument": "WA",
+      "filter": "ORANGE",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3496636_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-13 17:47:46+00:00",
+      "instrument": "WA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3496643_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-13 17:53:22+00:00",
+      "instrument": "WA",
+      "filter": "CH4_JS",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3496650_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-13 17:58:58+00:00",
+      "instrument": "WA",
+      "filter": "BLUE",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3496657_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-13 18:04:34+00:00",
+      "instrument": "WA",
+      "filter": "CLEAR",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3496704_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-13 18:10:10+00:00",
+      "instrument": "WA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3496711_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-13 18:15:46+00:00",
+      "instrument": "WA",
+      "filter": "GREEN",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3496718_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-13 18:21:22+00:00",
+      "instrument": "WA",
+      "filter": "ORANGE",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3497436_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-14 00:11:47+00:00",
+      "instrument": "WA",
+      "filter": "BLUE",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3497443_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-14 00:17:23+00:00",
+      "instrument": "WA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3497450_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-14 00:22:59+00:00",
+      "instrument": "WA",
+      "filter": "ORANGE",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3497457_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-14 00:28:35+00:00",
+      "instrument": "WA",
+      "filter": "CH4_JS",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3497504_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-14 00:34:11+00:00",
+      "instrument": "WA",
+      "filter": "BLUE",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3497511_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-14 00:39:47+00:00",
+      "instrument": "WA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3497518_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-14 00:45:23+00:00",
+      "instrument": "WA",
+      "filter": "ORANGE",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured banded; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3497525_GEOMED": {
+      "triage_class": "banded",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-14 00:50:59+00:00",
+      "instrument": "WA",
+      "filter": "CH4_JS",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured banded; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3497851_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-14 03:38:11+00:00",
+      "instrument": "WA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3497857_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-14 03:42:59+00:00",
+      "instrument": "WA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
+      }
+    },
+    "C3497903_GEOMED": {
+      "triage_class": "looks_ok",
+      "verdict": "good",
+      "note": "kept - dwell-window review pass, all 93 frames kept",
+      "note_scope": "section",
+      "dwell_candidate": true,
+      "image_time": "1980-11-14 03:47:47+00:00",
+      "instrument": "WA",
+      "filter": "VIOLET",
+      "review": {
+        "reviewer": "claude-opus-5",
+        "agreement": "agree",
+        "saw": "measured looks_ok; inside the dwell window, never previously flagged"
       }
     }
-  }
+  },
+  "amendments": "Four products were revisited after the first pass: C3503923 given a verdict (bad), C3483213 promoted to good and flagged for the dwell section, C3481401 re-examined and left bad, C3363955 kept good with its dropped-scan band recorded. turns/11/image_quality_classifications.md is the frozen original; this file is authoritative. Two later review passes: all 86 rejections were re-examined in output/excluded/ and confirmed (no good photo among them, marked rejection_confirmed); and all 93 frames inside the dwell window were reviewed in output/dwell-window-review/ and kept, every one becoming a dwell candidate."
 }

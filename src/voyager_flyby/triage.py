@@ -19,8 +19,10 @@ and an index for a person to look at; the hand-labelling stays hand-labelling.
 from __future__ import annotations
 
 import csv
+import json
 import pickle
 import sqlite3
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -139,6 +141,17 @@ STRETCHES: tuple[tuple[str, object], ...] = (
     ("flat-fielded", stretch_flat),
     ("equalized", stretch_equalize),
 )
+
+# Short names, so a checked-in JSON file can pick one per dwell still. The
+# review sheet and the film then apply the identical function -- what you chose
+# from is what you get.
+STRETCH_BY_NAME = {
+    "pipeline": stretch_pipeline,
+    "wide": stretch_wide,
+    "asinh": stretch_asinh,
+    "flat": stretch_flat,
+    "equalized": stretch_equalize,
+}
 
 
 # --------------------------------------------------------------------------
@@ -311,7 +324,7 @@ def render_sheet(pid: str, a: np.ndarray, s: FrameStats, meta: dict, cls: str) -
     head = 54
     sheet = Image.new("RGB", (cols * PANEL_PX, head + rows * (PANEL_PX + 16)), "#181818")
     d = ImageDraw.Draw(sheet)
-    d.text((8, 6), f"{pid}    [{cls}]  {CLASS_NOTES[cls]}", fill="#ffe")
+    d.text((8, 6), f"{pid}    [{cls}]  {CLASS_NOTES.get(cls, '')}", fill="#ffe")
     d.text(
         (8, 22),
         f"{meta.get('image_time')}   {meta.get('instrument_name', '')[-12:]}   "
@@ -354,9 +367,63 @@ def candidate_ids(conn: sqlite3.Connection) -> list[str]:
     return sorted(ids)
 
 
-def run(conn: sqlite3.Connection, out_dir: Path, product_ids: list[str] | None = None) -> dict:
-    """Render every candidate and write an index. Returns per-class counts."""
+def load_labels() -> dict:
+    """The hand verdicts, or an empty dict if the file is not there yet."""
+    path = config.IMAGE_QUALITY_LABELS_JSON
+    if not path.exists():
+        return {}
+    return json.loads(path.read_text())["labels"]
+
+
+def dwell_ids() -> list[str]:
+    """Products the hand review flagged for the dwell section."""
+    return sorted(p for p, v in load_labels().items() if v.get("dwell_candidate"))
+
+
+def excluded_ids() -> list[str]:
+    """Products the hand review rejected outright."""
+    return sorted(p for p, v in load_labels().items() if v.get("verdict") == "bad")
+
+
+def dwell_window_ids(conn: sqlite3.Connection) -> list[str]:
+    """The frames the dwell section cuts out of the film.
+
+    These are `is_used` frames that the camera rule would have rendered, lying
+    strictly inside the dwell window. They have never been hand-reviewed --
+    the triage set was the *bad* list, so every dwell candidate so far comes
+    from previously-rejected images and none from here. Reviewing these is how
+    the dwell section gets stills from the time it actually occupies.
+    """
+    from voyager_flyby.export import select_camera
+
+    rows = conn.execute(
+        "SELECT product_id, image_time, instrument_name FROM image_metadata "
+        "WHERE is_used = 1 ORDER BY image_time"
+    ).fetchall()
+    return [
+        r["product_id"]
+        for r in rows
+        if config.DWELL_WINDOW_START < r["image_time"] < config.DWELL_WINDOW_END
+        and select_camera(r["image_time"], r["instrument_name"])
+    ]
+
+
+def run(
+    conn: sqlite3.Connection,
+    out_dir: Path,
+    product_ids: list[str] | None = None,
+    grouper: Callable[[str, FrameStats], str] | None = None,
+) -> dict:
+    """Render every candidate and write an index. Returns per-group counts.
+
+    `grouper` chooses the subdirectory a sheet lands in, defaulting to the
+    measured class. The dwell and excluded dumps pass their own -- the useful
+    grouping there is "did I pick this one", not "what is wrong with it" -- and
+    the sheet itself is identical either way, which is the point: one renderer,
+    three audiences.
+    """
     pids = product_ids if product_ids is not None else candidate_ids(conn)
+    group = grouper or classify
     out_dir.mkdir(parents=True, exist_ok=True)
     counts: dict[str, int] = {}
     index: list[dict] = []
@@ -368,7 +435,7 @@ def run(conn: sqlite3.Connection, out_dir: Path, product_ids: list[str] | None =
             continue
         a = pickle.loads(pkl.read_bytes()).astype(np.float32)
         s = frame_stats(a)
-        cls = classify(pid, s)
+        cls = group(pid, s)
         row = conn.execute(
             "SELECT image_time, instrument_name, filter_name, exposure_duration, "
             "scan_mode_id, gain_mode_id, edit_mode_id FROM image_metadata WHERE product_id=?",

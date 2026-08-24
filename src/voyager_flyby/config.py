@@ -21,6 +21,20 @@ SATURN_BAD_IMAGES_JSON = REPO_ROOT / "data/inputs/saturn_bad_images.json"
 # Frames rendered untouched -- no scale, no centring, no rotation -- so their
 # raw content can be judged before deciding whether to discard them.
 PASSTHROUGH_IMAGES_JSON = REPO_ROOT / "data/inputs/passthrough_images.json"
+# Hand verdicts on every triaged frame. Supersedes SATURN_BAD_IMAGES_JSON; see
+# KI-17 and turns/11/brief.md for the migration.
+IMAGE_QUALITY_LABELS_JSON = REPO_ROOT / "data/inputs/image_quality_labels.json"
+# Which dwell-flagged frames actually appear in the video, and for how long.
+DWELL_SEQUENCE_JSON = REPO_ROOT / "data/inputs/dwell_sequence.json"
+# How long a dwell still is held, unless its entry overrides it. There is no
+# budget for the section as a whole: it lasts this long times however many
+# stills are enabled.
+DWELL_HOLD_SECONDS = 3.0
+# The timelapse stops between these two frames and the dwell stills play instead.
+# Both endpoints are themselves rendered as video; only what lies strictly
+# between them is replaced. Chosen by eye from an export -- see turns/11/brief.md.
+DWELL_WINDOW_START = datetime(1980, 11, 12, 9, 55, 46, tzinfo=UTC)  # C3492646_GEOMED
+DWELL_WINDOW_END = datetime(1980, 11, 15, 8, 19, 47, tzinfo=UTC)  # C3501443_GEOMED
 
 # Instrument identifiers (PVL INSTRUMENT_NAME values)
 INSTRUMENT_NA = "IMAGING SCIENCE SUBSYSTEM - NARROW ANGLE"

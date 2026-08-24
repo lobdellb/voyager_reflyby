@@ -129,6 +129,77 @@ def bad_image_triage(c, out=None):
         print(f"  {cls:<12} {n:>4}   {triage.CLASS_NOTES[cls]}")
 
 
+@task(name="dwell-options")
+def dwell_options(c, out=None):
+    """Render every dwell-flagged frame for curation, selected or not.
+
+    Writes output/dwell-options/{selected,unselected}/{product_id}.png using the
+    same five-stretch sheet as the triage, so a frame can be judged the same way
+    wherever it turns up. Selection comes from data/inputs/dwell_sequence.json.
+    """
+    from pathlib import Path
+
+    from voyager_flyby import config, dwell, triage
+
+    _run_stage("ingest")
+    out_dir = Path(out) if out else config.REPO_ROOT / "output/dwell-options"
+    chosen = {e.product_id for e in dwell.load_sequence()}
+    pids = triage.dwell_ids()
+    counts = triage.run(
+        _connect(),
+        out_dir,
+        product_ids=pids,
+        grouper=lambda pid, _s: "selected" if pid in chosen else "unselected",
+    )
+    print(f"\n[dwell-options] {sum(counts.values())} frames -> {out_dir}")
+    for k, n in sorted(counts.items()):
+        print(f"  {k:<12} {n:>4}")
+
+
+@task(name="dwell-window-review")
+def dwell_window_review(c, out=None):
+    """Render the frames the dwell section cuts out, so they can be reviewed.
+
+    These are the frames actually at closest approach. None of them has been
+    hand-reviewed -- the triage set was the bad list -- so every dwell candidate
+    so far comes from outside the window. Writes output/dwell-window-review/
+    on the same five-stretch sheet as the triage.
+    """
+    from pathlib import Path
+
+    from voyager_flyby import config, triage
+
+    _run_stage("ingest")
+    out_dir = Path(out) if out else config.REPO_ROOT / "output/dwell-window-review"
+    conn = _connect()
+    pids = triage.dwell_window_ids(conn)
+    counts = triage.run(conn, out_dir, product_ids=pids)
+    print(f"\n[dwell-window-review] {sum(counts.values())} frames -> {out_dir}")
+    for k, n in sorted(counts.items(), key=lambda kv: -kv[1]):
+        print(f"  {k:<12} {n:>4}   {triage.CLASS_NOTES[k]}")
+
+
+@task
+def excluded(c, out=None):
+    """Render every frame the hand review rejected, so the rejection can be checked.
+
+    Same five-stretch sheet as the triage, grouped by the measured class, into
+    output/excluded/. This is the audit trail for what the film leaves out on
+    quality grounds -- it does not cover frames dropped by the camera-by-date
+    rule or by EXPORT_EXCLUDED_FILTERS, which are selection, not quality.
+    """
+    from pathlib import Path
+
+    from voyager_flyby import config, triage
+
+    _run_stage("ingest")
+    out_dir = Path(out) if out else config.REPO_ROOT / "output/excluded"
+    counts = triage.run(_connect(), out_dir, product_ids=triage.excluded_ids())
+    print(f"\n[excluded] {sum(counts.values())} frames -> {out_dir}")
+    for k, n in sorted(counts.items(), key=lambda kv: -kv[1]):
+        print(f"  {k:<12} {n:>4}   {triage.CLASS_NOTES[k]}")
+
+
 @task
 def lint(c, fix=False):
     """Check formatting and lint (ruff). --fix applies safe fixes and formats.

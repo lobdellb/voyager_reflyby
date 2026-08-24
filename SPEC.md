@@ -162,7 +162,9 @@ Rules:
   `product_id`s excluded by QC) and `data/inputs/passthrough_images.json` (70
   rendered untouched — see *Scale continuity*). Neither records *why* an entry is
   on it (`KI-17`). `data/inputs/image_quality_labels.json` does — a hand verdict,
-  note and dwell flag for all 156 triaged frames — but nothing reads it yet.
+  note and dwell flag for all 245 reviewed frames (159 good, 86 bad, 109 dwell
+  candidates) — but only the dwell section reads it; `qc` does not yet.
+  `data/inputs/dwell_sequence.json` selects which candidates reach the film.
 - Raw external responses: `data/external/opus/{product_id}.json`,
   `data/external/horizons/state.txt`.
 - NAIF SPICE kernels: `data/external/spice/*.{bc,bsp,tsc,ti,tls,tpc}` (~40 MB),
@@ -201,6 +203,7 @@ src/voyager_flyby/
 │                       #   (numpy only, no DB, Pillow or SPICE)
 ├── export.py           # untracked export recipes and rendering
 ├── triage.py           # bad-image review sheets (stretches, stats, classes)
+├── dwell.py            # the dwell sequence: which stills, held how long
 └── io/
     ├── pvl.py
     └── vicar.py
@@ -800,6 +803,40 @@ Frame numbers are zero-padded to 5 digits, starting at `00000`.
 7. Stitch: `ffmpeg -y -framerate {EXPORT_FRAMERATE} -i images/image_%05d.png
    {EXPORT_FFMPEG_ARGS} video.mp4`.
 
+**The dwell section.** Between `DWELL_WINDOW_START` (1980-11-12 09:55:46) and
+`DWELL_WINDOW_END` (1980-11-15 08:19:47) the timelapse stops: `select_frames`
+drops everything strictly inside the window, and the frames listed in
+`data/inputs/dwell_sequence.json` are played instead, each held for its own
+`hold_seconds` (defaulting to `config.DWELL_HOLD_SECONDS`, 3.0 s). The section
+has no fixed duration — it is that hold times however many stills are enabled. Both endpoint frames remain as video. The cuts are hard.
+
+Near closest approach the cadence collapses and the scan platform swings, so
+those frames never read as motion; holding a few of them long enough to look at
+is the point. The stills play in **capture order**, sorted by
+`image_time` before rendering rather than in the order the file happens to list
+them. A dwell still is placed by identity — source-centred, unrotated, scaled by
+its own `zoom` — and rescaled by its own named `stretch`, one of the five
+`triage` functions. `zoom` defaults to `canvas / source = 2.0`, which scales
+the 1000 px source to the 2000 px canvas exactly. **A dwell still is never
+rotated and its scale ignores the schedule** on either side of the cut: it is a
+picture being looked at, not a moment in a flyby, so it simply fills the screen. It reads neither
+`histogram_norm` nor `spice_geometry`, which is what lets it render frames that
+`qc` excluded: it needs only the pickle. That per-still stretch is the hand-tuning
+the dwell section is allowed, and it is confined to it.
+
+A still is rendered once and its PNG copied for the remainder of its hold, so
+ffmpeg still sees one gapless numbered sequence at a fixed frame rate. The same
+`repeat` mechanism is what temporal re-spacing will need later.
+
+Every `product_id` in the sequence must be flagged `dwell_candidate` in
+`image_quality_labels.json`, and every pickle must exist, both checked before
+rendering starts rather than discovered part-way through a run.
+
+**Being a candidate is what keeps a frame in the film.** The window has already
+removed these frames from the video, so a frame that is kept but left out of the
+dwell sequence appears nowhere. All 93 frames inside the window are candidates
+for that reason; the pool is 109 in all, and the sequence currently enables 5.
+
 **Named recipes only.** No `--through-stage` flag; adding a new export shape means
 adding a new named recipe. `--annotate`, `--compare` and `--limit` are not export
 shapes — they annotate, run two existing recipes, and truncate respectively.
@@ -921,6 +958,9 @@ Each task declares and runs its dependencies.
 - `inv status` — per-stage counts of done vs pending, plus the SPICE pointing
   coverage breakdown once `spice_geometry` exists.
 - `inv bad-image-triage [--out DIR]` — render the hand-flagged frames for review.
+- `inv dwell-options [--out DIR]` — render every dwell-flagged frame, selected or not.
+- `inv excluded [--out DIR]` — render every frame the hand review rejected.
+- `inv dwell-window-review [--out DIR]` — render the frames the dwell section cuts out.
 - `inv notebook-ingest`, `inv notebook-qc`, `inv notebook-opus`,
   `inv notebook-horizons`, `inv notebook-normalize`, `inv notebook-cog`,
   `inv notebook-spice`
@@ -1045,13 +1085,30 @@ strong false feature for a correlator to lock onto.
 The metadata to test a hypothesis against is already ingested — `edit_mode_id`,
 `scan_mode_id`, `gain_mode_id` and `exposure_duration` sit in `image_metadata`,
 and `pvl_json` preserves the rest of the label — so a class of artifact can be
-correlated with instrument state without touching the archives again. Two
-leading hypotheses, both cheap to falsify: the bars and cut-off frames are
-telemetry dropouts and partial readouts during transmission, and the smeary
-spots are **reseau marks**, the grid of fiducials etched on the vidicon
-faceplate, which GEOMED resamples to nominal positions but does not remove. The
-reseau hypothesis predicts they sit at the *same* pixel coordinates in every
-frame from a given camera; that is the test, and it has not been run.
+correlated with instrument state without touching the archives again. The
+leading hypothesis for the bars and cut-off frames is telemetry dropouts and
+partial readouts during transmission; the archive's own `DOCUMENT/PROCESSING.TXT`
+supports it, describing missing data as "sets of horizontal lines that contain
+nothing but zeros in the raw images" and warning that interpolation "across
+larger bands of lost pixels ... can introduce distracting artifacts".
+
+**The smeary spots are settled: they are the residue of reseau removal, not
+reseau marks.** `PROCESSING.TXT` documents the chain — RAW → CLEANED → CALIB →
+GEOMED — in which `RESSAR77` "hides the reseau markings ... by replacing them
+with the average of the nearest pixels", and `GEOMA` then reprojects so the
+markings fall at their nominal positions. GEOMED is downstream of both, so the
+marks are gone and their *patches* are not. Measured: a fixed grid at ~100 px
+pitch (roughly 10 × 10 across the frame), amplitude 2–5% of the local signal,
+which survives a median stack of seven frames from different times and filters —
+so it is fixed in detector coordinates, as a faceplate feature must be. An
+unremoved opaque mark would obscure ~100% of the signal, not 2%.
+
+Where they become *visible* rather than merely measurable is also documented:
+"artifacts can arise when a reseau marking lands atop a sharp brightness
+transition, such as a limb or ring boundary. The reseau marking remains visible
+as a blurry spot atop the sharp edge." On smooth terrain the interpolation is
+invisible; on a limb or a ring edge it smears. That is the artifact, and it is a
+property of the archive rather than of this pipeline (`KI-18`).
 
 ### 4. Frame-to-frame registration, with CoG re-centring
 
