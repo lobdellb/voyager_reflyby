@@ -51,6 +51,24 @@ PLATE_SCALE_WA = 0.00337
 NORMALIZE_PERCENTILES = (1.0, 99.0)
 NORMALIZE_BORDER_MARGIN_PX = 20
 
+# Pixels at or below this are treated as absent data rather than scene, and are
+# excluded from the percentiles. Regions the camera never delivered -- lost
+# telemetry (KI-25) or the part of the vidicon that was never read out (KI-27)
+# -- reach GEOMED as a dark-current frame subtracted from zeros, so they carry a
+# negative pedestal and capture p01, relevelling the whole frame.
+#
+# The value is an empirical claim about this dataset, which is why it is a dial:
+# calibration removes the dark current so healthy sky medians sit within a few
+# DN of zero, while measured pedestals run -42 to -512 (p10/p50/p90 =
+# -253/-103/-42). -40 sits in that gap. See turns/12/artifact_catalog.md §5.
+NORMALIZE_PEDESTAL_FLOOR_DN = -40.0
+
+# If the floor would leave less of the ROI than this, it is not applied and the
+# unfloored percentiles are used. Guards the frames that are *mostly* pedestal
+# (the 25 dc_offset frames) -- a percentile over a handful of pixels is worse
+# than the artifact. Whether such a frame belongs in the film is qc's question.
+NORMALIZE_MIN_ROI_FRACTION = 0.05
+
 # Horizons fetch
 HORIZONS_CADENCE_MINUTES = 10
 HORIZONS_PAD_DAYS = 1

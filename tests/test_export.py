@@ -802,3 +802,73 @@ def test_unnormalized_frame_outside_the_film_is_ignored(exportable):
         "CLOSEIN0_GEOMED",
         "DEPART00_GEOMED",
     }
+
+
+# --------------------------------------------------------------------------
+# the missing-data pedestal must not set the brightness (KI-25, KI-27)
+# --------------------------------------------------------------------------
+
+
+def _frame_with_pedestal(where) -> np.ndarray:
+    """Sky, a bright disc, and a region built from data that never arrived."""
+    a = np.full((1000, 1000), 2.0, dtype=np.float32)
+    rr, cc = np.mgrid[0:1000, 0:1000]
+    a[((rr - 500) ** 2 + (cc - 500) ** 2) < 120**2] = 900.0
+    a[where] = -180.0
+    return a
+
+
+@pytest.mark.parametrize(
+    ("name", "where", "sky_at"),
+    [
+        # KI-25: a full-width dropout band, and sky sampled well clear of it
+        ("dropout band", (slice(700, 800), slice(None)), (100, 500)),
+        # KI-27: the measured 3:5 read window, sky sampled inside it
+        ("read-out editing", (slice(None), slice(781, None)), (150, 400)),
+    ],
+    ids=["dropout-band", "read-out-editing"],
+)
+def test_a_pedestal_region_does_not_relevel_the_rendered_frame(
+    exportable, images_dir, tmp_path, name, where, sky_at
+):
+    """The sky must render near black, and the pedestal region exactly black.
+
+    This is the claim the change is judged on, so it is asserted on the PNG
+    rather than on the stored thresholds -- KI-10 and KI-22 both shipped because
+    the intermediate data was verified and the rendered artifact was not.
+
+    Before the pedestal floor, `p01` landed inside the absent region and the sky
+    rendered at 40-243/255 across the whole frame. Measured on real frames in
+    turns/12/artifact_catalog.md §5.
+    """
+    from voyager_flyby import stretch
+
+    pid = "APPROACH_GEOMED"
+    image = _frame_with_pedestal(where)
+    with open(pickle_path(images_dir, pid), "wb") as f:
+        pickle.dump(image, f, protocol=5)
+    p01, p99 = stretch.percentile_thresholds(image)  # exactly what `normalize` stores
+    exportable.execute(
+        "UPDATE histogram_norm SET p01 = ?, p99 = ? WHERE product_id = ?", (p01, p99, pid)
+    )
+    exportable.commit()
+
+    out_dir = run_export(
+        "basic",
+        conn=exportable,
+        images_dir=images_dir,
+        output_root=tmp_path / "out",
+        run_ffmpeg=False,
+        limit=1,
+    )
+    a = np.asarray(Image.open(sorted((out_dir / "images").iterdir())[0]))
+
+    off = (config.EXPORT_CANVAS_SIZE - config.EXPORT_SOURCE_SIZE) // 2  # source-centred paste
+    sky = a[sky_at[0] + off, sky_at[1] + off]
+    disc = a[500 + off, 500 + off]
+    pedestal_rows, pedestal_cols = where
+    region = a[off:-off, off:-off][pedestal_rows, pedestal_cols]
+
+    assert sky <= 10, f"{name}: sky renders at {sky}/255, so the pedestal still set p01"
+    assert region.max() == 0, f"{name}: the absent region renders up to {region.max()}, not black"
+    assert disc == 255, f"{name}: the disc renders at {disc}, so the frame is not a black square"

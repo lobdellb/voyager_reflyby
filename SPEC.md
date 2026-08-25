@@ -206,6 +206,9 @@ src/voyager_flyby/
 ├── spice_geom.py       # pure geometry maths (numpy only, kernel-free)
 ├── scale_schedule.py   # scale/centre/rotation maths
 │                       #   (numpy only, no DB, Pillow or SPICE)
+├── stretch.py          # the ROI and the two percentile thresholds, with the
+│                       #   missing-data floor (numpy only); shared by the
+│                       #   normalize stage and triage's `pipeline` panel
 ├── export.py           # untracked export recipes and rendering
 ├── triage.py           # bad-image review sheets (stretches, stats, classes)
 ├── dwell.py            # the dwell sequence: which stills, held how long
@@ -404,15 +407,56 @@ For each `image_metadata` row where `is_used = 1`:
 1. Load `data/cache/images/{product_id}.pkl` → `image` (float32, 1000×1000).
 2. Define ROI = the frame minus `NORMALIZE_BORDER_MARGIN_PX = 20` pixels on each
    side: `image[20:980, 20:980]`.
-3. `p01, p99 = np.percentile(image[ROI], NORMALIZE_PERCENTILES)`.
-4. Upsert into `histogram_norm`.
-5. `pipeline_state` row.
+3. Drop ROI pixels at or below `NORMALIZE_PEDESTAL_FLOOR_DN = -40.0`.
+4. `p01, p99 = np.percentile(surviving_pixels, NORMALIZE_PERCENTILES)`.
+5. Upsert into `histogram_norm`.
+6. `pipeline_state` row.
 
 Only thresholds are stored. The rescale is applied on the fly wherever the image
 is displayed (export, notebooks, any downstream stage). No new pickle files.
 
-Config values (percentiles, border margin) live in `config.py`. **The operator
-manually dirties this stage after editing them** (`inv mark-dirty normalize`).
+**The floor at step 3 is what keeps one absent region from relevelling the whole
+frame.** Four diagnosed artifact classes — the telemetry dropout band (`KI-25`),
+a playback that lost the start of the frame, many thin line losses, and vidicon
+read-out editing (`KI-27`) — all reach GEOMED as a dark-current frame subtracted
+from zeros, so they carry a negative pedestal 40–500 DN below sky. Being far the
+darkest thing in the frame, such a region captured `p01`, and the other
+4,000,000 pixels were then stretched against a threshold describing a region
+that was never imaged: the sky rendered at 40–243/255 instead of 0–11/255, and
+flickered, because affected and clean frames interleave.
+
+The floor is **absolute, not relative to the frame's own level** — where Saturn
+covers most of the frame, the frame's own level *is the planet*, which is the
+mistake `bands.py` documents. Calibration removes the dark current, so healthy
+sky sits within a few DN of zero while measured pedestals run −42 to −512;
+`-40.0` sits in that gap.
+
+Two properties are load-bearing:
+
+- **It needs no classifier and no label.** The pedestal is excluded without being
+  located, so `KI-26` (the untrustworthy band detector) is off this path
+  entirely, and `KI-28` (three frames whose `EDIT_MODE_ID` is wrong) cannot bite.
+- **It is one-sided.** Discarding the lowest pixels can only raise `p01`, so it
+  can darken a frame and never brighten one. Measured on 400 random healthy
+  frames the median change is zero on every statistic.
+
+It falls back to the unfloored percentiles in two cases, both of which restore
+exactly the previous behaviour rather than inventing a new one: when fewer than
+`NORMALIZE_MIN_ROI_FRACTION = 0.05` of ROI pixels survive (the 25 whole-frame
+`dc_offset` frames — whether they belong in the film is `qc`'s question), and
+when the survivors are uniform so `p99 == p01` (`export.rescale` renders
+degenerate thresholds as a black frame, so without this the floor could remove a
+frame from the film).
+
+The maths lives in `voyager_flyby.stretch` (numpy only, no DB, Pillow or SPICE),
+shared with `triage.stretch_pipeline` so the stage and the panel claiming to
+show what the stage does cannot drift.
+
+Config values (percentiles, border margin, floor, minimum fraction) live in
+`config.py`. **The operator manually dirties this stage after editing them**
+(`inv mark-dirty normalize`). Nothing in the stage graph depends on `normalize`,
+so no cascade is needed; the export is untracked and simply reads the new
+thresholds.
 
 
 ### Center of gravity
@@ -780,14 +824,15 @@ The current frame list is **9,186 sources** (6,384 narrow angle, 2,802 wide
 angle) which, with the dwell section's 450 held frames spliced in, becomes
 **9,636 output frames — 5:21 at 30 fps**.
 
-Measured cost depends heavily on the recipe, because rotation is a second
-resampling pass over the whole canvas: `saturn_stabilized` runs at ~1.2 source/s,
-so a full render is **~2 hours for the PNGs plus ~40 min to encode**, 4.6 GB of
-frames and a 415 MB video. The unrotated recipes are several times faster
-(~16 min and 3.4 GB for one, ~27 min and 6.9 GB for `--compare`). The run prints
-a rate and ETA every 200 frames and a summary of elapsed time, fallbacks, clipped
-frames and output size; the current stabilized render reports 0 fallbacks — every
-frame has geometry — and 2,817 frames clipped at the canvas edge.
+Measured cost depends on the recipe, because rotation is a second resampling
+pass over the whole canvas. Most recently measured, `saturn_stabilized` runs at
+**3.9 source/s — 39 min for the 9,636 PNGs** plus the encode, giving 4.90 GB of
+frames and a 395 MB video. (An earlier run of the same recipe measured 1.2
+source/s and ~2 hours; the figure is evidently machine- and cache-dependent, so
+treat it as an order of magnitude rather than a constant.) The run prints a rate
+and ETA every 200 frames and a summary of elapsed time, fallbacks, clipped
+frames and output size; the current stabilized render reports 0 fallbacks —
+every frame has geometry — and 2,817 frames clipped at the canvas edge.
 
 ffmpeg is resolved from `PATH`, falling back to a pip-provided static build
 (`imageio_ffmpeg`) when present. If neither exists the render still completes
@@ -962,7 +1007,7 @@ measured statistics:
 
 | panel | what it is for |
 |---|---|
-| `pipeline p1/p99` | what the export does today — the baseline to judge against |
+| `pipeline p1/p99` | what the export does today — the baseline to judge against. Calls `stretch.percentile_thresholds`, the same function the `normalize` stage stores from, rather than reimplementing it: a baseline panel is worthless the moment it drifts from the thing it claims to show |
 | `wide p0.5/p99.9` | a subject smaller than 1% of the frame, where p99 lands on empty sky (`KI-12`) |
 | `asinh` | faint structure beside a bright Saturn, which no linear pair of thresholds shows at once |
 | `flat-fielded` | background subtracted: gradients, DC pedestals and broad bands removed |
@@ -1027,7 +1072,16 @@ record.
   dtype `float32`.
 - **QC.** Unit tests with synthetic `image_metadata` rows: hand-flag list
   membership, target-name filter, `is_used` truth table.
-- **Normalize.** Unit test against a synthetic image with known p01/p99.
+- **Normalize / stretch.** Unit tests against synthetic images with known
+  p01/p99. `tests/test_stretch.py` covers the missing-data floor on each
+  artifact shape it exists for — a full-width dropout band, a centred read
+  window at the measured `3:5` geometry, many thin line losses — plus both
+  fallbacks and the one-sidedness property. Separately,
+  `tests/test_export.py::test_a_pedestal_region_does_not_relevel_the_rendered_frame`
+  asserts on the **rendered PNG** that the sky comes out near black and the
+  absent region exactly black. That split is deliberate: `KI-10` and `KI-22`
+  both shipped because the stored values were verified and the rendered artifact
+  was not.
 - **CoG.** Unit tests against synthetic images with analytically-known centroids
   (single delta, uniform box, off-center Gaussian).
 - **OPUS / Horizons parse-and-load.** Unit tests against committed raw-response
@@ -1118,11 +1172,18 @@ IDs that turn briefs cite when they fix something. Kept out of this file so that
 `SPEC.md` stays purely a description of current behaviour, and so issue status
 has one home rather than two.
 
-Closed in turn 12, but worth knowing because the render on disk predates the
-fixes: `KI-22` (the uncovered canvas rendered as a flickering grey rather than
-black, across ~85% of every approach and departure frame), `KI-23` (the
-narrowing flags dropped or misplaced the dwell section) and `KI-24` (an
+Closed in turn 12: `KI-22` (the uncovered canvas rendered as a flickering grey
+rather than black, across ~85% of every approach and departure frame), `KI-23`
+(the narrowing flags dropped or misplaced the dwell section) and `KI-24` (an
 unnormalized frame was silently dropped from the film).
+
+Half-closed in turn 13, and the half that is closed is the one that showed on
+screen: the **relevelling** caused by `KI-25` (telemetry dropout bands) and
+`KI-27` (vidicon read-out editing). The regions themselves are still there and
+still visible where they cross Saturn; only their grip on the black point is
+gone. `KI-26` (the untrustworthy band detector) and `KI-28` (three frames with a
+wrong `EDIT_MODE_ID`) were both designed around rather than fixed — the floor
+consults neither a classifier nor a label.
 
 Currently open and relevant to anyone reading this spec: `KI-2`
 (`horizons_state.time` is TDB stored as UTC), `KI-3` (Horizons is barycenter-
@@ -1340,6 +1401,16 @@ per-image-independent, which is a genuine change of shape, not a retune.
 `KI-12` is a worked example of the failure: `C3494104` is a valid faint ring
 frame the current normalizer destroys.
 
+**One category of "artifacts mess up the color scaling" is already handled and
+should not be re-solved here.** Turn 13 added the missing-data floor to `p01`,
+which stops a dropout band or an unread vidicon region from setting the black
+point and relevelling the frame — the largest measured instance of this item's
+own diagnosis, and worth 40–243/255 of spurious sky brightness on 16.5% of
+frames. What is left for item 5 is the rest: the **upper** threshold landing on
+background when the subject is tiny (`KI-12`), the haze and washout cases, and
+the frame-to-frame coupling, which the floor does nothing about because it is
+still per-image.
+
 ### 6. Reconcile the spectral filters
 
 There are several color filters. Some of them stand-out from the others due to
@@ -1348,11 +1419,14 @@ seem blinky, ie., one of the filters has a color profile different from the
 others.  I want to prevent this, possibly by throwing-out some of the filters, or
 transforming them.
 
-**Do not start this until the film has been re-watched without `KI-22`.** Every
-render judged so far carried a full-screen border that stepped by up to 175 grey
-levels between adjacent frames — a much larger flicker source than any passband
-difference, and generated by the renderer rather than by the filters. How much
-of the blinkiness is actually spectral is currently unknown.
+**Do not start this until the film has been re-watched without `KI-22` and the
+turn-13 pedestal floor.** Every render judged so far carried two flicker sources
+larger than any passband difference, neither of them spectral: a full-screen
+border that stepped by up to 175 grey levels between adjacent frames (`KI-22`),
+and the sky level jumping to 40–243/255 on the 16.5% of frames carrying a
+missing-data region (`KI-25`, `KI-27`). Both are now fixed. How much of the
+blinkiness is actually spectral remains unknown, and is now measurable for the
+first time.
 
 **Why here.** It is judged empirically, after item 5 ships and the video has been
 watched: whatever per-filter difference survives a slowly-varying target histogram

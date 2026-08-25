@@ -29,7 +29,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 
-from voyager_flyby import config
+from voyager_flyby import config, stretch
 
 # Frames whose SPICE pointing is fresh (|pointing_dt_s| of a couple of seconds,
 # so KI-7 does not describe them) but wrong by thousands of pixels. Three
@@ -65,13 +65,19 @@ def _to_u8(v: np.ndarray, lo: float, hi: float) -> np.ndarray:
 
 def roi(a: np.ndarray) -> np.ndarray:
     """The frame minus the border the normalizer also excludes."""
-    m = BORDER_MARGIN
-    return a[m:-m, m:-m]
+    return stretch.border_roi(a, BORDER_MARGIN)
 
 
 def stretch_pipeline(a: np.ndarray) -> np.ndarray:
-    """What the export does today: linear between the ROI's 1st and 99th percentile."""
-    lo, hi = np.percentile(roi(a), config.NORMALIZE_PERCENTILES)
+    """What the export does today: linear between the ROI's 1st and 99th percentile.
+
+    Calls the same function `normalize` writes `histogram_norm` with, rather
+    than reimplementing it. This panel's whole value is being the baseline the
+    other four are judged against, so it is worthless the moment it drifts from
+    the stage — and it had its own copy of the percentile call until the
+    pedestal floor was added.
+    """
+    lo, hi = stretch.percentile_thresholds(a)
     return _to_u8(a, lo, hi)
 
 

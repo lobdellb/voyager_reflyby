@@ -43,10 +43,10 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-22 | The uncovered canvas rendered as a flickering grey, not black | Defect | **Fixed in turn 12** |
 | KI-23 | `--limit` / `--since` / `--until` dropped or misplaced the dwell section | Defect | **Fixed in turn 12** |
 | KI-24 | An unnormalized frame was silently dropped from the film | Defect | **Fixed in turn 12** |
-| KI-25 | Telemetry dropout bands blacken ~3% of frames and relevel the rest of each one | Limitation | Open (external) |
-| KI-26 | The dropout-band detector misclassifies in both directions; classification is unfinished | Defect | Open — hand sort chosen instead |
-| KI-27 | Vidicon read-out editing blanks 40–50% of 1,108 frames and relevels the rest of each one | Limitation | Open (external) |
-| KI-28 | `EDIT_MODE_ID` is wrong on at least three frames | Limitation | Open (external) |
+| KI-25 | Telemetry dropout bands blacken ~3% of frames and relevel the rest of each one | Limitation | Open (external) — relevelling fixed in turn 13 |
+| KI-26 | The dropout-band detector misclassifies in both directions; classification is unfinished | Defect | Open — hand sort chosen instead; no longer blocking |
+| KI-27 | Vidicon read-out editing blanks 40–50% of 1,108 frames and relevels the rest of each one | Limitation | Open (external) — relevelling fixed in turn 13 |
+| KI-28 | `EDIT_MODE_ID` is wrong on at least three frames | Limitation | Open (external) — designed around in turn 13 |
 
 ---
 
@@ -1060,15 +1060,20 @@ Saturn, which the geometry stage can decide). Masking belongs with future work
 item 5, which is replacing the percentile stretch anyway — building it before
 then risks building it twice.
 
-**No longer blocked on `KI-26`.** That was the state until turn 12's second
-artifact batch. `turns/12/artifact_catalog.md` §5 shows the brightness harm here
-is the *same* harm as `KI-27`'s, and that both are corrected by computing the
-percentiles only over pixels above an absolute floor — which needs no detector,
-no classification and no label. Measured across both classes, the sky goes from
-44–243/255 to 0.7–11/255; measured on 400 healthy frames, the median change is
-zero on every statistic and the correction is one-sided (it never makes a frame
-brighter). Only the *visible bar* still wants the detector, and that is the
-lesser harm.
+**The relevelling half is fixed in turn 13; the bar is not.** `normalize` now
+drops ROI pixels at or below `NORMALIZE_PEDESTAL_FLOOR_DN = -40.0` before taking
+the percentiles, so the band no longer captures `p01`. It needs no detector, no
+classification and no label — the pedestal is excluded without being located —
+which is why `KI-26` was never actually on the critical path. Measured across
+every artifact class, the sky goes from 44–243/255 to 0.7–11/255; on 400 healthy
+frames the median change is zero on every statistic and the correction is
+one-sided, so it can darken a frame and never brighten one. `turns/13/plan.md`
+is the build; `turns/12/artifact_catalog.md` §5 is the evidence.
+
+**What remains open is the bar itself.** It now renders black against a black
+sky, so it nearly vanishes in empty sky — but where it crosses Saturn it is
+still a black slice out of the planet. Treatments (2) and (3) above are
+untouched, and (3) is what still wants a trustworthy detector.
 
 **Two claims here were over-general and are corrected in
 `artifact_catalog.md` §4.2**, which characterises this artifact across its full
@@ -1173,16 +1178,21 @@ geometrically centred on the vidicon; the scan platform was aimed at Saturn.
 Recorded because the apparent intentionality makes this look like a pipeline
 bug.
 
-**Not fixed.** Two separable treatments, neither built:
+**Half fixed in turn 13.** Two separable treatments:
 
-1. *Stop it setting the brightness.* Use the label-free floor of
-   `artifact_catalog.md` §5, which fixes this class and `KI-25` together.
-   Belongs with future work item 5.
-2. *Stop the bars being visible.* Crop the source to its read window and let the
-   export's existing fill-with-`p01` path render the rest black. The crop is
-   centred, so `center_row`/`center_col`, the SPICE geometry and the scale
-   schedule are untouched, and the bars become the moving black margin `SPEC.md`
-   already calls wanted.
+1. *Stop it setting the brightness.* **Built.** `normalize` excludes ROI pixels
+   at or below `NORMALIZE_PEDESTAL_FLOOR_DN` from the percentiles, so the unread
+   flanks no longer capture `p01`. Deliberately keyed on the pixel values rather
+   than on `EDIT_MODE_ID`, which is what makes it right for the three frames of
+   `KI-28` as well. Same change fixes `KI-25`'s relevelling. See
+   `turns/13/plan.md`.
+2. *Stop the bars being visible.* **Not built.** Crop the source to its read
+   window and let the export's existing fill-with-`p01` path render the rest
+   black. The crop is centred, so `center_row`/`center_col`, the SPICE geometry
+   and the scale schedule are untouched, and the bars become the moving black
+   margin `SPEC.md` already calls wanted. Deferred until the turn-13 render has
+   been watched: with the sky now black the bars are much less obtrusive, and
+   whether the crop is worth building is a viewing judgement.
 
 No frame needs discarding: all 1,108 are good pictures transmitted narrow.
 
@@ -1211,9 +1221,11 @@ row-direction dropout already drags the column profile down, so this is a floor,
 not a count.
 
 **Consequence.** Any treatment keyed purely on `EDIT_MODE_ID` — including
-`KI-27`'s crop — is right for 1,105 of 1,108 and silently wrong for these. The
-brightness fix (`artifact_catalog.md` §5) is unaffected because it never
-consults the label; that is a reason to prefer it, not merely a convenience.
+`KI-27`'s crop — is right for 1,105 of 1,108 and silently wrong for these.
 
-Not fixable at source. If the crop is built, seed the window from the label and
-**verify it against the pixels** rather than trusting it.
+**Designed around in turn 13.** The brightness fix reads the pixels, not the
+label, so these three are corrected like any other frame. This was a reason to
+prefer that design, not merely a convenience of it.
+
+Not fixable at source. If the crop is ever built, seed the window from the label
+and **verify it against the pixels** rather than trusting it.

@@ -5,8 +5,15 @@ border margin, and stores only the thresholds. The actual rescale is applied
 on the fly wherever the image is displayed (export, notebooks, future
 stages) — no new pickle files.
 
-Config (NORMALIZE_PERCENTILES, NORMALIZE_BORDER_MARGIN_PX) lives in
-config.py; the operator manually dirties this stage after editing it
+The percentiles ignore pixels below an absolute floor, because regions the
+camera never delivered carry a large negative pedestal and would otherwise
+capture p01 and relevel the whole frame. The reasoning lives in
+`voyager_flyby.stretch`, which is shared with `triage.stretch_pipeline` so the
+two cannot drift.
+
+Config (NORMALIZE_PERCENTILES, NORMALIZE_BORDER_MARGIN_PX,
+NORMALIZE_PEDESTAL_FLOOR_DN, NORMALIZE_MIN_ROI_FRACTION) lives in config.py;
+the operator manually dirties this stage after editing it
 (`inv mark-dirty normalize`).
 """
 
@@ -16,7 +23,7 @@ from pathlib import Path
 
 import numpy as np
 
-from voyager_flyby import config, db
+from voyager_flyby import config, db, stretch
 from voyager_flyby.pipeline import Stage
 from voyager_flyby.stages.ingest import pickle_path
 
@@ -32,7 +39,8 @@ COMMIT_EVERY = 200
 
 
 def border_roi(image: np.ndarray, margin: int) -> np.ndarray:
-    return image[margin:-margin, margin:-margin]
+    """Kept as an alias; the implementation lives in `stretch` so it cannot drift."""
+    return stretch.border_roi(image, margin)
 
 
 class NormalizeStage(Stage):
@@ -54,8 +62,7 @@ class NormalizeStage(Stage):
         for i, product_id in enumerate(pending):
             with open(pickle_path(self.images_dir, product_id), "rb") as f:
                 image = pickle.load(f)
-            roi = border_roi(image, config.NORMALIZE_BORDER_MARGIN_PX)
-            p01, p99 = np.percentile(roi, config.NORMALIZE_PERCENTILES)
+            p01, p99 = stretch.percentile_thresholds(image)
             conn.execute(
                 "INSERT OR REPLACE INTO histogram_norm (product_id, p01, p99) VALUES (?, ?, ?)",
                 (product_id, float(p01), float(p99)),

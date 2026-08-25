@@ -688,6 +688,56 @@ untrustworthy.
 bar and the dark side boxes are still on screen afterwards; §3.9 (2) and
 §4.5 (2) are the treatments for that, and they are separable and optional.
 
+## 5.1 Built in turn 13 — measured on the real archive
+
+`turns/13/plan.md` is the build. `NORMALIZE_PEDESTAL_FLOOR_DN = -40.0` in
+`voyager_flyby.stretch`, shared by the `normalize` stage and
+`triage.stretch_pipeline`. All 14,486 frames re-normalized and compared against
+a copy of the previous `histogram_norm`:
+
+| | |
+|---|---|
+| thresholds changed | 6,806 (47.0%) |
+| … of the 188 `1:2` frames | **188 / 188** |
+| … of the 920 `3:5` frames | **919 / 920** |
+| frames rendered **brighter** | **0** |
+| frames rendered darker | 4,790 |
+| frames pushed to degenerate thresholds | **0** |
+
+The zeros are the ones that matter. One-sidedness was a predicted property of
+the design and it holds on the real archive, not just on 400 sampled frames — so
+the change could be applied to every frame without reviewing them.
+
+Sky level across the archive (0 = black): p90 **125.8 → 46.5**, p99 249.1 →
+191.2. Of the 3,192 frames whose sky rendered above 30/255, the median drops
+from 101.6 to 37.7.
+
+The one `3:5` frame the floor did not touch, `C3489443`, simply has no pixel
+below −40: its unread flanks are not deeply negative. Nothing fired; there was
+nothing to do.
+
+## 5.2 What the floor does **not** fix, now cleanly separated
+
+1,135 frames (7.8%) still render sky above 100/255, and the floor is not
+failing on them — it applied (`p01 >= -40` on 1,133 of the 1,135). They are a
+different defect that the fix has now isolated:
+
+| | these 1,135 | everything else |
+|---|---|---|
+| median `p01` | −8 | — |
+| median `p99` | **4** | — |
+| median dynamic range `p99 − p01` | **12 DN** | **861 DN** |
+
+A frame with 12 DN of range has essentially no signal, so `p99` lands on sky
+noise and the noise is stretched across the full output range. That is the
+**upper** threshold failing, which is `KI-12` (`C3494104`, the faint ring frame)
+and belongs to item 5 proper. All 1,135 are narrow angle, at a median exposure
+of 3.84 s against 1.92 s for the rest — long exposures of something faint.
+
+This is worth stating as a result rather than a caveat: before the floor, the
+lower- and upper-threshold failures were mixed together in one population of
+"washed-out frames". They are now separable, and only the second remains.
+
 ---
 
 # 6. Categories not yet examined
@@ -734,6 +784,11 @@ tar -xzf source_files/VGISS_61NN.tar.gz --occurrence \
 - `scratch/artifacts/recount.sqlite` — the interior-only recount behind §4.4.
 - `scratch/artifacts/{sweep_geomed,recount,validate,look}.py` — the sweeps, the
   validation sheet, the contact-sheet helper.
+- `scratch/artifacts/verify_floor.py` + `histogram_norm_before.sqlite` — the
+  §5.1 before/after comparison. The backup copy is what makes "0 frames rendered
+  brighter" checkable rather than asserted; keep it until the render is judged.
+- `scratch/artifacts/before_after.png` — ten real frames under the old and new
+  thresholds, one over the other.
 - `scratch/artifacts/validate.png` — flagged rows outlined, six frames per
   loss-size bucket.
 - `scratch/artifacts/raw/` — extracted `_RAW` products and the volume's
