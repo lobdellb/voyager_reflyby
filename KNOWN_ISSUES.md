@@ -43,6 +43,8 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-22 | The uncovered canvas rendered as a flickering grey, not black | Defect | **Fixed in turn 12** |
 | KI-23 | `--limit` / `--since` / `--until` dropped or misplaced the dwell section | Defect | **Fixed in turn 12** |
 | KI-24 | An unnormalized frame was silently dropped from the film | Defect | **Fixed in turn 12** |
+| KI-25 | Telemetry dropout bands blacken ~3% of frames and relevel the rest of each one | Limitation | Open (external) |
+| KI-26 | The dropout-band detector misclassifies in both directions; classification is unfinished | Defect | Open — hand sort chosen instead |
 
 ---
 
@@ -1025,3 +1027,70 @@ normalize --product X` that was never followed by a re-run. The existing
 **Fix (turn 12).** LEFT join, and a hard failure naming the count and the first
 few product ids — checked *after* every selection rule, so an unnormalized frame
 that the camera or filter rule drops anyway cannot block the export.
+
+---
+
+## KI-25 — Telemetry dropout bands blacken ~3% of frames and relevel the rest of each one
+
+**Category:** Limitation **Status:** Open (external) **Found:** turn 12
+**Where:** the source data; surfaces in `export` via the `p1/p99` stretch
+
+Runs of image lines that never arrived. Voyager's downlink dropped whole
+16-line telemetry blocks; MIPL wrote the missing lines as DN 0; calibration then
+subtracted a dark-current frame from those zeros, turning a data gap into a
+constant negative pedestal of 50–250 DN. The archive's own repair pass
+(`VGRFILLIN`) is documented as having "generally no effect on Saturn images", so
+the zeros reach `_GEOMED` untouched.
+
+Real, external, and unfixable at source. The full evidence chain — the raw
+line-prefix samples-per-line field reading 0, the 16-line quantization, the
+archive's own wording — is in `turns/12/artifact_catalog.md` §1.
+
+**Two harms, and the larger one is not the bar.** The band is ~10% of the frame
+and the darkest thing in it, so the export's `p1/p99` threshold lands *inside
+it* and the sky renders at 53–106/255 instead of 4–14/255. One bad region
+relevels every other pixel in the frame, and since affected frames interleave
+with clean ones, it flickers. The visible black bar is the lesser problem.
+
+**Not fixed.** Three treatments are worked out but unbuilt (mask the band out of
+the percentiles; fill it to sky level; exclude only the frames where it crosses
+Saturn, which the geometry stage can decide). Masking belongs with future work
+item 5, which is replacing the percentile stretch anyway — building it before
+then risks building it twice. Blocked in practice on `KI-26`.
+
+---
+
+## KI-26 — The dropout-band detector misclassifies in both directions; classification is unfinished
+
+**Category:** Defect **Status:** Open — hand sort chosen instead **Found:** turn 12
+**Where:** `src/voyager_flyby/bands.py`, `inv band-review`
+
+`find_dropout_bands` is a candidate generator, not a classifier, and must not be
+used as one. On review of `output/horizontal_band/` the user found false
+positives on both sides and elected to hand-sort rather than keep tuning.
+
+Known specific failures:
+
+- Frame-wide negative pedestals leak through as huge "bands" — `C3502104_GEOMED`
+  reports 786 rows at −71 DN, containing the planet. That is `triage`'s
+  `dc_offset` class. The `MAX_FOOTPRINT_FRACTION = 0.85` guard missed it at 83%.
+- 34 detected bands contain real scene content (>2% of pixels above 50 DN),
+  worst `C3467705` at 20.5%. A true dropout is uniformly the pedestal, so these
+  are something else — plausibly the archive's *incomplete lines*, a partial-line
+  loss this detector was not designed for.
+- Multi-dropout frames are under-reported: `C3343201_GEOMED` is threaded with
+  ~8 thin dark lines and reports one 20-row band.
+- False negatives exist, not yet characterised.
+
+Two bugs were found and fixed along the way, both recorded in
+`turns/12/artifact_catalog.md` §1.6 because both are easy to reintroduce. The
+first is worth restating here: taking the threshold relative to the **frame's
+own median** flags the *sky* on any frame where Saturn covers more than half the
+width, because the planet becomes the baseline. That put ~2,100 false positives
+into the first review render. The unit test that should have caught it used a
+disc too small to move the median — it encoded the assumption rather than
+challenging it.
+
+**Prevalence figures are therefore provisional.** Current best: 439 frames
+(3.0%) of 14,486. Superseded and wrong: 16.7%, 13.4% (both counted GEOMA's zero
+padding), 17.5% (the baseline bug).

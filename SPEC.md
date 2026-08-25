@@ -981,6 +981,36 @@ verdict**; thresholds are calibrated against a 180-frame control sample of
 frames.
 
 
+### Dropout-band review
+
+**`inv band-review [--out DIR]`** measures every `is_used` frame for telemetry
+dropout bands (`KI-25`) and renders both classes into
+`output/horizontal_band/{has_band,no_band}/`, one panel per frame under the
+export's own `p1/p99` stretch, with the detected rows outlined and the band
+geometry captioned in both GEOMED rows and raw image lines. Filenames lead with
+height and depth, so the directory sorts worst-first. Untracked, not a stage,
+and it writes nothing back to the database or the labels file.
+
+`no_band/` is capped (default 600) and holds the **near-misses** first — frames
+carrying a band under the thresholds — then a seeded random sample of clean
+frames. Reviewing the full negative class would be 14,000 frames and would find
+nothing; the near-misses are where a false negative would be. `--all-frames`
+renders everything.
+
+Detection lives in `voyager_flyby.bands`. It works on the row-median profile
+over the middle half of the columns, inside the frame footprint, against an
+**absolute** threshold — a calibrated sky sits within a few DN of zero, and a
+dropout is the only thing that can sit far below it. Taking the threshold
+relative to the frame's own median instead is wrong, and wrong in a way that is
+easy to reintroduce: on a frame where Saturn covers more than half the width the
+median *is the planet*, so the healthy sky gets flagged.
+
+**This is a candidate generator, not a classifier** (`KI-26`). It misclassifies
+in both directions, the current sort is being done by hand, and its 3.0%
+prevalence figure is provisional. `turns/12/artifact_catalog.md` is the working
+record.
+
+
 ## Testing
 
 `pytest` under `uv`. The full suite runs on every commit via `pre-commit`.
@@ -1046,6 +1076,9 @@ Each task declares and runs its dependencies.
 - `inv dwell-options [--out DIR]` — render every dwell-flagged frame, selected or not.
 - `inv excluded [--out DIR]` — render every frame the hand review rejected.
 - `inv dwell-window-review [--out DIR]` — render the frames the dwell section cuts out.
+- `inv band-review [--out DIR] [--product PID] [--no-band-limit N] [--all-frames]`
+  — classify every `is_used` frame for telemetry dropout bands and render both
+  classes for a hand sort.
 - `inv notebook-ingest`, `inv notebook-qc`, `inv notebook-opus`,
   `inv notebook-horizons`, `inv notebook-normalize`, `inv notebook-cog`,
   `inv notebook-spice`
@@ -1154,12 +1187,32 @@ strong false feature for a correlator to lock onto.
 The metadata to test a hypothesis against is already ingested — `edit_mode_id`,
 `scan_mode_id`, `gain_mode_id` and `exposure_duration` sit in `image_metadata`,
 and `pvl_json` preserves the rest of the label — so a class of artifact can be
-correlated with instrument state without touching the archives again. The
-leading hypothesis for the bars and cut-off frames is telemetry dropouts and
-partial readouts during transmission; the archive's own `DOCUMENT/PROCESSING.TXT`
-supports it, describing missing data as "sets of horizontal lines that contain
-nothing but zeros in the raw images" and warning that interpolation "across
-larger bands of lost pixels ... can introduce distracting artifacts".
+correlated with instrument state without touching the archives again.
+
+**In progress. The working record is `turns/12/artifact_catalog.md`**, which is
+appended to as each artifact type is examined and is the file to read before
+resuming.
+
+**The horizontal dark band is settled: it is lost telemetry** (`KI-25`). The
+hypothesis above is confirmed at field level, not merely by appearance — the
+raw line prefix's samples-per-line field reads 0 across the band and 800
+everywhere else, line numbers run through it intact, and every measured loss is
+a whole multiple of 16 image lines starting on a 16-line group boundary. The
+dark bar we see is not the gap itself but the dark-current frame subtracted from
+its zeros. The archive's `VGRFILLIN` pass would have interpolated it and is
+documented as a no-op on Saturn images, which is why it survives to `_GEOMED`.
+
+Two corrections to what this section previously said. The quoted "sets of
+horizontal lines that contain nothing but zeros" passage is in the **Jupiter**
+volumes' `DOCUMENT/PROCESSING.TXT` (`VGISS_5102`), not in the Saturn volumes we
+ingest, whose copy is worded differently. And the archive distinguishes
+*incomplete lines* (partial-line loss, what `VGRFILLIN` addresses) from whole
+missing lines (what our frames carry) — they may well be separate artifact
+types here.
+
+Counting the frames that carry it is **not** finished. `inv band-review` renders
+candidates for a hand sort; its detector misclassifies in both directions and
+its 3.0% figure is provisional (`KI-26`).
 
 **The smeary spots are settled: they are the residue of reseau removal, not
 reseau marks.** `PROCESSING.TXT` documents the chain — RAW → CLEANED → CALIB →

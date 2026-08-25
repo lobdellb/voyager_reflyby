@@ -218,6 +218,57 @@ def dwell_options(c, out=None):
         print(f"  {k:<12} {n:>4}")
 
 
+@task(name="band-review", iterable=["product"])
+def band_review(c, out=None, product=None, no_band_limit=600, all_frames=False):
+    """Classify every used frame for horizontal dropout bands and render both classes.
+
+    Writes output/horizontal_band/{has_band,no_band}/. Filenames lead with the
+    measured height and depth so the directory sorts worst-first, and the
+    detected rows are outlined on the frame, so a misclassification reads as a
+    misclassification rather than as a frame that merely looks odd.
+
+    The negative class is capped at --no-band-limit (default 600) because it is
+    most of the dataset; the cap keeps every near-miss first and fills the rest
+    with a random sample of clean frames. --all-frames renders all of them.
+
+    Depends on ingest only: the bands are in the source pixels, and nothing
+    downstream of ingest changes them.
+    """
+    from pathlib import Path
+
+    from voyager_flyby import bands, config
+
+    _run_stage("ingest")
+    out_dir = Path(out) if out else config.REPO_ROOT / "output/horizontal_band"
+    conn = _connect()
+    if product:
+        pids = list(product)
+    else:
+        pids = [
+            r[0]
+            for r in conn.execute(
+                "SELECT product_id FROM image_metadata WHERE is_used = 1 ORDER BY product_id"
+            )
+        ]
+    meta = {
+        r["product_id"]: dict(r)
+        for r in conn.execute(
+            "SELECT product_id, image_time, filter_name, exposure_duration FROM image_metadata"
+        )
+    }
+    counts = bands.review(
+        pids,
+        out_dir,
+        meta=meta,
+        no_band_limit=None if all_frames else no_band_limit,
+    )
+    scanned = counts.pop("scanned")
+    print(f"\n[band-review] scanned {scanned} frames -> {out_dir}")
+    print(f"  has_band   {counts['has_band']:>5}   ({100 * counts['has_band'] / scanned:.1f}%)")
+    print(f"  no_band    {counts['no_band']:>5}   rendered, of {scanned - counts['has_band']}")
+    print(f"  near_miss  {counts['near_miss']:>5}   inside no_band: measured, under threshold")
+
+
 @task(name="dwell-window-review")
 def dwell_window_review(c, out=None):
     """Render the frames the dwell section cuts out, so they can be reviewed.
