@@ -6,8 +6,8 @@ explainer: modules, classes, the database, and the conventions that will bite yo
 if you guess at them.
 
 Companion documents from the same audit:
-`build_discrepancies.md` (SPEC vs code), `code_review.md` (defects — **read CR-1
-before your next render**), `design_review.md` (structure).
+`spec_drift.md` (SPEC vs code), `code_review.md` (defects — **CR-1/2/3/5 are
+fixed; CR-4 down still stand**), `design_review.md` (structure).
 
 ---
 ---
@@ -70,7 +70,7 @@ its dependencies first (cheap no-ops if complete).
 
 ```bash
 inv status                 # per-stage done/pending + SPICE pointing coverage
-inv test                   # the suite (258 tests, ~30 s)
+inv test                   # the suite (268 tests, ~30 s)
 inv test --integration     # + the 34 tests needing network / kernels / the real DB
 inv lint                   # ruff check + format --check
 inv lint --fix             # apply safe fixes and format
@@ -101,9 +101,9 @@ Four recipes, differing **only** in where the source lands on the canvas:
 | `saturn_centered_scaled` | …plus per-frame zoom, so apparent size is continuous across the camera switch | slow |
 | `saturn_stabilized` | …plus de-rotation, holding Saturn's tilt constant | slowest (~1.2 frames/s) |
 
-⚠️ `--limit`, `--since` and `--until` currently break the dwell section — see
-CR-2 in `code_review.md`. `--limit 300` silently omits it; `--since 1980-11-20`
-puts it at the front of the clip.
+`--limit`, `--since` and `--until` only include the dwell section when the frame
+list straddles the dwell window; when it doesn't, the section is skipped and the
+run says so. (Before turn 12 they broke it silently — `KI-23`.)
 
 **Review images by eye**
 
@@ -243,9 +243,10 @@ From `AGENTS.md`, still true:
 
 And from this audit:
 
-- **The margins in the current render are grey and flickering, not black**
-  (CR-1). Do not tune the "blinky filters" work item until that is fixed — it may
-  be most of what you are seeing.
+- **The render in `output/export_saturn_stabilized_20260824_062848/` has grey,
+  flickering margins** (`KI-22`, fixed in turn 12 but that render predates the
+  fix). Do not tune the "blinky filters" work item against it — re-render first.
+  It may be most of what you are seeing.
 
 ---
 ---
@@ -564,10 +565,11 @@ else:
     canvas = rescale(placed, p01, p99)                           # paste → quantize
 ```
 
-**This fork is CR-1.** The second branch builds a float canvas of zeros and
-rescales it afterwards; `p01` is negative on 89% of frames, so the uncovered area
-comes out grey and flickering rather than black. Fix it before you extend
-anything here.
+**This fork was `KI-22`.** The second branch built a float canvas of *zeros* and
+rescaled it afterwards; `p01` is negative on 89% of frames, so the uncovered area
+came out grey and flickering rather than black. It now passes `fill=row["p01"]`,
+which rescales to exactly 0. The fork itself is still there, and is still the
+underlying fault — see `design_review.md` §3.3 before you extend anything here.
 
 Two deliberate details in the slow path:
 
@@ -659,10 +661,12 @@ fixed width. `tests/fixtures/` is excluded from the `end-of-file-fixer` and
 `source_files`-like directory holding a generated 2–3 product mini volume), and
 `images_dir`.
 
-**Known gap:** `test_export.py` is 625 lines and every one of them tests a
-placement *function*. Nothing renders a frame through `run_export` and asserts a
-pixel value. That is exactly the hole CR-1 came through, and it is `KI-10`
-recurring: *test the path, not just the data.*
+**Gap that `KI-22` came through, now partly closed:** every test in
+`test_export.py` used to exercise a placement *function*, and none rendered a
+frame through `run_export` and asserted a pixel value.
+`test_uncovered_canvas_is_black_on_every_render_path` now does, across all four
+(recipe, zoom, rotation) combinations. Extend that one rather than adding more
+function-level tests — *test the path, not just the data* (`KI-10`).
 
 ## 2.8 Where to look for what
 
@@ -681,14 +685,12 @@ recurring: *test the path, not just the data.*
 
 ## 2.9 Suggested next moves
 
-1. **Fix CR-1** and re-render. It is in the shipped video, it is a full-screen
-   flicker, and it may be a large part of what future work item 6 is chasing.
-2. **Fix CR-2** (`--limit` breaking the dwell splice) — it makes quick-look
-   renders lie to you, which is the worst kind of tool to have while debugging
-   item 1.
-3. **Correct D-1 and D-2 in `SPEC.md`** — those two would each cause a real
-   failure for anyone rebuilding from the spec.
-4. Then item 4 (registration), which is where the visible quality gain is —
+1. **Re-render.** `KI-22`, `KI-23` and `KI-24` are fixed in the code, but the
+   only full render on disk still has the flickering margins. Nothing about the
+   film can be judged until a clean one exists.
+2. **Correct D-1 and D-2 in `spec_drift.md`** — those two would each cause a real
+   failure for anyone rebuilding from the spec, and are a fifteen-minute edit.
+3. Then item 4 (registration), which is where the visible quality gain is —
    ideally after the `timeline`/`render` extraction in `design_review.md` §4,
    which is mostly deletion and makes item 4 a producer of two floats instead of
    another branch in the zoom fork.

@@ -90,21 +90,30 @@ def rescale(image: np.ndarray, p01: float, p99: float) -> np.ndarray:
     return v.astype(np.uint8)
 
 
-def paste_on_canvas(v: np.ndarray, offset: tuple[int, int]) -> np.ndarray:
-    """Paste the source onto a black canvas at `offset` = (row, col), clipping.
+def paste_on_canvas(
+    v: np.ndarray, offset: tuple[int, int], fill: float = 0.0, canvas_size: int | None = None
+) -> np.ndarray:
+    """Paste the source onto a `fill`-coloured canvas at `offset` = (row, col), clipping.
 
     The offset is the canvas coordinate the source's (0, 0) lands on, and may be
     negative or beyond the canvas: `saturn_centered` legitimately produces large
     shifts near closest approach, where Saturn's centre can fall thousands of
     pixels outside the source frame. Whatever overlaps is pasted; the rest is
-    clipped. A source entirely off-canvas yields a black frame rather than an
+    clipped. A source entirely off-canvas yields a blank frame rather than an
     error -- deliberate, so frame numbering stays gapless for ffmpeg.
+
+    `fill` is what the uncovered canvas holds. It defaults to 0, which is black
+    for an already-rescaled uint8 frame. **For a float32 frame that has not been
+    rescaled yet, 0 is not black** -- it is whatever `(0 - p01) / (p99 - p01)`
+    turns out to be, and p01 is negative on 89% of this dataset, so the margins
+    come out grey and flicker frame to frame. Callers on that path must pass
+    `fill=p01` so the uncovered area rescales to exactly 0. See KI-22.
     """
-    canvas_size = config.EXPORT_CANVAS_SIZE
+    canvas_size = canvas_size if canvas_size is not None else config.EXPORT_CANVAS_SIZE
     # Preserve the input dtype: this is called both with rescaled uint8 frames
     # and with raw float32 ones (which must NOT be truncated before the
     # percentile rescale -- raw DN values run into the thousands).
-    canvas = np.zeros((canvas_size, canvas_size), dtype=v.dtype)
+    canvas = np.full((canvas_size, canvas_size), fill, dtype=v.dtype)
     src_h, src_w = v.shape
     r0, c0 = offset
     sr0, sc0 = max(0, -r0), max(0, -c0)  # first source row/col landing on canvas
@@ -116,6 +125,43 @@ def paste_on_canvas(v: np.ndarray, offset: tuple[int, int]) -> np.ndarray:
     return canvas
 
 
+def _crop_and_scale(
+    image: np.ndarray,
+    zoom: float,
+    center_row: float,
+    center_col: float,
+    reach: float,
+    filter_name: str | None = None,
+) -> tuple[np.ndarray, int, int]:
+    """Resample the source window within `reach` pixels of the centre point.
+
+    Returns `(scaled, r_lo, c_lo)` -- the resampled array plus the source pixel
+    its (0, 0) came from -- or an empty array when the window falls entirely
+    outside the frame, which happens near closest approach where the centre
+    point is thousands of pixels off the source.
+
+    Shared by `crop_resize` and the rotated path in `place_on_canvas`, which
+    differ only in how far they must reach: a rotated output square reaches
+    sqrt(2) further into the source than an axis-aligned one.
+    """
+    filter_name = filter_name or config.SCALE_RESAMPLE_FILTER
+    resample = getattr(Image.Resampling, filter_name)
+    r_lo = max(0, int(math.floor(center_row - reach)))
+    r_hi = min(image.shape[0], int(math.ceil(center_row + reach)))
+    c_lo = max(0, int(math.floor(center_col - reach)))
+    c_hi = min(image.shape[1], int(math.ceil(center_col + reach)))
+    if r_hi <= r_lo or c_hi <= c_lo:
+        return np.zeros((0, 0), dtype=np.float32), r_lo, c_lo
+
+    crop = np.ascontiguousarray(image[r_lo:r_hi, c_lo:c_hi], dtype=np.float32)
+    out_h = max(1, int(round((r_hi - r_lo) * zoom)))
+    out_w = max(1, int(round((c_hi - c_lo) * zoom)))
+    scaled = np.asarray(
+        Image.fromarray(crop, mode="F").resize((out_w, out_h), resample), dtype=np.float32
+    )
+    return scaled, r_lo, c_lo
+
+
 def place_on_canvas(
     image: np.ndarray,
     zoom: float,
@@ -124,6 +170,7 @@ def place_on_canvas(
     center_col: float,
     canvas: int | None = None,
     filter_name: str | None = None,
+    fill: float = 0.0,
 ) -> np.ndarray:
     """Crop, scale and rotate the source onto the canvas.
 
@@ -141,35 +188,30 @@ def place_on_canvas(
            enlarges nor reduces.
 
     When `rotation_deg == 0` step 2 is skipped entirely, so the unrotated
-    recipes are byte-identical to the previous crop-then-resize path.
+    recipes are byte-identical to the plain crop-then-resize path.
+
+    The returned canvas is float32 and has NOT been rescaled, so `fill` -- what
+    the uncovered area holds -- must be the caller's `p01`, not 0. See
+    `paste_on_canvas` and KI-22.
     """
     canvas = canvas if canvas is not None else config.EXPORT_CANVAS_SIZE
-    filter_name = filter_name or config.SCALE_RESAMPLE_FILTER
-    resample = getattr(Image.Resampling, filter_name)
+    blank = np.full((canvas, canvas), fill, dtype=np.float32)
+
+    if not rotation_deg:
+        scaled, offset = crop_resize(image, zoom, center_row, center_col, canvas, filter_name)
+        if scaled.size == 0:
+            return blank
+        return paste_on_canvas(scaled, offset, fill=fill, canvas_size=canvas)
 
     # A rotated output square reaches sqrt(2) further into the source.
-    reach_scale = math.sqrt(2.0) if rotation_deg else 1.0
-    margin = scale_schedule.crop_margin_px(zoom)
-    reach = (canvas / 2.0) * reach_scale / zoom + margin
-    r_lo = max(0, int(math.floor(center_row - reach)))
-    r_hi = min(image.shape[0], int(math.ceil(center_row + reach)))
-    c_lo = max(0, int(math.floor(center_col - reach)))
-    c_hi = min(image.shape[1], int(math.ceil(center_col + reach)))
-    if r_hi <= r_lo or c_hi <= c_lo:
-        return np.zeros((canvas, canvas), dtype=np.float32)
-
-    crop = np.ascontiguousarray(image[r_lo:r_hi, c_lo:c_hi], dtype=np.float32)
-    out_h = max(1, int(round((r_hi - r_lo) * zoom)))
-    out_w = max(1, int(round((c_hi - c_lo) * zoom)))
-    scaled = Image.fromarray(crop, mode="F").resize((out_w, out_h), resample)
+    reach = (canvas / 2.0) * math.sqrt(2.0) / zoom + scale_schedule.crop_margin_px(zoom)
+    scaled, r_lo, c_lo = _crop_and_scale(image, zoom, center_row, center_col, reach, filter_name)
+    if scaled.size == 0:
+        return blank
 
     # centre point, in scaled-crop coordinates
     cu = (center_col - c_lo) * zoom
     cv = (center_row - r_lo) * zoom
-
-    if not rotation_deg:
-        offset = (int(round(canvas / 2.0 - cv)), int(round(canvas / 2.0 - cu)))
-        return paste_on_canvas(np.asarray(scaled, dtype=np.float32), offset)
 
     th = math.radians(rotation_deg)
     cos_t, sin_t = math.cos(th), math.sin(th)
@@ -178,11 +220,12 @@ def place_on_canvas(
     d, e = sin_t, cos_t
     c = cu - half * (a + b)
     f = cv - half * (d + e)
-    out = scaled.transform(
+    out = Image.fromarray(scaled, mode="F").transform(
         (canvas, canvas),
         Image.Transform.AFFINE,
         (a, b, c, d, e, f),
         resample=Image.Resampling.BICUBIC,
+        fillcolor=fill,
     )
     return np.asarray(out, dtype=np.float32)
 
@@ -195,35 +238,9 @@ def is_clipped(offset: tuple[int, int], src_shape=None) -> bool:
     return r0 < 0 or c0 < 0 or r0 + src_h > canvas_size or c0 + src_w > canvas_size
 
 
-def render_frame(image: np.ndarray, p01: float, p99: float) -> np.ndarray:
-    """Rescale and paste source-centered -- the `basic` recipe's placement."""
-    return paste_on_canvas(rescale(image, p01, p99), _offset_basic(None))
-
-
 # --------------------------------------------------------------------------
-# recipes: each supplies only a paste offset
+# recipes: each supplies only where the source sits on the canvas
 # --------------------------------------------------------------------------
-
-
-def _offset_basic(row) -> tuple[int, int]:
-    offset = (config.EXPORT_CANVAS_SIZE - config.EXPORT_SOURCE_SIZE) // 2
-    return offset, offset
-
-
-def _offset_saturn_centered(row) -> tuple[int, int] | None:
-    """Put the predicted Saturn centre at the canvas centre.
-
-    Returns None when there is no usable geometry, which the caller turns into a
-    source-centered fallback. With Saturn at the source centre this agrees with
-    _offset_basic exactly.
-    """
-    keys = row.keys()
-    if "saturn_col" not in keys or row["saturn_col"] is None or row["saturn_row"] is None:
-        return None
-    if "has_pointing" in keys and not row["has_pointing"]:
-        return None
-    half = config.EXPORT_CANVAS_SIZE / 2
-    return int(round(half - row["saturn_row"])), int(round(half - row["saturn_col"]))
 
 
 class Placement(NamedTuple):
@@ -305,21 +322,10 @@ def crop_resize(
     resampling models a linear-radiance process while the rescale clips.
     """
     canvas = canvas if canvas is not None else config.EXPORT_CANVAS_SIZE
-    filter_name = filter_name or config.SCALE_RESAMPLE_FILTER
-    resample = getattr(Image.Resampling, filter_name)
-
-    r_lo, r_hi, c_lo, c_hi = scale_schedule.crop_window(
-        zoom, center_row, center_col, canvas, image.shape[0]
-    )
-    if r_hi <= r_lo or c_hi <= c_lo:
-        return np.zeros((0, 0), dtype=np.float32), (0, 0)
-
-    crop = np.ascontiguousarray(image[r_lo:r_hi, c_lo:c_hi], dtype=np.float32)
-    out_h = max(1, int(round((r_hi - r_lo) * zoom)))
-    out_w = max(1, int(round((c_hi - c_lo) * zoom)))
-    resized = np.asarray(
-        Image.fromarray(crop, mode="F").resize((out_w, out_h), resample), dtype=np.float32
-    )
+    reach = (canvas / 2.0) / zoom + scale_schedule.crop_margin_px(zoom)
+    resized, r_lo, c_lo = _crop_and_scale(image, zoom, center_row, center_col, reach, filter_name)
+    if resized.size == 0:
+        return resized, (0, 0)
     half = canvas / 2.0
     offset = (
         int(round(half + (r_lo - center_row) * zoom)),
@@ -451,9 +457,28 @@ class FrameManifest:
         self._fh.close()
 
 
-def split_at_dwell(frames: list[sqlite3.Row]) -> int:
-    """Where the dwell section goes: the count of frames before the window."""
-    return sum(1 for r in frames if r["image_time"] <= config.DWELL_WINDOW_START)
+def dwell_insertion_point(frames: list[sqlite3.Row]) -> int | None:
+    """Which frame index the dwell section is spliced before, or None.
+
+    The dwell section replaces the timelapse between the window's two endpoints,
+    so it only belongs in a render whose frame list actually **straddles** the
+    window -- there must be a frame at or before the start and one at or after
+    the end. `--limit`, `--since` and `--until` can produce a list that does not.
+
+    Returning None for those, rather than an index, is what stops the section
+    being silently dropped (`--limit 300`: every frame precedes the window, so
+    the old code computed an index the loop never reached) or emitted in the
+    wrong place (`--since 1980-11-20`: no frame precedes the window, so the old
+    code spliced 15 s of closest-approach stills onto the *front* of a
+    departure-only clip).
+
+    Straddling also guarantees the returned index is reachable: `select_frames`
+    has already dropped everything strictly inside the window, so the frame at
+    this index is the first one at or after the window's end.
+    """
+    before = sum(1 for r in frames if r["image_time"] <= config.DWELL_WINDOW_START)
+    after = any(r["image_time"] >= config.DWELL_WINDOW_END for r in frames)
+    return before if before and after else None
 
 
 def select_frames(
@@ -465,9 +490,12 @@ def select_frames(
     """The export frame list: used images, camera- and filter-filtered, time-ordered.
 
     Built once and shared by every recipe in a run -- a comparison is only
-    honest if both videos cover exactly the same frames. The join to
-    spice_geometry is a LEFT join (and is skipped entirely when the table does
-    not exist) so a missing geometry row never silently drops a frame.
+    honest if both videos cover exactly the same frames. Every join is a LEFT
+    join (and the optional ones are skipped entirely when the table does not
+    exist) so a missing row never silently drops a frame. histogram_norm is a
+    LEFT join too: a frame that survives every selection rule but has no
+    brightness thresholds is a *loud* failure, because an inner join there meant
+    an interrupted `inv normalize` would quietly shorten the film instead.
 
     Frames whose filter is in config.EXPORT_EXCLUDED_FILTERS are dropped here
     rather than upstream: they stay is_used and keep their stage rows.
@@ -494,15 +522,15 @@ def select_frames(
     rows = conn.execute(
         f"""
         SELECT {", ".join(columns)}
-        FROM image_metadata JOIN histogram_norm USING (product_id){joins}
+        FROM image_metadata LEFT JOIN histogram_norm USING (product_id){joins}
         WHERE is_used = 1
         ORDER BY image_time ASC, product_id ASC
         """
     ).fetchall()
     if not rows:
-        raise RuntimeError("nothing to export: no used images with histogram_norm rows")
+        raise RuntimeError("nothing to export: no is_used images")
 
-    selected = []
+    selected, unnormalized = [], []
     for row in rows:
         if row["image_time"] is None:
             raise RuntimeError(f"{row['product_id']}: is_used image has no image_time")
@@ -524,7 +552,17 @@ def select_frames(
         if config.DWELL_WINDOW_START < row["image_time"] < config.DWELL_WINDOW_END:
             continue
         if select_camera(row["image_time"], row["instrument_name"]):
+            # Checked here, after every selection rule, so an unnormalized frame
+            # that was never going to be in the film cannot block the export.
+            if row["p01"] is None or row["p99"] is None:
+                unnormalized.append(row["product_id"])
             selected.append(row)
+    if unnormalized:
+        raise RuntimeError(
+            f"{len(unnormalized)} frame(s) in the film have no histogram_norm row, "
+            f"e.g. {unnormalized[:5]}. Run `inv normalize` (these would previously "
+            "have been dropped from the video without a word)."
+        )
     return selected[:limit] if limit else selected
 
 
@@ -673,8 +711,16 @@ def run_export(
         }
         times = {pid: r["image_time"] for pid, r in dwell_meta.items()}
         dwell_entries = dwell.sort_chronologically(dwell_entries, times)
-    dwell_at = split_at_dwell(frames) if dwell_entries else -1
-    if dwell_entries:
+    dwell_at = dwell_insertion_point(frames) if dwell_entries else None
+    if dwell_entries and dwell_at is None:
+        print(
+            f"[export] WARNING: this frame list does not straddle the dwell window "
+            f"({config.DWELL_WINDOW_START:%Y-%m-%d %H:%M} .. "
+            f"{config.DWELL_WINDOW_END:%Y-%m-%d %H:%M}), so the "
+            f"{len(dwell_entries)} held still(s) are NOT in this render. Expected "
+            "when --limit / --since / --until narrow the film to one side of it."
+        )
+    elif dwell_entries:
         held = sum(e.frame_count(config.EXPORT_FRAMERATE) for e in dwell_entries)
         print(
             f"[export] dwell section: {len(dwell_entries)} still(s), "
@@ -734,14 +780,20 @@ def run_export(
                 clipped[recipe] += 1
 
             if placement.zoom == 1.0 and not placement.rotation_deg:
+                # Already uint8, so the canvas's own 0 is black.
                 canvas_arr = paste_on_canvas(v_native, offset)
             else:
+                # Still float32 and un-rescaled, so the uncovered canvas must be
+                # filled with p01 -- it is what rescales to 0. Filling with 0
+                # instead put a frame-varying grey behind ~85% of every approach
+                # and departure frame, and shipped (KI-22).
                 placed = place_on_canvas(
                     image,
                     placement.zoom,
                     placement.rotation_deg,
                     placement.center_row,
                     placement.center_col,
+                    fill=row["p01"],
                 )
                 canvas_arr = rescale(placed, row["p01"], row["p99"])
 

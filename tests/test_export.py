@@ -1,5 +1,5 @@
 import pickle
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import numpy as np
 import pytest
@@ -7,17 +7,15 @@ from PIL import Image
 
 from voyager_flyby import config
 from voyager_flyby.export import (
-    _offset_basic,
-    _offset_saturn_centered,
     _place_basic,
     _place_saturn_centered,
     _place_saturn_centered_scaled,
     _place_saturn_stabilized,
     crop_resize,
+    dwell_insertion_point,
     is_clipped,
     paste_on_canvas,
     place_on_canvas,
-    render_frame,
     rescale,
     run_export,
     select_camera,
@@ -26,6 +24,12 @@ from voyager_flyby.export import (
 from voyager_flyby.stages.ingest import SCHEMA as METADATA_SCHEMA
 from voyager_flyby.stages.ingest import pickle_path
 from voyager_flyby.stages.normalize import SCHEMA as NORM_SCHEMA
+from voyager_flyby.stages.saturn_centered_scaled import SCHEMA as SCALED_SCHEMA
+
+# The `basic` recipe's paste offset, spelled out rather than imported: the
+# helper that used to compute it was dead production code (CR-5) and its tests
+# were the only thing keeping it alive.
+BASIC_OFFSET = ((config.EXPORT_CANVAS_SIZE - config.EXPORT_SOURCE_SIZE) // 2,) * 2
 
 
 @pytest.fixture(autouse=True)
@@ -39,10 +43,15 @@ def _no_dwell_section(monkeypatch):
     monkeypatch.setattr("voyager_flyby.dwell.load_sequence", lambda *a, **k: [])
 
 
-def test_render_frame_placement_and_scaling():
+def _render_basic(image, p01, p99):
+    """The unzoomed render path, exactly as run_export composes it."""
+    return paste_on_canvas(rescale(image, p01, p99), BASIC_OFFSET)
+
+
+def test_basic_placement_and_scaling():
     image = np.full((1000, 1000), 10.0, dtype=np.float32)
     image[0, 0] = 110.0
-    canvas = render_frame(image, p01=10.0, p99=110.0)
+    canvas = _render_basic(image, p01=10.0, p99=110.0)
     assert canvas.shape == (2000, 2000)
     assert canvas.dtype == np.uint8
     assert canvas[499, 499] == 0  # off the pasted region
@@ -52,17 +61,17 @@ def test_render_frame_placement_and_scaling():
     assert canvas[1499, 1499] == 0  # last pasted pixel
 
 
-def test_render_frame_clips_out_of_range():
+def test_basic_clips_out_of_range():
     image = np.full((1000, 1000), -1e6, dtype=np.float32)
     image[500, 500] = 1e6
-    canvas = render_frame(image, p01=0.0, p99=100.0)
+    canvas = _render_basic(image, p01=0.0, p99=100.0)
     assert canvas[1000, 1000] == 255  # clipped high
     assert canvas[500, 500] == 0  # clipped low, top-left of paste
 
 
-def test_render_frame_degenerate_thresholds():
+def test_basic_degenerate_thresholds():
     image = np.full((1000, 1000), 5.0, dtype=np.float32)
-    canvas = render_frame(image, p01=5.0, p99=5.0)
+    canvas = _render_basic(image, p01=5.0, p99=5.0)
     assert canvas.max() == 0
 
 
@@ -222,15 +231,6 @@ def test_paste_at_origin_lands_top_left():
     assert canvas[1000, 1000] == 0
 
 
-def test_basic_offset_matches_the_legacy_render_frame():
-    """`basic` must be byte-identical to what the export produced before recipes."""
-    image = np.full((1000, 1000), 50.0, dtype=np.float32)
-    image[0, 0] = 100.0
-    legacy = render_frame(image, p01=0.0, p99=100.0)
-    viaparts = paste_on_canvas(rescale(image, 0.0, 100.0), _offset_basic(None))
-    assert np.array_equal(legacy, viaparts)
-
-
 @pytest.mark.parametrize(
     ("offset", "probe", "expected"),
     [
@@ -279,40 +279,37 @@ class _Row(dict):
 def test_saturn_centered_agrees_with_basic_when_saturn_is_already_centred():
     """The invariant that says the recipes differ only by a correction."""
     row = _Row(saturn_col=499.5, saturn_row=499.5, has_pointing=1)
-    assert _offset_saturn_centered(row) == _offset_basic(row)
+    assert _place_saturn_centered(row) == _place_basic(row)
 
 
-def test_saturn_left_of_centre_shifts_the_paste_right():
-    """Sign check. Getting this backwards would double the motion instead of
-    removing it, and would look entirely plausible until watched."""
-    row = _Row(saturn_col=299.5, saturn_row=499.5, has_pointing=1)
-    r, c = _offset_saturn_centered(row)
-    assert c > _offset_basic(row)[1]
-    assert r == _offset_basic(row)[0]
+@pytest.mark.parametrize(
+    ("saturn_row", "saturn_col"),
+    [(499.5, 299.5), (299.5, 499.5), (700.0, 320.0)],
+)
+def test_saturn_centred_actually_lands_at_the_canvas_centre(saturn_row, saturn_col):
+    """End to end, through the live placement path.
 
-
-def test_saturn_above_centre_shifts_the_paste_down():
-    row = _Row(saturn_col=499.5, saturn_row=299.5, has_pointing=1)
-    r, c = _offset_saturn_centered(row)
-    assert r > _offset_basic(row)[0]
-    assert c == _offset_basic(row)[1]
-
-
-def test_saturn_centred_actually_lands_at_the_canvas_centre():
-    """End to end: the predicted centre must fall on the canvas centre pixel."""
-    col, row_ = 320.0, 700.0
-    offset = _offset_saturn_centered(_Row(saturn_col=col, saturn_row=row_, has_pointing=1))
-    v = np.zeros((1000, 1000), dtype=np.uint8)
-    v[int(row_), int(col)] = 255  # mark Saturn's centre in the source
-    canvas = paste_on_canvas(v, offset)
+    Sign check as much as a placement check: getting it backwards would double
+    the motion instead of removing it, and would look entirely plausible until
+    watched. Previously asserted against `_offset_saturn_centered`, which the
+    export stopped calling in turn 5 (CR-5).
+    """
+    placement = _place_saturn_centered(
+        _Row(saturn_col=saturn_col, saturn_row=saturn_row, has_pointing=1)
+    )
+    src = np.zeros((1000, 1000), dtype=np.float32)
+    src[int(saturn_row) - 5 : int(saturn_row) + 6, int(saturn_col) - 5 : int(saturn_col) + 6] = 1000
+    canvas = place_on_canvas(
+        src, placement.zoom, placement.rotation_deg, placement.center_row, placement.center_col
+    )
     half = config.EXPORT_CANVAS_SIZE // 2
-    assert canvas[half, half] == 255
+    assert canvas[half, half] > 900
 
 
 def test_saturn_centered_falls_back_when_geometry_is_missing():
-    assert _offset_saturn_centered(_Row(saturn_col=None, saturn_row=None)) is None
-    assert _offset_saturn_centered(_Row(saturn_col=1.0, saturn_row=1.0, has_pointing=0)) is None
-    assert _offset_saturn_centered(_Row(p01=0.0)) is None  # no geometry columns at all
+    assert _place_saturn_centered(_Row(saturn_col=None, saturn_row=None)) is None
+    assert _place_saturn_centered(_Row(saturn_col=1.0, saturn_row=1.0, has_pointing=0)) is None
+    assert _place_saturn_centered(_Row(p01=0.0)) is None  # no geometry columns at all
 
 
 def test_unknown_recipe_lists_both_names(exportable):
@@ -623,3 +620,185 @@ def test_frames_csv_resolves_frames_inside_a_dwell_hold(
     assert [int(r["hold_index"]) for r in held] == list(range(len(held)))
     assert {r["stretch"] for r in held} == {"equalized"}
     assert len(rows) == len(list((out_dir / "images").iterdir()))
+
+
+# --------------------------------------------------------------------------
+# the uncovered canvas must be black on every path (KI-22)
+# --------------------------------------------------------------------------
+
+
+def _scaled_rows(conn, zoom, rotation_deg):
+    """Give every frame a saturn_centered_scaled row with this zoom and rotation."""
+    conn.execute(SCALED_SCHEMA)
+    conn.execute("DELETE FROM saturn_centered_scaled")
+    for r in conn.execute("SELECT product_id FROM image_metadata").fetchall():
+        conn.execute(
+            "INSERT INTO saturn_centered_scaled"
+            " (product_id, regime, zoom, centering, rotation_deg, center_row, center_col)"
+            " VALUES (?, 'A', ?, 'saturn', ?, 499.5, 499.5)",
+            (r["product_id"], zoom, rotation_deg),
+        )
+    conn.commit()
+
+
+@pytest.mark.parametrize(
+    ("recipe", "zoom", "rotation"),
+    [
+        ("basic", 1.0, 0.0),  # control: this path was always correct
+        ("saturn_centered_scaled", 0.7, 0.0),
+        ("saturn_stabilized", 0.7, 15.0),
+        ("saturn_stabilized", 1.0, 15.0),
+    ],
+)
+def test_uncovered_canvas_is_black_on_every_render_path(
+    exportable, images_dir, tmp_path, recipe, zoom, rotation
+):
+    """The canvas the source does not cover must quantise to 0, whatever the path.
+
+    Regression for KI-22, which shipped a whole render. The zoomed/rotated path
+    pasted un-rescaled float32 into a canvas of zeros and rescaled afterwards,
+    so the uncovered area came out at `(0 - p01) / (p99 - p01)`. p01 is negative
+    on 89% of this dataset, so the margins were grey -- and, because p01 varies
+    per frame, they flickered across ~85% of every approach and departure frame.
+
+    p01 is deliberately negative here. Asserted on the PNG rather than on an
+    array because the previous tests all checked placement functions, and that
+    is exactly the gap the bug came through (KI-10's lesson, again).
+    """
+    exportable.execute("UPDATE histogram_norm SET p01 = -50.0, p99 = 200.0")
+    _scaled_rows(exportable, zoom, rotation)
+    out_dir = run_export(
+        recipe,
+        conn=exportable,
+        images_dir=images_dir,
+        output_root=tmp_path / "out",
+        run_ffmpeg=False,
+    )
+    pngs = sorted((out_dir / "images").iterdir())
+    assert pngs
+    for png in pngs:
+        a = np.asarray(Image.open(png))
+        corners = [a[0, 0], a[0, -1], a[-1, 0], a[-1, -1]]
+        assert corners == [0, 0, 0, 0], f"{png.name}: uncovered canvas is {corners}, not black"
+        assert a.max() > 0, f"{png.name}: nothing was pasted, so the test proves nothing"
+
+
+def test_paste_on_canvas_fill_defaults_to_black_for_uint8():
+    """The unzoomed path passes no fill because its input is already rescaled."""
+    v = np.full((10, 10), 200, dtype=np.uint8)
+    assert paste_on_canvas(v, (0, 0))[500, 500] == 0
+
+
+# --------------------------------------------------------------------------
+# the dwell splice under --limit / --since / --until (CR-2)
+# --------------------------------------------------------------------------
+
+
+def test_dwell_insertion_point_requires_the_list_to_straddle_the_window():
+    before = _Row(image_time=config.DWELL_WINDOW_START - timedelta(days=1))
+    after = _Row(image_time=config.DWELL_WINDOW_END + timedelta(days=1))
+    assert dwell_insertion_point([before, after]) == 1
+    assert dwell_insertion_point([before, before, after]) == 2
+    assert dwell_insertion_point([before]) is None  # --limit cut off the tail
+    assert dwell_insertion_point([after]) is None  # --since cut off the head
+    assert dwell_insertion_point([]) is None
+
+
+@pytest.fixture
+def with_dwell(exportable, images_dir, monkeypatch):
+    """A one-still dwell sequence whose product exists inside the window."""
+    from voyager_flyby import dwell
+
+    _add(
+        exportable,
+        images_dir,
+        "DWELL001_GEOMED",
+        datetime(1980, 11, 13, tzinfo=UTC),
+        config.INSTRUMENT_WA,
+    )
+    exportable.commit()
+    monkeypatch.setattr("voyager_flyby.triage.dwell_ids", lambda: ["DWELL001_GEOMED"])
+    return dwell.DwellEntry(
+        "DWELL001_GEOMED", hold_seconds=0.1, stretch="equalized", zoom=1.0, note=""
+    )
+
+
+def test_full_run_still_splices_the_dwell_section_in_the_middle(
+    exportable, images_dir, tmp_path, with_dwell
+):
+    out_dir = run_export(
+        "basic",
+        conn=exportable,
+        images_dir=images_dir,
+        output_root=tmp_path / "full",
+        run_ffmpeg=False,
+        dwell_sequence=[with_dwell],
+    )
+    kinds = [r["kind"] for r in _manifest(out_dir)]
+    assert "dwell" in kinds
+    assert kinds[0] == "video" and kinds[-1] == "video"  # spliced, not prepended
+
+
+def test_limit_does_not_silently_drop_the_dwell_section(
+    exportable, images_dir, tmp_path, with_dwell, capsys
+):
+    """--limit 1 leaves only approach frames, so the list no longer straddles.
+
+    The old code computed an index the loop never reached and said nothing.
+    """
+    capsys.readouterr()
+    out_dir = run_export(
+        "basic",
+        limit=1,
+        conn=exportable,
+        images_dir=images_dir,
+        output_root=tmp_path / "limited",
+        run_ffmpeg=False,
+        dwell_sequence=[with_dwell],
+    )
+    assert not any(r["kind"] == "dwell" for r in _manifest(out_dir))
+    assert "does not straddle the dwell window" in capsys.readouterr().out
+
+
+def test_since_does_not_splice_the_dwell_section_onto_the_front(
+    exportable, images_dir, tmp_path, with_dwell, capsys
+):
+    """--since past the window used to prepend the closest-approach stills."""
+    capsys.readouterr()
+    out_dir = run_export(
+        "basic",
+        since="1980-12-01",
+        conn=exportable,
+        images_dir=images_dir,
+        output_root=tmp_path / "departure",
+        run_ffmpeg=False,
+        dwell_sequence=[with_dwell],
+    )
+    rows = _manifest(out_dir)
+    assert [r["kind"] for r in rows] == ["video"]
+    assert "does not straddle the dwell window" in capsys.readouterr().out
+
+
+# --------------------------------------------------------------------------
+# an unnormalized frame must not vanish from the film (CR-3)
+# --------------------------------------------------------------------------
+
+
+def test_unnormalized_frame_in_the_film_fails_loudly(exportable):
+    """histogram_norm was an INNER join, so an interrupted `inv normalize`
+    quietly shortened the video instead of stopping it."""
+    exportable.execute("DELETE FROM histogram_norm WHERE product_id = 'CLOSEIN0_GEOMED'")
+    exportable.commit()
+    with pytest.raises(RuntimeError, match="no histogram_norm row"):
+        select_frames(exportable)
+
+
+def test_unnormalized_frame_outside_the_film_is_ignored(exportable):
+    """A frame the camera rule drops anyway must not block the export."""
+    exportable.execute("DELETE FROM histogram_norm WHERE product_id = 'APPWIDE0_GEOMED'")
+    exportable.commit()
+    assert {r["product_id"] for r in select_frames(exportable)} == {
+        "APPROACH_GEOMED",
+        "CLOSEIN0_GEOMED",
+        "DEPART00_GEOMED",
+    }

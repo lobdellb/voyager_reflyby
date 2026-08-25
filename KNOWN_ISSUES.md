@@ -40,6 +40,9 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-19 | The dwell section plays stills captured outside the window it occupies | Compromise | Open (deliberate) |
 | KI-20 | The enabled dwell stills are a seeded-random sample, not a curated cut | Compromise | Open |
 | KI-21 | The hand review covers 245 of 17,364 products; the rest is unreviewed | Limitation | Open |
+| KI-22 | The uncovered canvas rendered as a flickering grey, not black | Defect | **Fixed in turn 12** |
+| KI-23 | `--limit` / `--since` / `--until` dropped or misplaced the dwell section | Defect | **Fixed in turn 12** |
+| KI-24 | An unnormalized frame was silently dropped from the film | Defect | **Fixed in turn 12** |
 
 ---
 
@@ -896,3 +899,129 @@ unreviewed bulk, so there is currently no way to ask "how many frames across the
 whole archive measure as blank?" without a full sweep. That sweep is cheap — the
 statistics are pure numpy over an already-cached pickle — and is the obvious
 next step if the film shows frames nobody has reviewed.
+
+---
+
+## KI-22 — The uncovered canvas rendered as a flickering grey, not black
+
+**Category:** Defect **Status:** **Fixed in turn 12** **Found:** turn 12
+**Where:** `src/voyager_flyby/export.py` — `run_export`, `place_on_canvas`, `paste_on_canvas`
+
+The render path forked on zoom, and the two branches disagreed about the canvas
+area the source does not cover:
+
+```python
+if placement.zoom == 1.0 and not placement.rotation_deg:
+    canvas = paste_on_canvas(rescale(image, p01, p99), offset)   # quantize -> paste
+else:
+    canvas = rescale(place_on_canvas(image, ...), p01, p99)      # paste -> quantize
+```
+
+The second branch built a float32 canvas of zeros, pasted the resampled source
+into it, and rescaled the whole thing afterwards. So the uncovered area was the
+raw value `0.0`, which the rescale maps to `clip((0 - p01) / (p99 - p01), 0, 1) *
+255`.
+
+**`p01` is negative on 12,915 of the 14,486 `is_used` frames (89%)** — GEOMED
+products carry a negative DC pedestal, which is why `triage` has a `dc_offset`
+class at all. So `0.0` sat in the middle of the range and the margins came out
+grey. And because `p01`/`p99` are per-frame, the grey level changed every frame.
+
+Measured over the 6,382 rendered frames in regimes A and D (zoom < 1, where ~85%
+of the canvas is margin):
+
+```
+margin grey level (0-255):   median 5.3   p95 58.5   max 180.3
+frame-to-frame step:         median 2.6   p95 32.6   max 174.9
+frames with a non-black margin: 5,895 (92.4%)
+```
+
+Confirmed in the delivered artifact, not merely in theory — corner pixel (0,0) of
+shipped frames 100..129 of `output/export_saturn_stabilized_20260824_062848/`:
+
+```
+6, 10, 27, 11, 3, 7, 5, 103, 3, 3, 5, 4, 2, 3, 4, 6, 4, 2, 4, 32, 5, 19, 14, ...
+```
+
+Frame 107 flashes to 103/255 across ~85% of the screen while its neighbours sit
+near 5.
+
+**Why it matters beyond being wrong.** `SPEC.md` calls the moving black margins a
+wanted aesthetic; they were not black. And future work item 6 attributes the
+film's blinkiness to the spectral filters — but a full-screen border stepping by
+up to 175 grey levels between adjacent frames is a far larger signal than a
+passband difference, and it came from the renderer rather than the data. Item 6
+must not be tuned until the film has been re-watched without this.
+
+**Fix (turn 12).** `paste_on_canvas` and `place_on_canvas` take a `fill`, and the
+un-rescaled float path passes `fill = p01`, which rescales to exactly 0. The
+unzoomed path still passes nothing, because its input is already `uint8` and its
+0 is already black.
+
+**This is the structural fix's placeholder, not the structural fix.** The real
+answer is to quantize before pasting on every path, so "uncovered" is 0 by
+construction and the fork cannot disagree with itself. That is
+`turns/12/design_review.md` §3.3, deferred to the `render.py` extraction.
+
+**How it hid.** Every test in `test_export.py` exercised a placement *function*;
+none rendered a frame through `run_export` and asserted a pixel. The regression
+test added with the fix (`test_uncovered_canvas_is_black_on_every_render_path`)
+asserts on the PNG. Same lesson as `KI-10`: test the path, not just the data.
+
+---
+
+## KI-23 — `--limit` / `--since` / `--until` dropped or misplaced the dwell section
+
+**Category:** Defect **Status:** **Fixed in turn 12** **Found:** turn 12
+**Where:** `src/voyager_flyby/export.py` — `split_at_dwell`, `run_export`
+
+The dwell section was spliced by position into the **already-truncated** frame
+list, and emitted only when the render loop happened to hit that exact index:
+
+```python
+frames  = select_frames(conn, limit=limit, since=since, until=until)
+dwell_at = split_at_dwell(frames)          # count of frames at/before the window start
+for position, row in enumerate(frames):
+    if position == dwell_at: ...
+```
+
+- `inv export --limit 100` — every frame precedes the window, so `dwell_at = 100`,
+  `position` only reached 99, and the section was **silently omitted**. The run
+  summary announced it anyway, because that print happened before the loop.
+- `inv export --since 1980-11-20` — no frame precedes the window, so `dwell_at =
+  0` and 15 s of closest-approach stills were spliced onto the **front** of a
+  departure-only clip.
+
+`SPEC.md` claimed these flags "[don't] reshape a pipeline", which was the
+justification for allowing them under the *named recipes only* rule. They did.
+
+**Fix (turn 12).** `dwell_insertion_point` returns `None` unless the frame list
+actually **straddles** the window — at least one frame at or before the start and
+one at or after the end. When it does not, the section is skipped and the reason
+is printed. Straddling also makes the returned index provably reachable, since
+`select_frames` has already removed everything strictly inside the window.
+
+The underlying shape problem remains: the output timeline is two hand-maintained
+counters inside a render loop rather than a list of segments. That is
+`turns/12/design_review.md` §3.1–3.2, and it is what future work item 7 needs.
+
+---
+
+## KI-24 — An unnormalized frame was silently dropped from the film
+
+**Category:** Defect **Status:** **Fixed in turn 12** **Found:** turn 12
+**Where:** `src/voyager_flyby/export.py` — `select_frames`
+
+`select_frames` joined `spice_geometry` and `saturn_centered_scaled` with LEFT
+joins, with a docstring explaining exactly why — *"so a missing geometry row never
+silently drops a frame"* — and then inner-joined `histogram_norm`. An `is_used`
+frame that `normalize` had not processed vanished from the video with no message.
+
+Never observed: `histogram_norm` has a row for all 14,486 `is_used` images. It
+would have fired on the first interrupted `inv normalize`, or on a `mark-dirty
+normalize --product X` that was never followed by a re-run. The existing
+`RuntimeError("nothing to export…")` only triggers when *zero* rows survive.
+
+**Fix (turn 12).** LEFT join, and a hard failure naming the count and the first
+few product ids — checked *after* every selection rule, so an unnormalized frame
+that the camera or filter rule drops anyway cannot block the export.

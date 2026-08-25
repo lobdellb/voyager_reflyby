@@ -3,9 +3,16 @@
 Scope: everything under `src/voyager_flyby/`, `tasks.py`, and the test suite.
 Findings are ranked by what they cost, not by how interesting they are.
 
-Baseline: `uv run pytest` → **258 passed, 34 deselected**. `ruff` clean. Nothing
-below is a test failure; the top finding is a defect that the tests were
-structurally unable to see.
+Baseline at the time of review: `uv run pytest` → **258 passed, 34 deselected**.
+`ruff` clean. Nothing below was a test failure; the top finding is a defect that
+the tests were structurally unable to see.
+
+> **Status after the turn-12 build.** **CR-1, CR-2, CR-3 and CR-5 are fixed**
+> (`KI-22`, `KI-23`, `KI-24`), with regression tests; the suite is now 268 + 34.
+> CR-1's fix is the interim fill described below, not the structural one — the
+> quantize-before-paste refactor is still `design_review.md` §3.3. Everything
+> from CR-4 down is untouched and still stands. **The render in
+> `output/export_saturn_stabilized_20260824_062848/` predates all of it.**
 
 ---
 
