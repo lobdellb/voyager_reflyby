@@ -1191,28 +1191,78 @@ correlated with instrument state without touching the archives again.
 
 **In progress. The working record is `turns/12/artifact_catalog.md`**, which is
 appended to as each artifact type is examined and is the file to read before
-resuming.
+resuming. Four families are settled; **bright bars** and **noise** are still
+open.
 
-**The horizontal dark band is settled: it is lost telemetry** (`KI-25`). The
-hypothesis above is confirmed at field level, not merely by appearance — the
-raw line prefix's samples-per-line field reads 0 across the band and 800
-everywhere else, line numbers run through it intact, and every measured loss is
-a whole multiple of 16 image lines starting on a 16-line group boundary. The
-dark bar we see is not the gap itself but the dark-current frame subtracted from
-its zeros. The archive's `VGRFILLIN` pass would have interpolated it and is
-documented as a no-op on Saturn images, which is why it survives to `_GEOMED`.
+**The single most useful result so far is that these artifacts share one harm
+and one fix.** Every class found — the dropout band, the read-out editing, the
+line loss at both extremes — damages the film the same way: a region built from
+absent data carries a large negative pedestal, `p1` lands inside it, and the
+whole frame is relevelled. Computing the percentiles only over pixels above an
+absolute floor corrects all of them, with **no detector, no classification and
+no label**. Measured: the sky goes from 44–243/255 to 0.7–11/255 across five
+classes, while on 400 healthy frames the median change is zero on every
+statistic and the correction never makes a frame brighter. That is item 5's
+work, and it is what unblocks `KI-25`.
 
-Two corrections to what this section previously said. The quoted "sets of
+**Read-out editing is settled: the spacecraft only read part of the vidicon**
+(`KI-27`). Saturn boxed in by a dark bar against each side is not damage and
+not data lost in transit — to fit an image into a real-time downlink the Flight
+Data Subsystem read out a centred window of each vidicon line. `EDIT_MODE_ID`
+declares it, so this is the one artifact that needs no detector at all: `1:2`
+reads raw samples 200–599, `3:5` reads 160–639, measured in `_RAW` and matching
+the label's ratio exactly. 1,108 frames (7.65%); 592 of the rendered video
+sources (6.4%), in 28 stretches, the longest 6.9 s of screen time. The archive
+documents both the keyword and the flight modes, and the boxes are **not**
+placed to avoid Saturn — the window is always frame-centred and the camera was
+pointed at the planet.
+
+**Telemetry line loss is settled, across its full size range** (`KI-25`). Runs
+of image lines that never arrived: the dark bar we see is not the gap itself but
+the dark-current frame subtracted from its zeros. The archive's `VGRFILLIN` pass
+would have interpolated it and is documented as a no-op on Saturn images, which
+is why it survives to `_GEOMED`. Confirmed directly in `_RAW`, where the lost
+lines are exactly zero.
+
+This one artifact accounts for three of the shapes it takes on screen: the
+mid-size band, a **"big swatch" over half the frame** (`C3273347` loses raw
+lines 0–473 in one unbroken run, and Saturn is in the surviving part), and
+**many thin dark lines** (`C3442004` loses 132 lines in 25 runs of 1–7).
+
+**What drives it is the downlink path.** `EARTH_RECEIVED_TIME − IMAGE_TIME`
+separates the archive into real-time frames (~1.4 h — one-way light time) and
+tape playbacks (3 h to weeks, 17.1% of `is_used`). Interior line loss appears on
+**21.6% of playbacks against 6.9% of real-time frames**, and the association is
+concentrated in the large losses: **85% of the "big swatch" frames are
+playbacks** against a 17.1% base rate. The fine-grained flavour is not — at 16%
+it sits at the base rate, so many small losses are a marginal real-time link
+rather than a tape problem. Two mechanisms, not one. The archive's own mode
+table is why the families are related at all: the Flight Data Subsystem *edits*
+an image to fit a real-time link (`KI-27`) and *records it whole* otherwise — so
+the two biggest artifact families are the same 1980 bandwidth constraint
+answered two different ways.
+
+Prevalence, measured over the frame interior (the top-edge run is universal and
+counting it flags everything): **1,365 frames, 9.4%** carry some interior line
+loss, of which **480 (3.3%) lose 60 rows or more** — an independent measurement
+that corroborates `KI-25`'s 3.0%. With read-out editing, **16.5%** of `is_used`
+frames carry one artifact or the other.
+
+Three corrections to what this section previously said. The quoted "sets of
 horizontal lines that contain nothing but zeros" passage is in the **Jupiter**
 volumes' `DOCUMENT/PROCESSING.TXT` (`VGISS_5102`), not in the Saturn volumes we
-ingest, whose copy is worded differently. And the archive distinguishes
-*incomplete lines* (partial-line loss, what `VGRFILLIN` addresses) from whole
-missing lines (what our frames carry) — they may well be separate artifact
-types here.
+ingest, whose copy is worded differently. The archive distinguishes *incomplete
+lines* (partial-line loss, what `VGRFILLIN` addresses) from whole missing lines
+(what our frames carry). And two claims made from four sample frames do **not**
+generalise, per `artifact_catalog.md` §4.2: losses are not always a multiple of
+16 lines, and the line-prefix samples-per-line decode did not reproduce on four
+other products — use the zero-data test in `_RAW`, which is direct and has
+worked on every product tried.
 
 Counting the frames that carry it is **not** finished. `inv band-review` renders
 candidates for a hand sort; its detector misclassifies in both directions and
-its 3.0% figure is provisional (`KI-26`).
+its 3.0% figure is provisional (`KI-26`). It is no longer on the critical path
+for the brightness fix, though — see the floor above.
 
 **The smeary spots are settled: they are the residue of reseau removal, not
 reseau marks.** `PROCESSING.TXT` documents the chain — RAW → CLEANED → CALIB →

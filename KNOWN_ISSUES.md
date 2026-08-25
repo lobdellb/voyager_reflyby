@@ -45,6 +45,8 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-24 | An unnormalized frame was silently dropped from the film | Defect | **Fixed in turn 12** |
 | KI-25 | Telemetry dropout bands blacken ~3% of frames and relevel the rest of each one | Limitation | Open (external) |
 | KI-26 | The dropout-band detector misclassifies in both directions; classification is unfinished | Defect | Open — hand sort chosen instead |
+| KI-27 | Vidicon read-out editing blanks 40–50% of 1,108 frames and relevels the rest of each one | Limitation | Open (external) |
+| KI-28 | `EDIT_MODE_ID` is wrong on at least three frames | Limitation | Open (external) |
 
 ---
 
@@ -1056,7 +1058,25 @@ with clean ones, it flickers. The visible black bar is the lesser problem.
 the percentiles; fill it to sky level; exclude only the frames where it crosses
 Saturn, which the geometry stage can decide). Masking belongs with future work
 item 5, which is replacing the percentile stretch anyway — building it before
-then risks building it twice. Blocked in practice on `KI-26`.
+then risks building it twice.
+
+**No longer blocked on `KI-26`.** That was the state until turn 12's second
+artifact batch. `turns/12/artifact_catalog.md` §5 shows the brightness harm here
+is the *same* harm as `KI-27`'s, and that both are corrected by computing the
+percentiles only over pixels above an absolute floor — which needs no detector,
+no classification and no label. Measured across both classes, the sky goes from
+44–243/255 to 0.7–11/255; measured on 400 healthy frames, the median change is
+zero on every statistic and the correction is one-sided (it never makes a frame
+brighter). Only the *visible bar* still wants the detector, and that is the
+lesser harm.
+
+**Two claims here were over-general and are corrected in
+`artifact_catalog.md` §4.2**, which characterises this artifact across its full
+size range rather than in the middle of it: losses are **not** always quantized
+to 16 lines (`C3442004` loses runs of 1–7), and §1.2's line-prefix decode did
+not reproduce on four other products. The zero-data test in `_RAW` is the
+reliable one. The 3.0% prevalence figure describes the block-loss flavour;
+see §4.4 for the range.
 
 ---
 
@@ -1094,3 +1114,106 @@ challenging it.
 **Prevalence figures are therefore provisional.** Current best: 439 frames
 (3.0%) of 14,486. Superseded and wrong: 16.7%, 13.4% (both counted GEOMA's zero
 padding), 17.5% (the baseline bug).
+
+**How much this still blocks, after turn 12's second artifact batch.** Less than
+it looks. The detector was on the critical path for `KI-25` because masking the
+band out of the percentiles was assumed to need the band located first. It does
+not — `turns/12/artifact_catalog.md` §5. What still needs a trustworthy
+classifier is only the *cosmetic* half: filling the lost lines, and deciding
+which frames lose enough of Saturn to drop. Both are optional and neither
+affects the other 93% of the film.
+
+Two of the specific weaknesses above are now partly explained. The 34 "bands
+containing real scene content" and the under-reported multi-dropout frames are
+both consistent with §4.1: line loss occurs at two granularities, whole
+telemetry blocks and individual lines, and a detector tuned for the first will
+mis-handle the second. `C3343201`'s ~8 thin dark lines are the fine-grained
+flavour, not a failure to find one band.
+
+---
+
+## KI-27 — Vidicon read-out editing blanks 40–50% of 1,108 frames and relevels the rest of each one
+
+**Category:** Limitation **Status:** Open (external) **Found:** turn 12, second artifact batch
+**Where:** the source data; surfaces in `export` via the `p1/p99` stretch.
+Full write-up: `turns/12/artifact_catalog.md` §3.
+
+Saturn appears boxed in by a dark bar against each side of the frame. It is not
+damage and not data lost in transit: **the spacecraft only ever read that part
+of the vidicon.** To fit an image into a real-time downlink the Flight Data
+Subsystem read out a centred window of each vidicon line and discarded the rest.
+The label declares it — `EDIT_MODE_ID` — so unlike `KI-25` this artifact needs
+no detector.
+
+Measured in `_RAW`, before any processing, and matching the ratio in the label
+exactly:
+
+| `EDIT_MODE_ID` | n | raw samples read | GEOMED kept columns |
+|---|---|---|---|
+| `1:2` | 188 | 200–599 (400 of 800) | 263–732 |
+| `3:5` | 920 | 160–639 (480 of 800) | 216–780 |
+
+**1,108 of 14,486 `is_used` frames (7.65%)**; 592 of the 9,186 rendered video
+sources (6.4%), in 28 stretches, the longest 208 consecutive frames — **6.9 s**
+of screen time in one run.
+
+The archive documents both the keyword ("the amount of data read from an
+imaging instrument's vidicon", `DOCUMENT/PDSDD.TXT`) and the flight modes
+("centered frame, 480 pix/line", `CATALOG/VG1NINST.CAT`). Every edited mode is
+`REALTIME`; the full-frame mode is `RECORDED DATA PLAYBACK`. Confirmed against
+our own data — not one edited frame is a tape playback.
+
+**Two harms, and the larger one is not the bar** — same shape as `KI-25`. The
+unread region is the darkest thing in the frame, so `p1` lands inside it and the
+sky renders at 40–243/255 instead of 0–10/255. `C3559025` renders as near-white
+sky. Edited and unedited frames interleave, so it flickers.
+
+**The boxes are not placed to avoid Saturn.** The read window is always
+geometrically centred on the vidicon; the scan platform was aimed at Saturn.
+Recorded because the apparent intentionality makes this look like a pipeline
+bug.
+
+**Not fixed.** Two separable treatments, neither built:
+
+1. *Stop it setting the brightness.* Use the label-free floor of
+   `artifact_catalog.md` §5, which fixes this class and `KI-25` together.
+   Belongs with future work item 5.
+2. *Stop the bars being visible.* Crop the source to its read window and let the
+   export's existing fill-with-`p01` path render the rest black. The crop is
+   centred, so `center_row`/`center_col`, the SPICE geometry and the scale
+   schedule are untouched, and the bars become the moving black margin `SPEC.md`
+   already calls wanted.
+
+No frame needs discarding: all 1,108 are good pictures transmitted narrow.
+
+Related: `KI-28` (the label is not always right, so a treatment keyed on
+`EDIT_MODE_ID` alone misses three frames).
+
+---
+
+## KI-28 — `EDIT_MODE_ID` is wrong on at least three frames
+
+**Category:** Limitation **Status:** Open (external) **Found:** turn 12
+**Where:** `image_metadata.edit_mode_id`, inherited from the PDS label
+
+Three frames carry `EDIT_MODE_ID = "1:1"` and visibly carry the `3:5` side bars
+of `KI-27`, with a kept window matching the `3:5` geometry to the pixel:
+
+| product | time | left / centre / right DN |
+|---|---|---|
+| `C3517259` | 1980-11-20 14:54:11 | −164 / −4 / −171 |
+| `C3517303` | 1980-11-20 14:59:47 | −178 / −1 / −146 |
+| `C3535304` | 1980-11-26 15:00:35 | −177 / −5 / −146 |
+
+Found by sweeping for a column-direction pedestal on frames the label called
+unedited. **There may be more**: the test is masked on any frame whose
+row-direction dropout already drags the column profile down, so this is a floor,
+not a count.
+
+**Consequence.** Any treatment keyed purely on `EDIT_MODE_ID` — including
+`KI-27`'s crop — is right for 1,105 of 1,108 and silently wrong for these. The
+brightness fix (`artifact_catalog.md` §5) is unaffected because it never
+consults the label; that is a reason to prefer it, not merely a convenience.
+
+Not fixable at source. If the crop is built, seed the window from the label and
+**verify it against the pixels** rather than trusting it.
