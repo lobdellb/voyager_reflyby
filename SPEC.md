@@ -317,8 +317,19 @@ QC runs over every `image_metadata` row each time it is marked dirty — the who
 table is cheap. Inserts one `pipeline_state('qc', product_id, now)` row per
 processed row.
 
-Current counts: 17,364 products, of which 14,572 are Saturn-targeted and 86 are
-flagged bad, leaving **14,486 `is_used`**.
+Current counts: 17,364 products, of which 14,572 are Saturn-targeted and 104 are
+flagged bad, leaving **14,468 `is_used`**. The labels file covers 263 products
+(159 good, 104 bad).
+
+The most recent 18 rejections are `triage_class: "archive_half_scale"` — frames
+whose `_CALIB` product in the PDS archive renders the scene at half scale while
+the `_RAW` image is correct (`KI-30`). They are excluded rather than recovered:
+the raw data is intact, but reconstructing them means writing our own
+calibration path.
+
+Flagging a product bad leaves orphan rows in downstream stage tables. They are
+never selected, so no re-run is required after a QC-only change — but queries
+must assert coverage, not `rows == is_used`.
 
 Downstream stages filter on `is_used = 1`.
 
@@ -355,7 +366,7 @@ a new field never requires a re-fetch.
 
 `pipeline_state` row per processed `product_id`.
 
-**Coverage.** OPUS geometry is populated for only 8,127 of 14,486 `is_used`
+**Coverage.** OPUS geometry is populated for only 8,127 of 14,468 `is_used`
 images (56%). It is entirely absent for December 1980 — the whole departure leg.
 The mission/instrument metadata sections are present for 100%; the ring and
 Saturn-surface geometry sections are the ones that are missing. See *Known
@@ -639,7 +650,7 @@ Three anchors, all derived from the single dial `SCALE_Z_NA_CUT = 0.66`:
 exactly when Saturn grows faster than `σ` coarsens. Interpolating on time lets
 Saturn shrink while the spacecraft is closing.
 
-Measured over the 14,486 scheduled rows and the 9,186 of them the current
+Measured over the 14,468 scheduled rows and the 9,168 of them the current
 export renders: `σ` continuous at every boundary to machine precision — evaluated
 on both branches at the same `θ`, Δσ = 0.00e+00 at both cuts and 4.34e-19 at
 closest approach — and displayed diameter monotonic on 5,419/5,419 approach steps
@@ -738,7 +749,7 @@ the broken ones sit at **9.3–66.2** radii and the sound ones at **1.2–2.9** 
 3.2× gap, with 5 in the middle of it.
 
 Gate 1 is what makes this cheap and safe. It is arithmetic on stored columns, it
-excludes all but 65 of 14,486 frames before a pixel is read, and it confines the
+excludes all but 65 of 14,468 frames before a pixel is read, and it confines the
 test to the case it can prove: where the prediction says the disc *is* in frame,
 a disagreement is a matter of degree (`KI-5`) and the stage declines to have an
 opinion. A predicted centre thousands of pixels off-frame is **normal** near
@@ -881,9 +892,10 @@ There is no per-filter render flag. One video per filter was built and judged
 not much use — each is too sparse in time to read as motion, and none of them is
 a step toward colour.
 
-The current frame list is **9,186 sources** (6,384 narrow angle, 2,802 wide
-angle) which, with the dwell section's 450 held frames spliced in, becomes
-**9,636 output frames — 5:21 at 30 fps**.
+The current frame list is **9,168 sources** which, with the dwell section's 450
+held frames spliced in, becomes **9,618 output frames — 5:20 at 30 fps**. (It
+was 9,186 / 9,636 until turn 15 excluded the 18 `KI-30` frames, all of which
+fell inside the rendered set.)
 
 Measured cost depends on the recipe, because rotation is a second resampling
 pass over the whole canvas. Most recently measured, `saturn_stabilized` runs at
@@ -1318,10 +1330,21 @@ The metadata to test a hypothesis against is already ingested — `edit_mode_id`
 and `pvl_json` preserves the rest of the label — so a class of artifact can be
 correlated with instrument state without touching the archives again.
 
-**In progress. The working record is `turns/12/artifact_catalog.md`**, which is
-appended to as each artifact type is examined and is the file to read before
-resuming. Four families are settled; **bright bars** and **noise** are still
-open.
+**The working record is `turns/12/artifact_catalog.md` and its continuation
+`turns/15/artifact_catalog.md`** (numbered §7 onwards), which are the files to
+read before resuming.
+
+**Every category named in this item is now diagnosed.** "Bright bars" and
+"noise" turn out to be one thing — `KI-29`, telemetry that arrived as random
+bytes rather than being lost, the exact mirror of the dropout band. "Cut off"
+and "incomplete" are both telemetry line loss. What remains is not
+identification but treatment, and it belongs to items 5 and 6.
+
+**One finding did not come from the spacecraft at all:** `KI-30`, where the
+archive's own `_CALIB` product renders 18 frames at half scale while the `_RAW`
+image is correct. Those frames are now excluded. It is the only defect in either
+catalogue that is neither 1980 downlink physics nor something this pipeline
+does.
 
 **The single most useful result so far is that these artifacts share one harm
 and one fix.** Every class found — the dropout band, the read-out editing, the
@@ -1468,6 +1491,28 @@ coupling between neighbouring frames. Replacing it means the stage stops being
 per-image-independent, which is a genuine change of shape, not a retune.
 `KI-12` is a worked example of the failure: `C3494104` is a valid faint ring
 frame the current normalizer destroys.
+
+**Three concrete instances are already diagnosed and waiting for this item**,
+from watching the turn-13 render (`turns/15/artifact_catalog.md`). Deferred here
+deliberately rather than patched:
+
+- **The camera cuts overexpose Saturn** (§8). At `CAMERA_SWITCH_START` the
+  plate scale changes 7.5×, so Saturn drops from 45% of the source frame to
+  **0.8%**, `p99` lands on empty sky, and the whole disc clips to pure white
+  until Voyager closes enough for it to grow back. This is `KI-12` at its worst
+  and it is the largest known brightness defect. The same thing happens in
+  reverse at `CAMERA_SWITCH_END` (§9.1), where `p99` = 37 DN makes the rings
+  blaze white on the wide-angle side and go dark on the narrow-angle side.
+  **The fix is to choose the upper percentile from the subject's predicted
+  angular size**, which `spice_geometry` already stores per frame — the
+  information is present and simply not consulted.
+- **Exposure is invisible to the pipeline** (§9.2). `exposure_duration` sits in
+  `image_metadata`, used by nothing, while frames 90 minutes apart differ by
+  **64×** in exposure (0.24 s BLUE to 15.36 s CLEAR). A per-frame linear rescale
+  cannot put those on the same footing.
+- **Bright noise bands** (`KI-29`) push `p99` up exactly as dropouts pushed
+  `p01` down. The symmetric treatment is to exclude them from the percentiles,
+  but a census needs a `_RAW` sweep because `GEOMA` destroys the signature.
 
 **One category of "artifacts mess up the color scaling" is already handled and
 should not be re-solved here.** Turn 13 added the missing-data floor to `p01`,

@@ -47,6 +47,8 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-26 | The dropout-band detector misclassifies in both directions; classification is unfinished | Defect | Open — hand sort chosen instead; no longer blocking |
 | KI-27 | Vidicon read-out editing blanks 40–50% of 1,108 frames and relevels the rest of each one | Limitation | Open (external) — relevelling fixed in turn 13 |
 | KI-28 | `EDIT_MODE_ID` is wrong on at least three frames | Limitation | Open (external) — designed around in turn 13 |
+| KI-29 | Some telemetry arrives as random bytes, giving bright noise bands | Limitation | Open (external) — documented in turn 15 |
+| KI-30 | The archive's `_CALIB` product renders 18 frames at half scale | Defect | Open (external) — excluded in turn 15 |
 
 ---
 
@@ -1303,3 +1305,108 @@ prefer that design, not merely a convenience of it.
 
 Not fixable at source. If the crop is ever built, seed the window from the label
 and **verify it against the pixels** rather than trusting it.
+
+---
+
+## KI-29 — Some telemetry arrives as random bytes, giving bright noise bands
+
+**Category:** Limitation **Status:** Open (external) **Found:** turn 15
+**Where:** the source data; surfaces in `export` via the `p1/p99` stretch.
+Full write-up: `turns/15/artifact_catalog.md` §7.
+
+A bright, visibly speckled band crossing the full width of the frame — sometimes
+a thin bar straight through Saturn, sometimes a block over the lower third. It
+is present in `_RAW`, so it is not introduced here.
+
+**It is decoded noise, not a faint scene and not a pedestal.** Comparing a band
+against clean sky in the same frame:
+
+| | mean | std | adjacent-sample correlation |
+|---|---|---|---|
+| band | 123.7 | 75.3 | **+0.07** |
+| clean sky, same frame | 11.4 | 2.7 | **+0.93** |
+
+A uniform distribution over 0–255 has mean 127.5 and std 73.9; the bands match
+both to within a percent and fill all eight octiles evenly. The receiver emitted
+random bytes for those lines.
+
+**This is the mirror image of `KI-25`,** and the pair should be read together:
+
+| | in `_RAW` | after calibration | on screen | breaks the stretch by |
+|---|---|---|---|---|
+| `KI-25` dropout | exactly 0 | negative pedestal | black bar | dragging `p01` down |
+| `KI-29` noise | uniform random 0–255 | positive level | white speckled bar | pushing `p99` up |
+
+Turn 13's pedestal floor fixes the first and does nothing for the second.
+
+**Prevalence not measured; six confirmed by watching** (`C3312248`, `C3314230`,
+`C3361927`, `C3397333`, `C3430151`, `C3430157`). A census needs a `_RAW` sweep,
+because **`GEOMA` destroys the signature**: interpolation manufactures
+correlation, taking the same band from +0.07 in `_RAW` to +0.93 in `_GEOMED`. A
+GEOMED-side substitute was tried and does not separate bright noise from a
+bright planet.
+
+**Not fixed, by decision (2026-08-26): document only.** Revisit with future work
+item 5, which is where a list would be used — the symmetric treatment is to
+exclude the band from the percentiles exactly as the floor does at the other end.
+
+---
+
+## KI-30 — The archive's `_CALIB` product renders 18 frames at half scale
+
+**Category:** Defect **Status:** Open (external) — **excluded in turn 15**
+**Found:** turn 15 **Where:** the PDS archive, `VG1/VG2-S-ISS-2/3/4/6-PROCESSED-V1.1`.
+Full write-up: `turns/15/artifact_catalog.md` §10.
+
+**This is a defect in the delivered archive, not in the spacecraft data and not
+in this pipeline** — the only such finding in either artifact catalogue.
+
+Within a run of otherwise identical wide-angle frames, one or two show Saturn at
+half size, offset toward the upper-left. Adjacent frames are identical in every
+label field — camera, filter, exposure, gain, scan mode, edit mode, plate scale
+— 5.6 minutes apart, at the same distance, with the same SPICE-predicted radius
+(86.1 vs 86.0 px). Saturn's angular size cannot change by 2× in 5.6 minutes.
+
+Traced through the archive's own chain on `C3520513` (normal) vs `C3520520`
+(affected), measured over the same sky area:
+
+| stage | ratio affected/normal |
+|---|---|
+| `_RAW`, as received from the spacecraft | **1.007** — the same picture |
+| `_CALIB` | **0.472** |
+| `_GEOMED`, what we ingest | inherits it |
+
+Calibration is a per-pixel operation and cannot resize an image, yet the `_CALIB`
+product is geometrically shrunk. `GEOMA` then faithfully reprojected the wrong
+picture. The `GEOMA.TAB` reseau tables are **not** the cause — they differ only
+in the fourth decimal place. The photometry is affected too: peak DN drops to
+0.75× on the affected frames.
+
+**18 frames, all wide angle, 1980-10-31 to 1980-11-26** (17 of them between
+11-21 and 11-26). Identified by a peak-DN cluster at 751–758 against 960–1000
+for their neighbours, with nothing in between; each confirmed against same-day
+same-configuration neighbours and by eye.
+
+**Excluded in turn 15** rather than recovered: added to
+`image_quality_labels.json` with `triage_class: "archive_half_scale"`, taking
+`is_used` from 14,486 to 14,468. Recovery is *possible* — the `_RAW` data is
+intact — but means writing our own calibration and geometric-correction path,
+which is disproportionate for 18 frames and duplicates what the archive exists
+to do. Recorded so the option stays open.
+
+**Two detector failures on the way here, both worth not repeating:**
+
+1. **Bounding-box extent flagged 389 frames, almost all false.** A single stray
+   bright pixel corrupts a bounding box. The proof it was broken: it scored two
+   *hand-confirmed* half-scale frames as **larger** than their neighbours. This
+   is `KI-26`'s failure mode reached by a different route — the third time in
+   this project that a plausible detector has been wrong in both directions.
+2. **The `_CALIB` product was first read big-endian and one record late.** The
+   label says `SAMPLE_TYPE = LSB_INTEGER`, image at record 2 of 802×1600. The
+   byte-swapped read produced *plausible-looking* images — faint solarised
+   banding was the only tell — and would have supported the same conclusion for
+   the wrong reason. Read the label before trusting a binary product; a
+   plausible image is weak evidence that the read is right.
+
+**Worth reporting upstream.** Reproducible from the volume's own `_RAW` and
+`_CALIB` products; the PDS Ring-Moon Systems Node would plausibly want to know.

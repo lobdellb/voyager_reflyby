@@ -742,6 +742,14 @@ lower- and upper-threshold failures were mixed together in one population of
 
 # 6. Categories not yet examined
 
+> **Continued in `turns/15/artifact_catalog.md`**, which picks up the numbering
+> at §7 and diagnoses four more classes found by watching the turn-13 render:
+> bright *noise* bands (§7 — the opposite of §1, lines decoded as random bytes
+> rather than lost), the camera-cut overexposure (§8, `KI-12` at 0.8% subject
+> size), ring visibility (§9, two causes), and a **defect in the PDS archive
+> itself** (§10 — the `_CALIB` product at half scale while `_RAW` is correct).
+> §7 closes "bright bars" and "noise" below.
+
 From item 3's original wording, still open: **bright bars** and **noise**.
 
 "Cut-off" and "incomplete" are now settled — both are §4, telemetry line loss,
