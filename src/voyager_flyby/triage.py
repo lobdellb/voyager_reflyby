@@ -33,8 +33,14 @@ from voyager_flyby import config, stretch
 
 # Frames whose SPICE pointing is fresh (|pointing_dt_s| of a couple of seconds,
 # so KI-7 does not describe them) but wrong by thousands of pixels. Three
-# contiguous observation sequences; the sources are pristine. Listed rather than
-# detected because detecting the condition properly is future-work item 4.
+# contiguous observation sequences; the sources are pristine.
+#
+# NOT the authoritative list any more, and must not be used as one. Turn 14
+# detects the condition (`voyager_flyby.pointing_check`) and found a fourth
+# sequence these twenty do not include, so the answer to "which frames are
+# these?" is `saturn_centered_scaled.centering = 'contradicted'`, which also
+# stores the evidence per row. Kept because grouping the sheets by a stable set
+# keeps a review reproducible against a detector that may be retuned.
 KNOWN_BAD_POINTING = frozenset(
     f"{c}_GEOMED"
     for c in (

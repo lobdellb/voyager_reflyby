@@ -16,13 +16,16 @@ defined for either camera at any instant, and having the counterfactual on hand
 makes "what if we switched on a different date" answerable from a query.
 """
 
+import pickle
 import sqlite3
 from datetime import UTC
+from pathlib import Path
 
 import numpy as np
 
-from voyager_flyby import config, db, scale_schedule
+from voyager_flyby import config, db, pointing_check, scale_schedule
 from voyager_flyby.pipeline import Stage
+from voyager_flyby.stages.ingest import pickle_path
 
 COMMIT_EVERY = 200
 
@@ -42,14 +45,16 @@ CREATE TABLE IF NOT EXISTS saturn_centered_scaled (
   center_col            REAL,
   paste_col             INTEGER,
   paste_row             INTEGER,
-  crop_window_px        INTEGER
+  crop_window_px        INTEGER,
+  pointing_bright_fraction REAL,
+  pointing_offset_radii    REAL
 )
 """
 
 COLUMNS = (
     "product_id, regime, theta_deg, output_scale_deg_px, zoom, displayed_diameter_px, "
     "scaled_saturn_col, scaled_saturn_row, centering, rotation_deg, center_row, center_col, "
-    "paste_col, paste_row, crop_window_px"
+    "paste_col, paste_row, crop_window_px, pointing_bright_fraction, pointing_offset_radii"
 )
 
 
@@ -95,17 +100,24 @@ def theta_anchors(times: np.ndarray, theta: np.ndarray) -> dict[str, float]:
     }
 
 
-def compute_row(row, anchors: dict[str, float]) -> dict:
-    """The full scaling record for one image."""
+def compute_row(row, anchors: dict[str, float], verdict=None) -> dict:
+    """The full scaling record for one image.
+
+    `verdict` is the `pointing_check.Verdict` for this frame, or None where the
+    cheap geometric gate already ruled the check out.
+    """
     regime = scale_schedule.regime_for(row["image_time"])
     theta = 2.0 * row["saturn_eq_radius_px"] * row["plate_scale_deg_px"]
     sigma = scale_schedule.output_scale(theta, regime, anchors)
     zoom = scale_schedule.zoom_for(sigma, scale_schedule.plate_scale_for(row["instrument_name"]))
-    # The point that lands at the canvas centre: Saturn normally, the frame
-    # centre inside a degraded-pointing window. Everything below derives from it,
-    # so no centring-mode branch is needed downstream.
+    centering = scale_schedule.centering_for(
+        row["image_time"], contradicted=bool(verdict and verdict.contradicted)
+    )
+    # The point that lands at the canvas centre: Saturn's predicted position
+    # normally, the frame centre whenever the prediction is refused. Everything
+    # below derives from it, so no centring-mode branch is needed downstream.
     center_row, center_col = scale_schedule.center_point(
-        row["image_time"], row["saturn_row"], row["saturn_col"]
+        row["image_time"], row["saturn_row"], row["saturn_col"], centering=centering
     )
     paste_row, paste_col = scale_schedule.scaled_paste_offset(zoom, center_row, center_col)
     r_lo, r_hi, c_lo, c_hi = scale_schedule.crop_window(zoom, center_row, center_col)
@@ -117,17 +129,17 @@ def compute_row(row, anchors: dict[str, float]) -> dict:
         "displayed_diameter_px": scale_schedule.displayed_diameter_px(theta, sigma),
         "scaled_saturn_col": zoom * row["saturn_col"],
         "scaled_saturn_row": zoom * row["saturn_row"],
-        "centering": scale_schedule.centering_for(row["image_time"]),
+        "centering": centering,
         "rotation_deg": scale_schedule.rotation_for(
-            row["image_time"],
-            row["pole_pos_angle_deg"],
-            scale_schedule.centering_for(row["image_time"]),
+            row["image_time"], row["pole_pos_angle_deg"], centering
         ),
         "center_row": center_row,
         "center_col": center_col,
         "paste_col": paste_col,
         "paste_row": paste_row,
         "crop_window_px": max(r_hi - r_lo, c_hi - c_lo),
+        "pointing_bright_fraction": verdict.bright_fraction if verdict else None,
+        "pointing_offset_radii": verdict.offset_radii if verdict else None,
     }
 
 
@@ -149,12 +161,42 @@ def fallback_row() -> dict:
         "paste_col": offset,
         "paste_row": offset,
         "crop_window_px": config.EXPORT_SOURCE_SIZE,
+        "pointing_bright_fraction": None,
+        "pointing_offset_radii": None,
     }
+
+
+def pointing_verdict(row, images_dir: Path):
+    """Check this frame's pointing against its own pixels, or decline to.
+
+    The geometric gate is applied first and rules out all but ~65 of 14,486
+    frames without touching the disk, so the pickle is loaded only where the
+    prediction claims no part of Saturn is in the frame. Returns None where the
+    gate did not fire, which is also what a missing pickle yields -- a guard
+    that overrides geometry must fail closed.
+    """
+    if row["saturn_eq_radius_px"] is None or row["saturn_col"] is None:
+        return None
+    if not pointing_check.disc_misses_frame(
+        row["saturn_row"], row["saturn_col"], row["saturn_eq_radius_px"]
+    ):
+        return None
+    try:
+        with open(pickle_path(images_dir, row["product_id"]), "rb") as f:
+            image = pickle.load(f)
+    except FileNotFoundError:
+        return None
+    return pointing_check.contradicts_pixels(
+        image, row["saturn_row"], row["saturn_col"], row["saturn_eq_radius_px"]
+    )
 
 
 class SaturnCenteredScaledStage(Stage):
     name = "saturn_centered_scaled"
     depends_on = ("ingest", "qc", "spice")
+
+    def __init__(self, images_dir: Path | None = None):
+        self.images_dir = Path(images_dir) if images_dir else config.IMAGES_DIR
 
     def run(self, conn: sqlite3.Connection) -> None:
         conn.execute(SCHEMA)
@@ -189,12 +231,18 @@ class SaturnCenteredScaledStage(Stage):
         print(f"[scaled] {len(pending)} pending of {len(rows)} is_used images")
 
         fallbacks = 0
+        contradicted = 0
         for i, row in enumerate(pending):
             if row["saturn_eq_radius_px"] is None or row["saturn_col"] is None:
                 fields = fallback_row()
                 fallbacks += 1
             else:
-                fields = compute_row(row, anchors)
+                verdict = pointing_verdict(row, self.images_dir)
+                fields = compute_row(row, anchors, verdict)
+                # Count the frames this actually *moved*, not every frame the
+                # verdict fired on: inside a degraded-pointing window the frame
+                # is already source-centred and the verdict changes nothing.
+                contradicted += fields["centering"] == "contradicted"
             names = COLUMNS.split(", ")
             conn.execute(
                 f"INSERT OR REPLACE INTO saturn_centered_scaled ({COLUMNS}) "
@@ -207,6 +255,11 @@ class SaturnCenteredScaledStage(Stage):
         conn.commit()
         if fallbacks:
             print(f"[scaled] {fallbacks} image(s) had no geometry; source-centered fallback")
+        if contradicted:
+            print(
+                f"[scaled] {contradicted} image(s) had pointing contradicted by their own "
+                f"pixels; source-centered instead (KI-16)"
+            )
         print(summary(conn))
 
 
@@ -260,11 +313,20 @@ def summary(conn: sqlite3.Connection) -> str:
         "SUM(rotation_deg = 0) FROM saturn_centered_scaled"
     ).fetchone()
     lines.append(f"[scaled] rotation: {r[0]:.1f} .. {r[1]:.1f} deg, {r[2]} row(s) unrotated")
-    for mode in ("saturn", "source"):
+    for mode in ("saturn", "source", "contradicted"):
         n = conn.execute(
             "SELECT COUNT(*) FROM saturn_centered_scaled WHERE centering = ?", (mode,)
         ).fetchone()[0]
         lines.append(f"[scaled] centering={mode}: {n} row(s)")
+    r = conn.execute(
+        "SELECT MIN(pointing_offset_radii), MAX(pointing_offset_radii) "
+        "FROM saturn_centered_scaled WHERE centering = 'contradicted'"
+    ).fetchone()
+    if r[0] is not None:
+        lines.append(
+            f"[scaled] pointing contradicted by the pixels at {r[0]:.1f} .. {r[1]:.1f} "
+            f"predicted radii of offset (KI-16)"
+        )
     for lo, hi in config.DEGRADED_POINTING_WINDOWS:
         lines.append(
             f"[scaled] degraded-pointing window {lo:%Y-%m-%d} .. {hi:%Y-%m-%d}: "

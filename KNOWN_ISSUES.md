@@ -34,7 +34,7 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-13 | Passthrough frames interleave with placed ones; the scaled peak never renders | Compromise | **Fixed in turn 11** |
 | KI-14 | The second camera cut trades resolution for framing over 785 frames | Compromise | Open (deliberate) |
 | KI-15 | Excluding the rare filters thins the wide-angle cadence | Compromise | Open (deliberate) |
-| KI-16 | Some C-kernel records are fresh but wrong, putting Saturn thousands of px off-frame | Defect | Open |
+| KI-16 | Some C-kernel records are fresh but wrong, putting Saturn thousands of px off-frame | Defect | Open — export half fixed in turn 14 |
 | KI-17 | `saturn_bad_images.json` records a verdict with no reason and no alternative to exclusion | Compromise | **Fixed in turn 11** |
 | KI-18 | GEOMED carries a fixed grid of reseau-removal patches, which smear on sharp edges | Limitation | Open (external) |
 | KI-19 | The dwell section plays stills captured outside the window it occupies | Compromise | Open (deliberate) |
@@ -712,6 +712,80 @@ broken: about 0.7 s of uniform blank frames at 30 fps, in three clumps on
 1980-09-27, 09-28 and 09-30. Suppressing them was considered and rejected —
 leaving them in forgets nothing, and a blank frame in the film is a standing
 reminder of an open defect.
+
+**Confirmed exhaustively after turn 13**, when the blank frames were noticed on
+watching. Every one of the 9,636 PNGs in
+`output/export_saturn_stabilized_20260825_125156` was scanned for a uniform
+canvas: **exactly 20, and exactly these 20 products.** Nothing else in the film
+is blank, and no dwell still is. The same 20 fall out analytically from the
+geometry, which is the cheaper check and agrees frame for frame.
+
+The mechanism, now traced through the renderer rather than inferred:
+`_crop_and_scale` clamps its window to the source bounds, and for these frames
+the window is entirely outside the 1000×1000 frame — e.g. `C3357307` wants
+columns 7723..9995 of a 1000-column image — so `r_hi <= r_lo` or
+`c_hi <= c_lo`, it returns an empty array, and `place_on_canvas` returns the
+`fill` canvas untouched.
+
+That the source is fine is measurable, not just visible: `image_cog` puts the
+bright mass at row 511 / col 547 for `C3355517` while `spice_geometry` claims
+row 3256 / col 812, on a frame where Saturn's predicted radius is 125 px. **A
+2,700 px disagreement between the prediction and the pixels, on a 1000 px
+frame** — which is precisely the detector future work item 4 needs, already
+computable from two existing tables with no new measurement.
+
+**Turn 13 changed how they look but not that they are blank.** They were uniform
+*grey* in the pre-`KI-22` render (values 2, 43 and 33 of 255 — a visible flash
+against dark neighbours) because the fill was `0.0` and `p01` was negative.
+They are now uniform **0**, a true black. That is `KI-22`'s fix, not the
+pedestal floor; the floor cannot affect a frame in which no source pixel is
+ever pasted.
+
+---
+
+**The export half is fixed in turn 14** (`turns/14/brief.md`, `plan.md`). The
+pipeline no longer acts on a solution it can show is wrong: it tests the
+*disagreement* — SPICE claims no part of Saturn is in the frame, yet the frame
+holds a bright subject too far from the prediction to be Saturn or its rings —
+and where that holds, sets `centering = 'contradicted'`, places the frame centre
+at the canvas centre and applies no rotation. The maths is in
+`voyager_flyby.pointing_check`; the thresholds and the measured gap are in
+`SPEC.md` under *Scale continuity*.
+
+Verified: 25 rows changed and **only** those 25; all 11 frames whose Saturn is
+legitimately off-frame keep `centering = 'saturn'`, `C3494104` (`KI-12`)
+included; and a render of 1980-09-17 → 10-01 contains **0 uniform frames**
+against 20 in the turn-13 render of the same span.
+
+**The sweep found a fourth clump, which answers the "unknown" above.** Five more
+products carry the same defect — `C3324941`, `C3324943`, `C3324945`, `C3324947`,
+`C3324949`, all 1980-09-17, all narrow angle, `dt = −1.3 s`, the record placing
+Saturn ~490 px off the right edge while the picture shows it centred at 103 px
+radius. They were never noticed because they render badly *centred* rather than
+blank: the predicted centre is only ~970 px from the subject, so the crop still
+overlaps the frame. Watching a render finds the blank ones; only a sweep finds
+these. So no, the three clumps were not all of them, and there may be more of
+this shape below the guard's threshold — the guard catches contradictions of 9.3
+radii and up, not smaller pointing errors, which are `KI-5` and registration's
+problem.
+
+**Why this leaves the issue open.** The pointing is still wrong. Nothing here
+recovers where the camera was actually looking — the frames are placed by
+falling back to the frame centre, which is a better estimator than a broken
+record but is not a measurement. Recovering the true pointing is image-based
+refinement, future work item 4 proper.
+
+**`triage.KNOWN_BAD_POINTING` is no longer the record of which frames these
+are.** It lists the original 20 and is still useful for grouping review sheets,
+but the stage now finds 25 and stores the evidence per row, so
+`saturn_centered_scaled.centering = 'contradicted'` is the authoritative answer.
+
+**A note on `KI-6`.** This is a use of a pixel-measured centroid that `KI-6`'s
+"not comparable across the dataset" warning does not invalidate: it needs
+hundreds of pixels of accuracy where `KI-6` warns about tens. The guard also
+uses the centroid of the *bright mask* rather than `image_cog`'s
+intensity-weighted centroid, which sidesteps the pull from rings and background
+that `KI-6` describes.
 
 
 ---

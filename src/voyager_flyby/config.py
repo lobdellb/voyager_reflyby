@@ -69,6 +69,20 @@ NORMALIZE_PEDESTAL_FLOOR_DN = -40.0
 # than the artifact. Whether such a frame belongs in the film is qc's question.
 NORMALIZE_MIN_ROI_FRACTION = 0.05
 
+# Pointing-contradiction guard (KI-16)
+#
+# Fires only where the predicted Saturn disc does not touch the frame at all,
+# yet the frame holds a bright subject too far from the prediction to be Saturn.
+# Thresholds are read off a measured gap, not tuned to a target list: over the
+# 36 saturn-centred frames whose disc misses the frame, the broken ones sit at
+# 9.3-66.2 radii of offset and the sound ones at 1.2-2.9.
+POINTING_CONTRADICTION_BRIGHT_SIGMA = 20.0
+POINTING_CONTRADICTION_MIN_BRIGHT_FRACTION = 0.01
+# Saturn's A-ring outer edge is 2.27 equatorial radii, so nothing beyond ~3
+# radii of the predicted centre can be the planet or its main rings. 5.0 doubles
+# that margin and still sits 1.9x below the least-wrong frame the guard catches.
+POINTING_CONTRADICTION_MIN_RADII = 5.0
+
 # Horizons fetch
 HORIZONS_CADENCE_MINUTES = 10
 HORIZONS_PAD_DAYS = 1

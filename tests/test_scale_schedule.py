@@ -228,12 +228,35 @@ class TestDegradedPointingWindows:
         assert ss.centering_for(self.INSIDE) == "source"
         assert ss.centering_for(self.OUTSIDE) == "saturn"
 
+    def test_a_contradicted_frame_gets_its_own_mode(self):
+        """Distinct from 'source' because it is refused on different evidence.
+
+        'source' is decided by time (the C-kernel's three-day hole, KI-7);
+        'contradicted' is decided by this frame's own pixels (KI-16). Keeping
+        them apart is what makes "why was this frame not centred on Saturn?"
+        answerable from the table.
+        """
+        assert ss.centering_for(self.OUTSIDE, contradicted=True) == "contradicted"
+
+    def test_the_window_wins_over_the_pixel_verdict(self):
+        """Inside the window the pointing is already refused; the reason recorded
+        is the one that came first and covers the whole span."""
+        assert ss.centering_for(self.INSIDE, contradicted=True) == "source"
+
     def test_center_point_ignores_saturn_inside_the_window(self):
         half = (config.EXPORT_SOURCE_SIZE - 1) / 2.0
         assert ss.center_point(self.INSIDE, 812.0, 143.0) == (half, half)
 
     def test_center_point_follows_saturn_outside_the_window(self):
         assert ss.center_point(self.OUTSIDE, 812.0, 143.0) == (812.0, 143.0)
+
+    def test_center_point_refuses_the_prediction_on_any_non_saturn_mode(self):
+        """`!= "saturn"`, not a list of refusal modes -- so a future reason to
+        distrust the pointing inherits the behaviour instead of needing an edit."""
+        half = (config.EXPORT_SOURCE_SIZE - 1) / 2.0
+        for mode in ("source", "contradicted", "something-invented-later"):
+            assert ss.center_point(self.OUTSIDE, 812.0, 143.0, centering=mode) == (half, half)
+        assert ss.center_point(self.OUTSIDE, 812.0, 143.0, centering="saturn") == (812.0, 143.0)
 
     def test_source_centred_frame_puts_the_frame_centre_on_the_canvas_centre(self):
         half = (config.EXPORT_SOURCE_SIZE - 1) / 2.0
@@ -296,6 +319,13 @@ class TestRotationFor:
         )
 
     def test_untrusted_pointing_is_not_rotated(self):
-        """Roll from a broken record would turn a slow drift into noise."""
+        """Roll from a broken record would turn a slow drift into noise.
+
+        Every non-`saturn` mode qualifies: if a record is untrusted enough to
+        stop centring on it, it is untrusted enough not to rotate by it.
+        """
         assert ss.rotation_for(self.INBOUND, 45.0, "source") == 0.0
+        assert ss.rotation_for(self.INBOUND, 45.0, "contradicted") == 0.0
+        assert ss.rotation_for(self.INBOUND, 45.0, "something-invented-later") == 0.0
         assert ss.rotation_for(self.INBOUND, None, "saturn") == 0.0
+        assert ss.rotation_for(self.INBOUND, 45.0, "saturn") != 0.0

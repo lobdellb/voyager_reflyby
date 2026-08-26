@@ -209,6 +209,9 @@ src/voyager_flyby/
 ├── stretch.py          # the ROI and the two percentile thresholds, with the
 │                       #   missing-data floor (numpy only); shared by the
 │                       #   normalize stage and triage's `pipeline` panel
+├── pointing_check.py   # is this frame's pointing contradicted by its own
+│                       #   pixels (numpy only); consumed by
+│                       #   saturn_centered_scaled
 ├── export.py           # untracked export recipes and rendering
 ├── triage.py           # bad-image review sheets (stretches, stats, classes)
 ├── dwell.py            # the dwell sequence: which stills, held how long
@@ -705,21 +708,79 @@ Verified from the stored geometry: the pole lands on its target to machine
 precision, and inbound frame-to-frame rotation change falls from a p99 of 10.5°
 to 0.00°.
 
-Rotation is **zero inside degraded-pointing windows**: if the pointing is
-untrusted enough to stop centring on it, it is untrusted enough not to rotate by
-it, and rotating by a broken record would turn a slow drift into noise.
+Rotation is **zero whenever the pointing is refused** — inside a degraded-pointing
+window and on a contradicted frame alike: if the pointing is untrusted enough to
+stop centring on it, it is untrusted enough not to rotate by it, and rotating by
+a broken record would turn a slow drift into noise. The test is `centering !=
+"saturn"`, so this holds for any future reason to distrust the prediction
+without the rule being edited.
+
+**Pointing the pixels contradict.** Some C-kernel records are *fresh* — a record
+at the image's own shutter close, so `KI-7`'s staleness measure does not catch
+them — and still wrong by thousands of pixels (`KI-16`). Centring on one puts
+the crop window off the source entirely and the frame renders as a blank canvas.
+
+The stage refuses such a solution, on a test of the disagreement itself rather
+than of its symptom. A frame is **contradicted** when all three hold:
+
+1. the predicted Saturn disc does not intersect the frame at all, so SPICE
+   claims no part of Saturn is visible;
+2. the frame nonetheless holds a bright subject covering at least
+   `POINTING_CONTRADICTION_MIN_BRIGHT_FRACTION` of the ROI, measured against a
+   robust median/MAD baseline so a dropout band cannot move it;
+3. that subject's centroid lies at least `POINTING_CONTRADICTION_MIN_RADII` = 5
+   predicted radii from the predicted centre.
+
+Threshold 5 is ring geometry, not tuning: Saturn's A-ring outer edge is 2.27
+equatorial radii, so nothing beyond ~3 radii can be the planet or its main
+rings. Measured over the 36 `saturn`-centred frames whose disc misses the frame,
+the broken ones sit at **9.3–66.2** radii and the sound ones at **1.2–2.9** — a
+3.2× gap, with 5 in the middle of it.
+
+Gate 1 is what makes this cheap and safe. It is arithmetic on stored columns, it
+excludes all but 65 of 14,486 frames before a pixel is read, and it confines the
+test to the case it can prove: where the prediction says the disc *is* in frame,
+a disagreement is a matter of degree (`KI-5`) and the stage declines to have an
+opinion. A predicted centre thousands of pixels off-frame is **normal** near
+closest approach, which is why "did the crop come back empty" is not the test.
+
+The verdict's two measurements are stored per row —
+`pointing_bright_fraction`, `pointing_offset_radii`, NULL unless gate 1 fired —
+so *why was this frame not centred on Saturn?* is a query. Same reasoning as
+storing `pointing_dt_s` rather than a `pointing_is_fresh` boolean.
+
+The maths is in `voyager_flyby.pointing_check` (numpy only). It fires on 25
+frames: the 20 `KI-16` products found by watching a render, plus a fourth clump
+of five on 1980-09-17 that the sweep found and nobody had noticed, because they
+render badly centred rather than blank.
 
 **Every `is_used` frame is on the schedule.** There is no exemption mechanism:
-`centering` takes two values, `saturn` (13,965 rows) and `source` (521, inside
-degraded-pointing windows). A hand-curated passthrough list — identity placement
+`centering` takes three values — `saturn` (13,940 rows), `source` (521, inside
+degraded-pointing windows, decided by *time*) and `contradicted` (25, decided by
+*this frame's pixels*). The two refusals are kept distinct because they rest on
+different evidence. Everything that consumes the decision tests `!= "saturn"`
+rather than naming a mode, so both the centre point and the rotation follow from
+the single fact that the prediction is not being used — and a future reason to
+distrust it inherits the behaviour. Inside a degraded window the window wins,
+since the pointing there is already refused for a reason covering the whole span.
+
+The camera rule is untouched: `export.select_camera` keys on the time window and
+never reads `centering`, which is exactly the separation `KI-16` asked for —
+reusing `DEGRADED_POINTING_WINDOWS` would have forced wide angle on
+narrow-angle frames with no wide-angle counterpart and dropped them rather than
+fixed them.
+
+A hand-curated passthrough list — identity placement
 for frames whose raw content was in question — lived here until the dwell section
 replaced it; all of its entries fell inside the dwell window, where the video is
 cut entirely (`KI-13`).
 
 **What lands at the canvas centre** is stored explicitly as `center_row` /
-`center_col` — Saturn's predicted position normally, the frame centre inside a
-degraded window. Everything downstream (paste offset, crop window, the export's
-resample) reads that one point and needs no centring-mode branch.
+`center_col` — Saturn's predicted position normally, the frame centre whenever
+the prediction is refused (inside a degraded window, or on a contradicted
+frame). Everything downstream (paste offset, crop window, the export's resample)
+reads that one point and needs no centring-mode branch. That is why adding the
+third centring value required no change to the export at all.
 
 Rows are written for **every** `is_used` image, including those the export's
 camera selection will not use — `σ` has no camera term, so `z` is well
@@ -1096,6 +1157,13 @@ record.
   Two of those tests exist because they caught the metric being wrong: an
   earlier `rowstep` divided by a spread the defect itself inflated, so a worse
   band scored lower.
+- **Pointing check.** `tests/test_pointing_check.py`, synthetic frames. The
+  cases that carry the weight are the ones where the guard must **not** fire: a
+  disc overlapping the frame edge, the near-closest-approach centre thousands of
+  pixels off-frame, and `KI-12`'s faint ring frame at its real geometry — which
+  passes gate 1 and is saved only by the offset gate, so it proves that gate is
+  load-bearing rather than decorative. Also that a `KI-25` dropout band does not
+  move the robust baseline.
 - **SPICE.** Split by what it needs. The pure geometry maths lives in
   `voyager_flyby.spice_geom`, imports only numpy, and is unit-tested with
   hand-written C-matrices — no kernels, so it runs in `pre-commit`. Everything

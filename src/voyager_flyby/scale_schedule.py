@@ -200,8 +200,18 @@ def in_degraded_window(image_time: datetime) -> bool:
     return any(lo <= image_time < hi for lo, hi in config.DEGRADED_POINTING_WINDOWS)
 
 
-def centering_for(image_time: datetime) -> str:
-    """'source' inside a degraded-pointing window, 'saturn' outside it.
+def centering_for(image_time: datetime, contradicted: bool = False) -> str:
+    """Which point this frame is centred on, and why the prediction was refused.
+
+    Three values, and the distinction between the two refusals is worth keeping
+    rather than collapsing, because they are refused on different evidence:
+
+    - ``'source'`` -- inside a degraded-pointing window. Decided by *time*: the
+      C-kernel has a three-day hole there and hands out records from unrelated
+      observations (`KI-7`).
+    - ``'contradicted'`` -- decided by *this frame's pixels*. The record is
+      fresh but the picture disproves it (`KI-16`, `pointing_check`).
+    - ``'saturn'`` -- the prediction is used.
 
     Both were rendered and compared: source-centring roughly halves the
     frame-to-frame jitter through the window (114 px vs 243 px), though neither
@@ -213,21 +223,33 @@ def centering_for(image_time: datetime) -> str:
     seam refinement will plug into, since the renderer already consumes
     "wherever you say the centre is" without caring where it came from.
     """
-    return "source" if in_degraded_window(image_time) else "saturn"
+    if in_degraded_window(image_time):
+        return "source"
+    return "contradicted" if contradicted else "saturn"
 
 
 def center_point(
-    image_time: datetime, saturn_row: float, saturn_col: float, source_size: int | None = None
+    image_time: datetime,
+    saturn_row: float,
+    saturn_col: float,
+    source_size: int | None = None,
+    centering: str | None = None,
 ) -> tuple[float, float]:
     """The source pixel that should land at the canvas centre.
 
-    Inside a degraded-pointing window this is the frame centre, not Saturn's
-    predicted position: the kernel record there comes from an unrelated
-    observation, while the scan platform was actually aimed at Saturn, so the
-    frame centre is the better estimator (measured: Saturn a median 49 px away,
-    inside the visible window on 100% of frames).
+    Whenever the prediction is *not* being used -- inside a degraded-pointing
+    window, or on a frame whose pixels contradict it -- this is the frame
+    centre. The scan platform was aimed at Saturn, so the frame centre is the
+    better estimator: measured through the degraded window, Saturn sits a median
+    49 px away and is inside the visible window on 100% of frames.
+
+    The test is `!= "saturn"` rather than a list of refusal modes, so a future
+    reason to distrust the pointing inherits the right behaviour instead of
+    needing this function edited.
     """
-    if centering_for(image_time) == "source":
+    if centering is None:
+        centering = centering_for(image_time)
+    if centering != "saturn":
         size = source_size if source_size is not None else config.EXPORT_SOURCE_SIZE
         half = (size - 1) / 2.0
         return half, half
@@ -253,11 +275,13 @@ def rotation_for(image_time: datetime, pole_pos_angle_deg: float | None, centeri
     while still cancelling the frame-to-frame wobble, which is not. Wrapped to
     (-180, 180] so no frame ever turns more than half a turn.
 
-    Zero when the pointing is untrusted (`centering == "source"`, i.e. inside a
-    degraded-pointing window) or when there is no predicted angle: rotating by a
-    broken record would turn a slow drift into noise.
+    Zero whenever the pointing is untrusted -- any `centering` other than
+    `"saturn"`, so a degraded-pointing window and a pixel-contradicted frame
+    both qualify -- or when there is no predicted angle. If a record is untrusted
+    enough to stop centring on it, it is untrusted enough not to rotate by it;
+    rotating by a broken record would turn a slow drift into noise.
     """
-    if pole_pos_angle_deg is None or centering == "source":
+    if pole_pos_angle_deg is None or centering != "saturn":
         return 0.0
     delta = (tilt_target_for(image_time) - pole_pos_angle_deg) % 360.0
     return delta - 360.0 if delta > 180.0 else delta
