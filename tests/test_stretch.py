@@ -173,3 +173,92 @@ def test_border_roi_matches_the_configured_margin():
     m = config.NORMALIZE_BORDER_MARGIN_PX
     assert stretch.border_roi(a).shape == (1000 - 2 * m, 1000 - 2 * m)
     assert stretch.border_roi(a, 100).shape == (800, 800)
+
+
+# --------------------------------------------------------------------------
+# the white point, taken inside the predicted subject (KI-12, turn 16)
+# --------------------------------------------------------------------------
+
+
+def _scene(radius: float, at: tuple[float, float] = (500.0, 500.0)) -> np.ndarray:
+    """Sky with noise, plus a bright disc of `radius` at `at` with a brighter core.
+
+    The sky carries noise because a noiseless one makes `p01 == p99` on a frame
+    whose subject is under 1% -- which is a real pathology, but it is
+    `percentile_thresholds`' own degenerate-fallback case and not what these
+    tests are about.
+    """
+    rng = np.random.default_rng(11)
+    a = (SKY + rng.normal(0.0, 1.5, (1000, 1000))).astype(np.float32)
+    rr, cc = np.mgrid[0:1000, 0:1000]
+    d = np.hypot(rr - at[0], cc - at[1])
+    a[d < radius] = BRIGHT
+    a[d < 0.6 * radius] = BRIGHT * 1.5
+    return a
+
+
+def test_a_small_subject_no_longer_lets_the_white_point_land_on_sky():
+    """KI-12, and the camera-cut clipping of turns/15 §8.
+
+    A disc covering ~0.8% of the frame -- the measured wide-angle case right
+    after the cut. The whole-frame p99 sits on sky, so the disc clips; the
+    subject percentile puts it on the planet.
+    """
+    a = _scene(50.0)  # pi*50^2 / 1e6 = 0.8% of the frame
+    _, whole = stretch.percentile_thresholds(a)
+    better = stretch.upper_threshold(a, whole, 500.0, 500.0, 50.0)
+
+    assert whole < BRIGHT, "the whole-frame p99 should be sitting on sky"
+    assert better > whole, "the subject percentile must raise the white point"
+    assert _renders_at(BRIGHT, SKY, whole) == 255, "the disc clips today"
+    assert _renders_at(BRIGHT, SKY, better) < 255, "and must not after the fix"
+
+
+def test_a_healthy_frame_barely_moves():
+    """Calibration target: p98 inside the mask reproduces the whole-frame p99.
+
+    Measured across 78 real frames where the ring system covers 15-85% of the
+    frame, the median ratio is 1.00. This asserts the same property on a
+    synthetic frame so a change to the constant is caught.
+    """
+    a = _scene(320.0)  # ring-system mask covers ~52% of the frame
+    _, whole = stretch.percentile_thresholds(a)
+    better = stretch.upper_threshold(a, whole, 500.0, 500.0, 320.0 / config.NORMALIZE_SUBJECT_RADII)
+    assert better == pytest.approx(whole, rel=0.25)
+
+
+@pytest.mark.parametrize(
+    ("radius", "row", "col"),
+    [(50.0, 500.0, 500.0), (320.0, 500.0, 500.0), (200.0, 40.0, 960.0), (4000.0, 500.0, 9000.0)],
+    ids=["small", "large", "near-edge", "far-off-frame"],
+)
+def test_the_white_point_is_one_sided(radius, row, col):
+    """It can darken a frame and must never brighten one.
+
+    This is what makes it safe to apply to all 14,468 frames without reviewing
+    them, exactly as turn 13's pedestal floor was at the other end.
+    """
+    a = _scene(min(radius, 300.0))
+    _, whole = stretch.percentile_thresholds(a)
+    assert stretch.upper_threshold(a, whole, row, col, radius) >= whole
+
+
+def test_missing_geometry_falls_back_to_the_whole_frame():
+    a = _scene(120.0)
+    _, whole = stretch.percentile_thresholds(a)
+    assert stretch.upper_threshold(a, whole, None, None, None) == whole
+    assert stretch.upper_threshold(a, whole, 500.0, 500.0, 0.0) == whole
+
+
+def test_a_subject_almost_entirely_off_frame_falls_back():
+    """Too few predicted-subject pixels inside the frame to take a percentile."""
+    a = _scene(120.0)
+    _, whole = stretch.percentile_thresholds(a)
+    assert stretch.upper_threshold(a, whole, -5000.0, -5000.0, 30.0) == whole
+
+
+def test_the_subject_mask_reaches_the_ring_system():
+    m = stretch.subject_mask((1000, 1000), 500.0, 500.0, 100.0)
+    assert m[500, 500]
+    assert m[500, 500 + int(2.0 * 100)], "should include the rings at 2.0 radii"
+    assert not m[500, 500 + int(2.6 * 100)], "should stop beyond the A ring"

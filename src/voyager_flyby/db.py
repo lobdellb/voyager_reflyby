@@ -114,3 +114,27 @@ def horizons_state_at(
     frac = (t - before["time"]).total_seconds() / span
     state = tuple(before[f] + frac * (after[f] - before[f]) for f in fields)
     return state, None
+
+
+def assert_schema(conn, table: str, expected: str) -> None:
+    """Fail immediately if an existing table's columns do not match `expected`.
+
+    There are no migrations here -- a schema change means dropping the table and
+    re-running -- and `CREATE TABLE IF NOT EXISTS` silently keeps the old shape.
+    Without this check the mismatch surfaces at the first INSERT, which for a
+    stage that measures before it writes is *after* all the work: registration
+    lost a ten-minute sweep to a renamed column that way.
+
+    `expected` is the stage's own comma-separated column list, so the check
+    costs nothing to keep in step.
+    """
+    have = [r[1] for r in conn.execute(f"PRAGMA table_info({table})")]
+    if not have:
+        return
+    want = [c.strip().split()[-1] if " AS " in c else c.strip() for c in expected.split(",")]
+    if have != want:
+        raise RuntimeError(
+            f"table {table!r} has columns {have} but this build expects {want}. "
+            f"There are no migrations: drop the table and re-run "
+            f"(DROP TABLE {table}; DELETE FROM pipeline_state WHERE stage=...)."
+        )

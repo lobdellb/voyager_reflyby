@@ -116,12 +116,14 @@ def test_real_registry_matches_spec():
         "cog",
         "spice",
         "saturn_centered_scaled",
+        "register",
     ]
     assert stages["ingest"].depends_on == ()
     assert stages["qc"].depends_on == ("ingest",)
     assert stages["opus"].depends_on == ("ingest",)
     assert stages["horizons"].depends_on == ("ingest",)
-    assert stages["normalize"].depends_on == ("ingest", "qc")
+    assert stages["normalize"].depends_on == ("ingest", "qc", "spice")
     assert stages["cog"].depends_on == ("ingest", "qc")
     assert stages["spice"].depends_on == ("ingest", "qc")
     assert stages["saturn_centered_scaled"].depends_on == ("ingest", "qc", "spice")
+    assert stages["register"].depends_on == ("ingest", "qc", "spice", "saturn_centered_scaled")

@@ -59,13 +59,21 @@ choices are not mistaken for bugs or silently reversed.
 - **Moving black margins are wanted.** Centring makes the source frame translate
   within the canvas and de-rotation makes it spin, so the borders swing. This is
   liked, and is why the canvas is not cropped to an always-covered region.
-- **The plainest version first, every time.** Hard lock before smoothing; no
-  cross-fades, no blending, no derived confidence scalars until the unadorned
-  version has been watched and judged. Centring, scaling and de-rotation each
-  shipped unsmoothed for this reason.
-- **A little residual motion reads as real footage** from a real machine; a
-  perfect lock reads as CGI. There is no obligation to remove something the
-  instrument actually did.
+- **The plainest version first, every time.** No cross-fades, no blending, no
+  derived confidence scalars until the unadorned version has been watched and
+  judged. Centring, scaling and de-rotation each shipped unsmoothed for this
+  reason. The rule used to say "hard lock before smoothing" as well; the user
+  set that aside for registration in turn 17, choosing smoothing from the start,
+  because the two-step would have cost a render cycle to answer a question they
+  already knew the answer to.
+- **The frame-to-frame shake is a fault, not character.** This rule used to read
+  "a little residual motion reads as real footage from a real machine; a perfect
+  lock reads as CGI", and it was superseded by the user in turn 17 once the
+  jitter was measured: a p90 step of 68 px on a 205 px Saturn is not the texture
+  of a real machine, it is 33% of the planet's diameter. The instruction is to
+  get it "very smooth, perhaps within a pixel or two". What is still wanted is
+  the *slow* motion -- the drift, the swing of the borders -- which registration
+  deliberately leaves with SPICE rather than removing.
 - **Compression of the approach is accepted** in exchange for continuity: over
   the inbound leg Saturn's true angular size grows 6.9× but its displayed size
   only 4.6×, because the scale schedule trades that against eliminating a 7.5×
@@ -106,6 +114,7 @@ Guiding principles:
 | `cog`       | `inv cog`       | `image_cog`                                   | `ingest`, `qc`       |
 | `spice`     | `inv spice`     | `spice_geometry`, `spice_kernels`             | `ingest`, `qc`       |
 | `saturn_centered_scaled` | `inv saturn-centered-scaled` | `saturn_centered_scaled` | `ingest`, `qc`, `spice` |
+| `register`  | `inv register`  | `register`                                    | `ingest`, `qc`, `spice`, `saturn_centered_scaled` |
 
 Every per-image table is keyed by `product_id` (from PVL `PRODUCT_ID`, e.g.
 `C1636936_GEOMED`). `product_id` is the join key across the whole database.
@@ -212,6 +221,9 @@ src/voyager_flyby/
 ├── pointing_check.py   # is this frame's pointing contradicted by its own
 │                       #   pixels (numpy only); consumed by
 │                       #   saturn_centered_scaled
+├── register.py         # frame-to-frame residual pointing error: patch
+│                       #   correlation, agreement, drift/jitter split
+│                       #   (numpy only)
 ├── export.py           # untracked export recipes and rendering
 ├── triage.py           # bad-image review sheets (stretches, stats, classes)
 ├── dwell.py            # the dwell sequence: which stills, held how long
@@ -413,7 +425,7 @@ callers decide. No stage currently calls it.
 
 ### Low-fi histogram normalizer
 
-**Depends on:** `ingest`, `qc`
+**Depends on:** `ingest`, `qc`, `spice`
 **Populates:** `histogram_norm(product_id TEXT PK, p01 REAL, p99 REAL)`
 
 For each `image_metadata` row where `is_used = 1`:
@@ -423,8 +435,10 @@ For each `image_metadata` row where `is_used = 1`:
    side: `image[20:980, 20:980]`.
 3. Drop ROI pixels at or below `NORMALIZE_PEDESTAL_FLOOR_DN = -40.0`.
 4. `p01, p99 = np.percentile(surviving_pixels, NORMALIZE_PERCENTILES)`.
-5. Upsert into `histogram_norm`.
-6. `pipeline_state` row.
+5. Replace `p99` with the percentile taken **inside Saturn's predicted disc and
+   rings**, if that is higher.
+6. Upsert into `histogram_norm`.
+7. `pipeline_state` row.
 
 Only thresholds are stored. The rescale is applied on the fly wherever the image
 is displayed (export, notebooks, any downstream stage). No new pickle files.
@@ -461,6 +475,39 @@ exactly the previous behaviour rather than inventing a new one: when fewer than
 when the survivors are uniform so `p99 == p01` (`export.rescale` renders
 degenerate thresholds as a black frame, so without this the floor could remove a
 frame from the film).
+
+**The white point at step 5 is what keeps a small subject from clipping.** A
+whole-frame percentile only means something while the subject occupies enough of
+the frame. At `CAMERA_SWITCH_START` the plate scale changes 7.5x between one
+frame and the next, so Saturn drops from **45% of the frame to 0.8%**, `p99`
+stops landing on the planet and lands on empty sky, and the entire disc clips to
+flat white until Voyager closes enough for it to grow back. The same thing
+happens in reverse at `CAMERA_SWITCH_END`. Twenty percent of `is_used` frames
+have the predicted disc under 1% of the frame. This is `KI-12`.
+
+So the upper threshold is taken inside a mask of the predicted subject -- the
+disc out to `NORMALIZE_SUBJECT_RADII = 2.27` equatorial radii, which is the
+A-ring outer edge. The level is **calibrated, not chosen**: over 78 frames where
+the ring system already covers 15-85% of the frame,
+`NORMALIZE_SUBJECT_PERCENTILE = 98` inside the mask reproduces the whole-frame
+`p99` to a median ratio of 1.00.
+
+Like the floor at the other end, it is **one-sided**: the result is never below
+the whole-frame `p99`, so it can only darken a frame, never brighten one. That is
+what makes it safe to apply to every frame without reviewing them. Measured over
+the archive after the change: `p01` unchanged on 100% of frames, `p99` lowered on
+**0**, and the effect concentrated exactly where it was aimed --
+
+| predicted disc covers | frames | median `p99` change | unchanged |
+|---|---|---|---|
+| > 20% of the frame | 4,336 | x1.00 | 100% |
+| 5-20% | 3,801 | x1.00 | 67% |
+| 1-5% | 3,448 | x1.14 | 2% |
+| **0.1-1%** | **2,816** | **x41.2** | 1% |
+| < 0.1% (mask too small; falls back) | 67 | x1.00 | 97% |
+
+It falls back to the whole-frame `p99` where there is no geometry, or where too
+little of the predicted subject lands inside the frame to take a percentile over.
 
 The maths lives in `voyager_flyby.stretch` (numpy only, no DB, Pillow or SPICE),
 shared with `triage.stretch_pipeline` so the stage and the panel claiming to
@@ -801,6 +848,87 @@ stored; export selection stays a query.
 
 The pure maths lives in `voyager_flyby.scale_schedule` (numpy only, no DB,
 Pillow or SPICE), so it unit-tests without fixtures.
+
+
+### Frame-to-frame registration
+
+**Depends on:** `ingest`, `qc`, `spice`, `saturn_centered_scaled`
+**Populates:** `register` (one row per `is_used` image)
+
+SPICE places Saturn within ~30 px absolute and ~11 px frame to frame (`KI-5`).
+The frame-to-frame part is the shake: measured on the turn-15 render, the p90
+step was **68 px on a 205 px Saturn** through the approach — a third of the
+planet's diameter, on the longest stretch of the film. This stage measures that
+residual so the export can take it out.
+
+**It is a correction to a prior, not tracking.** Patches are cut about each
+frame's *own* predicted Saturn position, so the prediction's motion is already
+removed and a perfect prediction would measure (0, 0). That is what lets the
+search be bounded, and it is why no absolute anchor is needed — the previous
+attempt at registration had none, so it chained frame-to-frame shifts, which
+drifts, and used the brightness centroid to drag Saturn back. **There is no
+chaining here and no CoG**, which is just as well: `KI-6` records that the
+intensity-weighted centroid is a poor estimator of Saturn's centre.
+
+**Naive phase correlation does not work** and the measurements are worth keeping,
+because each of them shaped the design (`turns/17/brief.md` §8):
+
+- against whole frames it gives a median residual of 41 px versus SPICE, p90
+  151 px — worse than doing nothing;
+- the dominant trap is **GEOMA's barrel-shaped zero padding**, a 100%-contrast
+  boundary at identical coordinates in every frame. The correlator locks to it
+  and confidently reports zero motion. A Hann window fixes it; cropping does
+  not. (`KI-18`'s reseau grid was the original suspect and is *not* what
+  dominates — smoothing at 9 px, which would suppress a 2–5% grid, changes the
+  answer not at all.)
+- **peak strength is not a confidence measure** — a zero-lock scored 3.88
+  peak-to-next while missing 137 px of real motion. Neither is bidirectional
+  consistency, which is satisfied identically because the reversed correlation
+  surface is the point reflection of the forward one; two pure-noise frames
+  scored 0.0 disagreement. What is used is the plain correlation coefficient
+  between the patches at the claimed shift.
+
+Preprocessing masks what is not scene — the frame's own padding, the
+missing-data regions below the pedestal floor (`KI-25`, `KI-29`), and the
+read-out editing flanks, which are known exactly from `EDIT_MODE_ID` — then
+normalises robustly, so the measurement does not depend on the brightness map.
+Item 5 can change how a frame is *shown* without invalidating this.
+
+**Runs, not one long chain.** Frames are ordered **by camera, then time**: the
+two cameras are interleaved minute by minute, and ordering by time alone made
+8,449 of 14,467 adjacent pairs a camera change, leaving 63% of frames in runs too
+short to register. A pair is comparable only if the camera, the cadence
+(`REGISTER_MAX_GAP_MINUTES`), the roll step and the centring mode all allow it,
+and the correlation agrees. Anything else starts a new run.
+
+**Integrate, then high-pass.** Within a run the pairwise residuals integrate to a
+per-frame error, and a running mean over `REGISTER_SMOOTH_FRAMES` is subtracted.
+The fast component — the jitter — is corrected; the slow component is left with
+SPICE, which is the absolute reference. Drift is impossible by construction
+rather than corrected afterwards. A run whose correction exceeds
+`REGISTER_MAX_APPLIED_PX` on either axis is **refused whole** rather than
+clamped: a clamped value is a number nobody measured, and zeroing single frames
+inside a run would put a step between them and their neighbours.
+
+Current result: **10,645 of 14,468 frames corrected (73.6%)** across 1,956 runs,
+median correction 4.2 px and p99 29 px, with a median agreement of 0.81 at the
+chosen shift. Of the refusals, 17.4% are runs too short to register and ~9% are
+runs that wandered past the bound; both keep their SPICE prediction unmodified,
+which is exactly the previous behaviour, so a refusal never makes a frame worse.
+329 of the corrected frames are inside a degraded-pointing window, where there is
+no prediction to correct and the patch is cut about the frame centre instead.
+
+**The stage is resumable in two phases.** Phase 1 is the per-pair correlation —
+all of the cost — and commits as it goes, so an interrupted run keeps its work.
+Phase 2 integrates and high-passes from the stored pairwise values, so the
+smoothing window can be retuned without re-measuring anything.
+
+**The export applies the correction in its own query** (`center_row +
+COALESCE(register.drow, 0)`), rather than the schedule writing it back. That
+keeps the dependency one-way — `register` reads the schedule, the export reads
+both — where writing it back would make the two stages depend on each other.
+
+The maths lives in `voyager_flyby.register` (numpy only, no DB, Pillow or SPICE).
 
 
 ### Export & compilation
@@ -1169,6 +1297,14 @@ record.
   Two of those tests exist because they caught the metric being wrong: an
   earlier `rowstep` divided by a spread the defect itself inflated, so a worse
   band scored lower.
+- **Registration.** `tests/test_register.py`, synthetic frames. The tests that
+  carry the weight reproduce measured failures rather than assert the happy
+  path: a stationary high-contrast border must not capture the answer, two
+  unrelated frames must be refused, the sign convention is pinned (a sign error
+  there would double the jitter while still looking like a plausible number),
+  and the stage is exercised end to end — including a resumability test that
+  deletes the pickles between two runs, so a second run that re-measured
+  anything would fail to open them.
 - **Pointing check.** `tests/test_pointing_check.py`, synthetic frames. The
   cases that carry the weight are the ones where the guard must **not** fire: a
   disc overlapping the frame edge, the near-closest-approach centre thousands of
@@ -1434,36 +1570,27 @@ as a blurry spot atop the sharp edge." On smooth terrain the interpolation is
 invisible; on a limb or a ring edge it smears. That is the artifact, and it is a
 property of the archive rather than of this pipeline (`KI-18`).
 
-### 4. Frame-to-frame registration, with CoG re-centring
+### 4. Frame-to-frame registration — **shipped in turn 17**
 
-The SPICE stablization is pretty good but not perfect. We've previously had
-better success by using a frame-to-frame cross-correlation which we use to make
-the video look smooth from frame-to-the-next.  And then use the brightness
-center-of-gravity to pull Saturn back to the center of the view.  This needs to
-be (re)done to make the video experience sufficently smooth.
+The residual frame-to-frame pointing error is measured per frame by the
+`register` stage and removed by the export; see *Frame-to-frame registration*
+above for how, and `turns/17/` for why it is built that way.
 
-**Why here.** The jitter is the defect that most spoils watching the video, so it
-goes as early as its dependencies allow — after the degenerate frames were
-identified (item 2, shipped) and after item 3, so the correlator is fed neither
-blank frames nor bright bars to lock onto, but ahead of the brightness work. The
-cost of that choice is accepted deliberately: registration measures off the
-pixels, and items 5 and 6 change what those pixels look like, so registration
-will likely want a second pass once the brightness model is settled.
-Fixing the worse defect sooner is worth one re-run.
+**The item's original description is superseded in two places**, both by the
+user's decision (2026-08-26) and both recorded rather than quietly dropped:
 
-Registration is also **not the whole of the jitter**. A separate cause is already
-confirmed: the C-kernel sometimes returns a *fresh* pointing record — `dt` of a
-second or two, so `KI-7` does not catch it — that is simply wrong, putting
-Saturn thousands of pixels off a frame in which it is plainly centred. Those
-frames render flat, and no amount of frame-to-frame correlation fixes a frame
-with nothing in it to correlate. Detecting a pointing solution that contradicts
-the pixels belongs to this item.
+- *"use the brightness center-of-gravity to pull Saturn back to the center"* —
+  **not done, and not needed.** That existed to correct the drift of a chained
+  solution; with SPICE as an absolute anchor there is no chaining and no drift.
+  `KI-6` is therefore not a blocker, contrary to what this item used to say.
+- *"Detecting a pointing solution that contradicts the pixels belongs to this
+  item"* — **shipped earlier, in turn 14** (`pointing_check`, `KI-16`).
 
-This reverses *Deliberately not implemented* — image-based registration and
-refinement. `KI-6` (CoG diagnostics not comparable across the dataset) has to be
-resolved for the CoG half to work, and `KI-5` sets what "good" means: SPICE
-pointing carries ~30 px absolute and ~11 px frame-to-frame error, and only the
-frame-to-frame part is what registration can remove.
+What it does not do: the ~30 px absolute SEDR error (`KI-5`) is deliberately
+left alone, because registration corrects around the prior rather than replacing
+it. And 26% of frames are refused a correction — runs too short to register, or
+runs that wandered past the bound — which keeps their SPICE prediction
+unmodified.
 
 ### 5. A better brightness map
 

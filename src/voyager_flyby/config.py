@@ -69,6 +69,21 @@ NORMALIZE_PEDESTAL_FLOOR_DN = -40.0
 # than the artifact. Whether such a frame belongs in the film is qc's question.
 NORMALIZE_MIN_ROI_FRACTION = 0.05
 
+# The white point is taken inside Saturn's predicted disc + rings rather than
+# over the whole frame, because a whole-frame percentile only means something
+# while the subject occupies enough of the frame. At the narrow->wide camera cut
+# Saturn drops from 45% of the frame to 0.8% in one step and p99 lands on sky,
+# clipping the planet to flat white (KI-12, turns/15/artifact_catalog.md §8).
+# 20% of is_used frames have the subject under 1% of the frame.
+#
+# 2.27 equatorial radii is the A-ring outer edge. The percentile is calibrated,
+# not chosen: over 78 frames where the ring system already covers 15-85% of the
+# frame, p98 inside the mask reproduces today's whole-frame p99 to a median
+# ratio of 1.00, so healthy frames do not move.
+NORMALIZE_SUBJECT_RADII = 2.27
+NORMALIZE_SUBJECT_PERCENTILE = 98.0
+NORMALIZE_SUBJECT_MIN_PX = 2000
+
 # Pointing-contradiction guard (KI-16)
 #
 # Fires only where the predicted Saturn disc does not touch the frame at all,
@@ -211,3 +226,45 @@ ANNOTATE_COLOR = (100, 180, 255)  # RGB
 ANNOTATE_POS_XY = (10, 10)  # canvas pixels, top-left origin
 ANNOTATE_FONT_NAME = "DejaVuSansMono.ttf"
 ANNOTATE_FONT_SIZE = 14
+
+# Frame-to-frame registration (item 4; KI-5)
+#
+# SPICE places Saturn within ~30 px absolute and ~11 px frame to frame. The
+# frame-to-frame part is the shake: measured on the turn-15 render, a p90 step of
+# 68 px on a 205 px Saturn through the approach. These values bound a *residual*
+# measurement -- patches are cut about each frame's own predicted position, so a
+# perfect prediction would measure (0, 0).
+REGISTER_PATCH_SCALE = 1.0  # patch size as a multiple of the ring-system diameter
+REGISTER_PATCH_MIN_PX = 220  # a small Saturn still needs context to correlate against
+REGISTER_PATCH_MAX_PX = 880  # keep the frame boundary out of the patch where possible
+REGISTER_MIN_VALID_PX = 5000  # below this the patch is mostly missing data
+# Bounded because unbounded search is how the correlator produces its worst
+# answers: a 224 px "shift" where SPICE said 52 px. Where the prior is trusted, a
+# large demanded correction is a detector failure, not a discovery.
+REGISTER_MAX_SEARCH_PX = 60
+REGISTER_MAX_RESIDUAL_PX = 55.0
+# Inside a degraded-pointing window there is no prediction to bound against,
+# so the search must be wide (the user's Q7). Wide search is also how the
+# correlator produces its worst answers, so the consistency gate carries the
+# weight there.
+REGISTER_WIDE_SEARCH_PX = 160
+# The confidence is the correlation coefficient between the two patches at the
+# claimed alignment. Peak strength is not usable (3.88 peak-to-next on a
+# zero-lock that missed 137 px) and neither is bidirectional consistency, which
+# is satisfied identically because the reversed phase-correlation surface is the
+# point reflection of the forward one -- two pure-noise frames scored 0.0.
+REGISTER_MIN_AGREEMENT = 0.35
+# Adjacent frames are 0.02 deg apart in roll at the median, so de-rotating before
+# correlating is unnecessary; the 4.7% of pairs above this simply get refused.
+REGISTER_MAX_ROTATION_DELTA_DEG = 2.0
+# Cadence p90 is 39 min and the maximum is 4,277 min (KI-15). Beyond this the
+# frames are not comparable and a correlation between them means nothing.
+REGISTER_MAX_GAP_MINUTES = 20.0
+# Predicted Saturn smaller than this has too little structure to register on.
+REGISTER_MIN_RADIUS_PX = 12.0
+# Running-mean width for splitting drift (kept with SPICE) from jitter (removed).
+# The correction actually applied, after the drift/jitter split. SPICE carries
+# ~11 px frame to frame and ~30 px absolute, so a run demanding much more than
+# that has wandered rather than discovered something; the whole run is refused.
+REGISTER_MAX_APPLIED_PX = 35.0
+REGISTER_SMOOTH_FRAMES = 31

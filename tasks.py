@@ -70,6 +70,12 @@ def saturn_centered_scaled(c):
     _run_stage("saturn_centered_scaled")
 
 
+@task
+def register(c):
+    """Run frame-to-frame registration (residual pointing correction)."""
+    _run_stage("register")
+
+
 @task(name="run-all")
 def run_all(c):
     """Run every stage in dependency order (ingest through saturn_centered_scaled).
@@ -104,6 +110,7 @@ DERIVED = {
     "cog": "image_cog",
     "spice": "spice_geometry",
     "saturn_centered_scaled": "saturn_centered_scaled",
+    "register": "register",
 }
 
 
@@ -375,6 +382,7 @@ def status(c):
         "cog": used,
         "spice": used,
         "saturn_centered_scaled": used,
+        "register": used,
     }
     print(f"{'stage':<10} {'done':>8} {'pending':>8}")
     for stage, n_input in inputs.items():

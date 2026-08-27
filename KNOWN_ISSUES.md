@@ -23,20 +23,20 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-2 | `horizons_state.time` is TDB stored as UTC | Compromise | Open |
 | KI-3 | `horizons_state` is relative to Saturn barycenter, not body centre | Compromise | Open |
 | KI-4 | OPUS geometry covers only 56% of used images; December 1980 absent entirely | Limitation | Superseded in turn 3 |
-| KI-5 | Reconstructed Voyager pointing carries ~40 px of SEDR error | Limitation | Open |
-| KI-6 | CoG diagnostics are not comparable across the dataset | Limitation | Open |
+| KI-5 | Reconstructed Voyager pointing carries ~40 px of SEDR error | Limitation | Open — frame-to-frame part corrected in turn 17 |
+| KI-6 | CoG diagnostics are not comparable across the dataset | Limitation | Open — no longer blocks item 4 |
 | KI-7 | ~3.3% of images take pointing from a neighbouring observation | Limitation | Mitigated in turns 3, 6 |
 | KI-8 | Position angles are not exactly perpendicular far off the optical axis | Limitation | Open (benign) |
 | KI-9 | Camera transitions pop Saturn's apparent size by 7.5x | Defect | **Fixed in turn 5** |
 | KI-10 | A silent no-op edit shipped a render that did not match its spec | Defect | **Fixed in turn 6** |
 | KI-11 | Second-moment ring-angle estimation is unreliable across most regimes | Limitation | Open (measurement tool) |
-| KI-12 | C3494104 is a valid faint ring frame that normalization destroys | Defect | Open — fix in the normalization turn |
+| KI-12 | C3494104 is a valid faint ring frame that normalization destroys | Defect | Open — small-subject clipping fixed in turn 16 |
 | KI-13 | Passthrough frames interleave with placed ones; the scaled peak never renders | Compromise | **Fixed in turn 11** |
 | KI-14 | The second camera cut trades resolution for framing over 785 frames | Compromise | Open (deliberate) |
 | KI-15 | Excluding the rare filters thins the wide-angle cadence | Compromise | Open (deliberate) |
 | KI-16 | Some C-kernel records are fresh but wrong, putting Saturn thousands of px off-frame | Defect | Open — export half fixed in turn 14 |
 | KI-17 | `saturn_bad_images.json` records a verdict with no reason and no alternative to exclusion | Compromise | **Fixed in turn 11** |
-| KI-18 | GEOMED carries a fixed grid of reseau-removal patches, which smear on sharp edges | Limitation | Open (external) |
+| KI-18 | GEOMED carries a fixed grid of reseau-removal patches, which smear on sharp edges | Limitation | Open (external) — correlator warning corrected in turn 17 |
 | KI-19 | The dwell section plays stills captured outside the window it occupies | Compromise | Open (deliberate) |
 | KI-20 | The enabled dwell stills are a seeded-random sample, not a curated cut | Compromise | Open |
 | KI-21 | The hand review covers 245 of 17,364 products; the rest is unreviewed | Limitation | Open |
@@ -1410,3 +1410,81 @@ to do. Recorded so the option stays open.
 
 **Worth reporting upstream.** Reproducible from the volume's own `_RAW` and
 `_CALIB` products; the PDS Ring-Moon Systems Node would plausibly want to know.
+
+---
+
+## Turn 17 — what registration changed, per issue
+
+Recorded here rather than as a new `KI`, because turn 17 moved four existing
+issues rather than finding a new defect. Build: `turns/17/plan.md`.
+
+### `KI-5` — the frame-to-frame half is now corrected
+
+The ~11 px frame-to-frame component of the SEDR error is measured per frame by
+the `register` stage and removed by the export. **10,645 of 14,468 frames
+(73.6%)** carry a correction, median 4.2 px.
+
+**The ~30 px absolute error is untouched and this issue stays open.**
+Registration deliberately leaves the slow component with SPICE — it corrects
+around the prior rather than replacing it — so the film's overall placement is
+still SEDR's. Only the shake is gone.
+
+### `KI-6` — no longer blocks item 4
+
+`SPEC.md`'s item 4 said `KI-6` "has to be resolved for the CoG half to work".
+There is no CoG half: with SPICE as an absolute anchor there is no chained
+drift for a centroid to correct, so the intensity-weighted centroid — which
+`KI-6` shows is a poor estimator of Saturn's centre — is not used at all. The
+issue remains open as a statement about the `cog` stage's diagnostics; it simply
+is not on this path.
+
+### `KI-7` — partially addressed, still open
+
+`KI-7` says it "closes when an image-based refinement stage can recover pointing
+for the stale frames directly". That stage now exists, and **329 frames inside
+the degraded-pointing windows are corrected** by it: with no prediction to
+correct, the patch is cut about the frame centre and the search is widened.
+
+Not closed. It covers 329 of the 521 frames in those windows, the corrections
+there are smoothed within short runs rather than anchored to anything absolute,
+and none of it has been judged on screen yet.
+
+### `KI-18` — the correlator warning was wrong, and is corrected
+
+`KI-18` warns that "frame-to-frame cross-correlation (future-work item 4) has a
+stationary signal to lock onto ... a correlator that is not high-passed above
+~100 px will find it". That was written from the reseau grid's properties, not
+from a correlation, and **measurement does not support it**.
+
+The zero-shift lock is real — on one measured pair the strongest peak sat at
+exactly (0, 0) with twice the strength of the true shift — but the cause is
+**GEOMA's barrel-shaped zero padding at the frame boundary**, a 100%-contrast
+edge at identical coordinates in every frame. Tested one fix at a time:
+
+| preprocessing | reported shift |
+|---|---|
+| raw, mean removed | **(0, 0)** — wrong |
+| + crop 120 px border | **(0, 0)** — still wrong |
+| + Hann window | (+20, +36) — correct |
+| + Hann window + 9 px smoothing | (+20, +36) — no further change |
+
+Smoothing at 9 px would suppress a 2–5% grid at 100 px pitch and changes nothing,
+so the grid is not what dominates. The reseau residue may still matter for
+sub-pixel accuracy; it is not what makes a correlator report no motion.
+
+`register.prepare` windows rather than high-passes, and
+`test_a_stationary_frame_boundary_does_not_capture_the_answer` is the regression.
+
+### A process failure worth recording
+
+The stage originally held every result in memory and wrote at the end, so it was
+not resumable — against the architecture's own rule that every stage is. Three
+runs were killed part-way and the first two lost everything, about ten minutes
+each. It is now two phases: the per-pair correlation commits as it goes, and the
+integrate-and-high-pass step re-derives from stored values.
+
+Two edits also went in by scripted string replacement **without** the
+`assert old in s` that `AGENTS.md` requires after `KI-10`. One of them silently
+did nothing — a schema block that had been reformatted since — and surfaced only
+when a test failed on a missing column. The rule exists because of turn 6 and it
+was still worth following.

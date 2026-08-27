@@ -45,7 +45,9 @@ def border_roi(image: np.ndarray, margin: int) -> np.ndarray:
 
 class NormalizeStage(Stage):
     name = "normalize"
-    depends_on = ("ingest", "qc")
+    # `spice` because the white point is now taken inside Saturn's predicted
+    # disc + rings; see `stretch.upper_threshold`.
+    depends_on = ("ingest", "qc", "spice")
 
     def __init__(self, images_dir: Path | None = None):
         self.images_dir = Path(images_dir) if images_dir else config.IMAGES_DIR
@@ -55,14 +57,41 @@ class NormalizeStage(Stage):
         conn.commit()
 
         done = db.done_ids(conn, self.name)
-        rows = conn.execute("SELECT product_id FROM image_metadata WHERE is_used = 1").fetchall()
-        pending = [r["product_id"] for r in rows if r["product_id"] not in done]
+        # The geometry join is optional so the stage still runs against a
+        # database where `spice` has not been built: without it every frame just
+        # falls back to a whole-frame white point, which is the pre-turn-16
+        # behaviour rather than an error.
+        tables = {
+            r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        if "spice_geometry" in tables:
+            rows = conn.execute(
+                """
+                SELECT m.product_id, s.saturn_row, s.saturn_col, s.saturn_eq_radius_px
+                FROM image_metadata m
+                LEFT JOIN spice_geometry s USING (product_id)
+                WHERE m.is_used = 1
+                """
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT product_id, NULL AS saturn_row, NULL AS saturn_col, "
+                "NULL AS saturn_eq_radius_px FROM image_metadata WHERE is_used = 1"
+            ).fetchall()
+        pending = [r for r in rows if r["product_id"] not in done]
         print(f"[normalize] {len(pending)} pending of {len(rows)} used images")
 
-        for i, product_id in enumerate(pending):
+        no_geometry = 0
+        for i, row in enumerate(pending):
+            product_id = row["product_id"]
             with open(pickle_path(self.images_dir, product_id), "rb") as f:
                 image = pickle.load(f)
             p01, p99 = stretch.percentile_thresholds(image)
+            if row["saturn_eq_radius_px"] is None:
+                no_geometry += 1
+            p99 = stretch.upper_threshold(
+                image, p99, row["saturn_row"], row["saturn_col"], row["saturn_eq_radius_px"]
+            )
             conn.execute(
                 "INSERT OR REPLACE INTO histogram_norm (product_id, p01, p99) VALUES (?, ?, ?)",
                 (product_id, float(p01), float(p99)),
@@ -71,3 +100,5 @@ class NormalizeStage(Stage):
             if (i + 1) % COMMIT_EVERY == 0:
                 conn.commit()
         conn.commit()
+        if no_geometry:
+            print(f"[normalize] {no_geometry} image(s) had no geometry; whole-frame white point")

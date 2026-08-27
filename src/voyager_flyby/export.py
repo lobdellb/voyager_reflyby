@@ -510,15 +510,18 @@ def select_frames(
         columns += ["saturn_col", "saturn_row", "has_pointing"]
     if "saturn_centered_scaled" in tables:
         joins += " LEFT JOIN saturn_centered_scaled USING (product_id)"
-        columns += [
-            "zoom",
-            "paste_row",
-            "paste_col",
-            "center_row",
-            "center_col",
-            "centering",
-            "rotation_deg",
-        ]
+        centre = ["center_row", "center_col"]
+        if "register" in tables:
+            # The registration correction is added here rather than written back
+            # into saturn_centered_scaled, which keeps the dependency one-way:
+            # register reads the schedule, the export reads both. Writing it back
+            # would make the two stages depend on each other.
+            joins += " LEFT JOIN register USING (product_id)"
+            centre = [
+                "center_row + COALESCE(register.drow, 0.0) AS center_row",
+                "center_col + COALESCE(register.dcol, 0.0) AS center_col",
+            ]
+        columns += ["zoom", "paste_row", "paste_col", *centre, "centering", "rotation_deg"]
     rows = conn.execute(
         f"""
         SELECT {", ".join(columns)}
