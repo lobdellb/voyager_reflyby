@@ -1,25 +1,28 @@
-"""Frame-to-frame registration: the residual pointing error, per image.
+"""Frame-to-frame registration: chain each frame onto the one before it.
 
-Measures what SPICE got wrong frame to frame and stores a correction to Saturn's
-predicted position. The export adds it when it selects the centre point, so
-nothing downstream needs a branch -- the same property that let turn 14 add a
-centring mode without touching the renderer.
+Each frame is aligned to its predecessor by correlation, so consecutive frames
+match **by construction** -- which is where smoothness comes from, and it holds
+even when an individual correlation is mediocre, because a wrong-but-consistent
+alignment still looks smooth. It only drifts. The drift is then bled off by
+pulling Saturn's brightness centre of gravity gently back toward the centre of
+frame, with a configurable half-life.
 
-Three structural choices, each answering a measured failure
-(`turns/17/brief.md` §8, `voyager_flyby.register`):
+SPICE seeds the chain and gives each search a starting point. It does not define
+each frame's position, because it cannot: measured over 120 consecutive
+narrow-angle pairs its own frame-to-frame disagreement runs to a p90 of 40 px
+and a max of 81, on a Saturn 205 px across (`KI-5`'s "~11 px" is the median).
 
-* **Residual, not absolute.** Patches are cut about each frame's own predicted
-  Saturn position, so a perfect prediction measures (0, 0) and the search can be
-  bounded.
-* **Runs, not one long chain.** A pair is only comparable if the camera, the
-  cadence, the roll and the centring mode all allow it; a break starts a new
-  run. Errors cannot propagate across a break.
-* **Integrate, then high-pass.** Within a run the pairwise residuals integrate
-  to a per-frame error, and a running mean is subtracted from it. The fast part
-  (jitter) is corrected; the slow part (drift) stays with SPICE, which is the
-  absolute reference. Chaining alone drifts without bound -- that is what the
-  previous attempt did, and why it needed the brightness centroid to pull Saturn
-  back (`KI-6`, dropped here).
+Three things distinguish this from the turn-17 attempt, which measured a
+residual against SPICE and high-passed it within short runs
+(`turns/18/brief.md` §5):
+
+* **it never resets.** Turn 17 restarted the alignment at every uncomparable
+  pair -- 4,546 of them, giving runs of median length 3 -- so the jitter was
+  relocated to run boundaries rather than removed. Here a failed correlation
+  *holds* the offset and the drag keeps working;
+* **it measures at output scale**, so the correction is in canvas pixels and the
+  7.5x camera change is not a break;
+* **the patch follows the chain**, not the prediction.
 """
 
 import datetime as dt
@@ -35,26 +38,24 @@ from voyager_flyby.stages.ingest import pickle_path
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS register (
-  product_id     TEXT PRIMARY KEY,
-  pair_drow      REAL,
-  pair_dcol      REAL,
-  pair_ok        INTEGER,
-  pair_reason    TEXT,
-  peak           REAL,
-  agreement      REAL,
-  gap_minutes    REAL,
-  drow           REAL,
-  dcol           REAL,
-  raw_drow       REAL,
-  raw_dcol       REAL,
-  run_id         INTEGER,
-  status         TEXT
+  product_id   TEXT PRIMARY KEY,
+  drow         REAL,
+  dcol         REAL,
+  canvas_drow  REAL,
+  canvas_dcol  REAL,
+  shift_drow   REAL,
+  shift_dcol   REAL,
+  agreement    REAL,
+  zoom_used    REAL,
+  chain_id     INTEGER,
+  blind_frames INTEGER,
+  status       TEXT
 )
 """
 
 COLUMNS = (
-    "product_id, pair_drow, pair_dcol, pair_ok, pair_reason, peak, agreement, "
-    "gap_minutes, drow, dcol, raw_drow, raw_dcol, run_id, status"
+    "product_id, drow, dcol, canvas_drow, canvas_dcol, shift_drow, shift_dcol, "
+    "agreement, zoom_used, chain_id, blind_frames, status"
 )
 
 COMMIT_EVERY = 200
@@ -66,41 +67,22 @@ def _gap_minutes(a, b) -> float:
     return abs((t1 - t0).total_seconds()) / 60.0
 
 
-def pair_breaks(a: sqlite3.Row, b: sqlite3.Row) -> str | None:
-    """Why these two frames cannot be compared, or None if they can.
+def chain_breaks(a, b) -> str | None:
+    """Whether the chain must restart between these two frames.
 
-    Every one of these is a case where a correlation would return a number that
-    does not mean what it looks like.
+    Exactly one thing breaks it: the dwell window, where the video is cut
+    anyway, so a discontinuity is invisible -- and which conveniently keeps the
+    closest-approach frames, where Saturn overflows the frame and the centre of
+    gravity stops meaning anything, out of the drag.
+
+    A camera change deliberately does **not** break it: after resampling to
+    output scale the two cameras are directly comparable.
     """
-    if a["instrument_name"] != b["instrument_name"]:
-        return "camera change"
-    if a["centering"] != b["centering"]:
-        return "centring change"
-    if a["centering"] == "contradicted" or b["centering"] == "contradicted":
-        return "contradicted pointing"
-    gap = _gap_minutes(a["image_time"], b["image_time"])
-    if gap > config.REGISTER_MAX_GAP_MINUTES:
-        return f"gap {gap:.0f} min"
-    for r in (a, b):
-        if (
-            r["saturn_eq_radius_px"] is None
-            or r["saturn_eq_radius_px"] < config.REGISTER_MIN_RADIUS_PX
-        ):
-            return "saturn too small"
-    if a["pole_pos_angle_deg"] is not None and b["pole_pos_angle_deg"] is not None:
-        d = abs((b["pole_pos_angle_deg"] - a["pole_pos_angle_deg"] + 180.0) % 360.0 - 180.0)
-        if d > config.REGISTER_MAX_ROTATION_DELTA_DEG:
-            return f"roll step {d:.1f} deg"
+    ta = dt.datetime.fromisoformat(str(a["image_time"]))
+    tb = dt.datetime.fromisoformat(str(b["image_time"]))
+    if ta < config.DWELL_WINDOW_START <= tb or ta < config.DWELL_WINDOW_END <= tb:
+        return "dwell window"
     return None
-
-
-def patch_centre(row: sqlite3.Row) -> tuple[float, float]:
-    """Where to cut the patch: the predicted position, or the frame centre where
-    the prediction is refused (a degraded-pointing window)."""
-    if row["centering"] == "saturn":
-        return row["saturn_row"], row["saturn_col"]
-    half = (config.EXPORT_SOURCE_SIZE - 1) / 2.0
-    return half, half
 
 
 class RegisterStage(Stage):
@@ -110,54 +92,78 @@ class RegisterStage(Stage):
     def __init__(self, images_dir: Path | None = None):
         self.images_dir = Path(images_dir) if images_dir else config.IMAGES_DIR
 
+    def frames(self, conn: sqlite3.Connection) -> list[dict]:
+        """The sequence the export will actually render, in order.
+
+        Taken from `export.select_frames` rather than rebuilt, so the chain runs
+        over exactly the frames that end up on screen -- the camera-by-date rule,
+        the filter exclusions and the dwell cut all apply -- and cannot drift out
+        of step with the film.
+        """
+        from voyager_flyby import export
+
+        cog = {
+            r["product_id"]: (r["cog_row"], r["cog_col"])
+            for r in conn.execute("SELECT product_id, cog_row, cog_col FROM image_cog")
+        }
+        # The *raw* centre, read straight from the schedule. It must NOT come
+        # from `export.select_frames`, whose query is
+        #     center_row + COALESCE(register.drow, 0.0)
+        # -- so once this table has rows the stage would read back its own
+        # output and add the offset on top of itself. `select_frames` is used
+        # only for *which* frames and in *what order*.
+        raw = {
+            r["product_id"]: (r["center_row"], r["center_col"])
+            for r in conn.execute(
+                "SELECT product_id, center_row, center_col FROM saturn_centered_scaled"
+            )
+        }
+        out = []
+        for r in export.select_frames(conn):
+            d = dict(r)
+            d["center_row"], d["center_col"] = raw.get(
+                r["product_id"], (r["center_row"], r["center_col"])
+            )
+            d["cog_row"], d["cog_col"] = cog.get(r["product_id"], (None, None))
+            out.append(d)
+        return out
+
     def run(self, conn: sqlite3.Connection) -> None:
         conn.execute(SCHEMA)
         db.assert_schema(conn, "register", COLUMNS)
         conn.commit()
 
-        # Ordered by camera first, then time. The two cameras are interleaved
-        # minute by minute -- ordering by time alone made 8,449 of 14,467
-        # adjacent pairs a camera change, which is not a comparable pair, and
-        # left 63% of frames in runs too short to register.
-        rows = conn.execute(
-            """
-            SELECT m.product_id, m.image_time, m.instrument_name,
-                   s.saturn_row, s.saturn_col, s.saturn_eq_radius_px, s.pole_pos_angle_deg,
-                   c.centering
-            FROM image_metadata m
-            LEFT JOIN spice_geometry s USING (product_id)
-            LEFT JOIN saturn_centered_scaled c USING (product_id)
-            WHERE m.is_used = 1
-            ORDER BY m.instrument_name, m.image_time, m.product_id
-            """
-        ).fetchall()
-        self._measure_pairs(conn, rows)
-        self._resolve_runs(conn, rows)
-        print(summary(conn))
+        rows = self.frames(conn)
+        done = {
+            r["product_id"]: r
+            for r in conn.execute("SELECT * FROM register WHERE status IS NOT NULL")
+        }
+        print(f"[register] {len(rows)} rendered frames; {len(done)} already chained")
 
-    def _measure_pairs(self, conn: sqlite3.Connection, rows: list[sqlite3.Row]) -> None:
-        """Phase 1: the per-pair correlation, which is all of the cost.
+        start = 0
+        while start < len(rows) and rows[start]["product_id"] in done:
+            start += 1
+        if start >= len(rows):
+            print("[register] nothing to do")
+            print(summary(conn))
+            return
 
-        Written and committed as it goes, and skipped for pairs already done, so
-        the stage is resumable like every other one. It was not, originally --
-        everything was held in memory and written at the end, so a run killed
-        part-way lost the lot. Ten minutes of sweep, twice.
-        """
-        done = db.done_ids(conn, self.name)
-        pending = [i for i in range(1, len(rows)) if rows[i]["product_id"] not in done]
-        print(f"[register] {len(rows)} is_used images; {len(pending)} pair(s) to measure")
-        if rows and rows[0]["product_id"] not in done:
-            conn.execute(
-                "INSERT OR IGNORE INTO register (product_id, pair_ok, pair_reason) "
-                "VALUES (?, 0, 'first frame')",
-                (rows[0]["product_id"],),
-            )
-            db.mark_done(conn, self.name, rows[0]["product_id"])
+        # Resume from the last committed frame's chain state, not from the top.
+        state = None
+        if start > 0:
+            prev = done[rows[start - 1]["product_id"]]
+            state = {
+                "offset": np.array([prev["canvas_drow"], prev["canvas_dcol"]], dtype=float),
+                "chain_id": prev["chain_id"],
+                "blind": prev["blind_frames"],
+                "prev": rows[start - 1],
+            }
+            print(f"[register] resuming at frame {start} in chain {prev['chain_id']}")
 
+        alpha = register.drag_alpha(config.REGISTER_DRAG_HALFLIFE_S, config.EXPORT_FRAMERATE)
         cache: dict[str, np.ndarray] = {}
 
         def image(pid):
-            """Keep the last two frames: every frame is used by two pairs."""
             if pid not in cache:
                 with open(pickle_path(self.images_dir, pid), "rb") as f:
                     cache[pid] = pickle.load(f)
@@ -165,118 +171,95 @@ class RegisterStage(Stage):
                     cache.pop(next(iter(cache)))
             return cache[pid]
 
-        for n, i in enumerate(pending):
-            a, b = rows[i - 1], rows[i]
-            why = pair_breaks(a, b)
-            drow = dcol = peak = agree = None
-            gap = _gap_minutes(a["image_time"], b["image_time"])
-            if why is None:
-                res = register.measure_pair(
-                    image(a["product_id"]),
-                    image(b["product_id"]),
-                    patch_centre(a),
-                    patch_centre(b),
-                    b["saturn_eq_radius_px"],
-                    max_shift=(
-                        config.REGISTER_MAX_SEARCH_PX
-                        if a["centering"] == "saturn"
-                        else config.REGISTER_WIDE_SEARCH_PX
-                    ),
-                )
-                drow, dcol, peak, agree = res.drow, res.dcol, res.peak, res.agreement
-                why = None if res.ok else res.reason
-            conn.execute(
-                "INSERT OR REPLACE INTO register (product_id, pair_drow, pair_dcol, pair_ok, "
-                "pair_reason, peak, agreement, gap_minutes) VALUES (?,?,?,?,?,?,?,?)",
-                (b["product_id"], drow, dcol, 1 if why is None else 0, why, peak, agree, gap),
-            )
-            db.mark_done(conn, self.name, b["product_id"])
-            if (n + 1) % COMMIT_EVERY == 0:
-                conn.commit()
-                print(f"[register]   {n + 1}/{len(pending)}", flush=True)
-        conn.commit()
+        counts: dict[str, int] = {}
+        chain_id = 0 if state is None else state["chain_id"]
 
-    def _resolve_runs(self, conn: sqlite3.Connection, rows: list[sqlite3.Row]) -> None:
-        """Phase 2: integrate each run, high-pass it, and write the correction.
+        for i in range(start, len(rows)):
+            row = rows[i]
+            zoom = row["zoom"] or 1.0
+            centre = np.array([row["center_row"], row["center_col"]], dtype=float)
+            shift_r = shift_c = agree = None
 
-        Cheap and re-derivable, so it runs every time from the stored pairwise
-        measurements. That means the smoothing window can be retuned without
-        re-measuring anything.
-        """
-        pairs = {
-            r["product_id"]: r
-            for r in conn.execute(
-                "SELECT product_id, pair_drow, pair_dcol, pair_ok, pair_reason FROM register"
-            )
-        }
-        refusals: dict[str, int] = {}
-        run_id = 0
-        applied = 0
-        members: list[sqlite3.Row] = []
-        shifts: list[tuple[float, float]] = []
-
-        def close():
-            nonlocal run_id, applied
-            if len(members) < 2:
-                for m in members:
-                    conn.execute(
-                        "UPDATE register SET drow=0, dcol=0, status='run too short' "
-                        "WHERE product_id=?",
-                        (m["product_id"],),
-                    )
-                return
-            e = np.zeros((len(members), 2))
-            for i, (dr, dc) in enumerate(shifts):
-                e[i + 1] = e[i] - np.array((dr, dc))
-            corr = np.column_stack(
-                [
-                    register.smooth_correction(e[:, 0], config.REGISTER_SMOOTH_FRAMES),
-                    register.smooth_correction(e[:, 1], config.REGISTER_SMOOTH_FRAMES),
-                ]
-            )
-            # A correction far larger than the error being corrected is the run
-            # having wandered, not a discovery: SPICE carries ~11 px frame to
-            # frame and ~30 px absolute. Refuse the whole run rather than clamp
-            # -- a clamped value is a number nobody measured, and zeroing single
-            # frames inside a run would put a step between them and their
-            # neighbours.
-            worst = float(np.abs(corr).max()) if corr.size else 0.0
-            if worst > config.REGISTER_MAX_APPLIED_PX:
-                for m in members:
-                    conn.execute(
-                        "UPDATE register SET drow=0, dcol=0, status=? WHERE product_id=?",
-                        (f"run excursion {worst:.0f}px", m["product_id"]),
-                    )
-                return
-            for m, (dr, dc), (rr, rc) in zip(members, corr, e, strict=True):
-                conn.execute(
-                    "UPDATE register SET drow=?, dcol=?, raw_drow=?, raw_dcol=?, run_id=?, "
-                    "status='applied' WHERE product_id=?",
-                    (float(dr), float(dc), float(rr), float(rc), run_id, m["product_id"]),
-                )
-            applied += len(members)
-            run_id += 1
-
-        for i, row in enumerate(rows):
-            p = pairs.get(row["product_id"])
-            joins = i > 0 and p is not None and p["pair_ok"]
-            if joins:
-                members.append(row)
-                shifts.append((p["pair_drow"], p["pair_dcol"]))
+            seed = state is None or chain_breaks(state["prev"], row) is not None
+            if seed:
+                offset = np.zeros(2)
+                chain_id += 1
+                blind = 0
+                status = "seeded"
             else:
-                if p is not None and p["pair_reason"]:
-                    refusals[p["pair_reason"]] = refusals.get(p["pair_reason"], 0) + 1
-                close()
-                members, shifts = [row], []
-        close()
+                prev = state["prev"]
+                prev_zoom = prev["zoom"] or 1.0
+                res = None
+                if _gap_minutes(prev["image_time"], row["image_time"]) <= (
+                    config.REGISTER_MAX_GAP_MINUTES
+                ):
+                    prev_centre = np.array(
+                        [prev["center_row"], prev["center_col"]], dtype=float
+                    ) + state["offset"] / max(prev_zoom, 1e-6)
+                    res = register.measure_chain_step(
+                        image(prev["product_id"]),
+                        image(row["product_id"]),
+                        prev_zoom,
+                        zoom,
+                        (prev_centre[0], prev_centre[1]),
+                        (
+                            centre[0] + state["offset"][0] / max(zoom, 1e-6),
+                            centre[1] + state["offset"][1] / max(zoom, 1e-6),
+                        ),
+                    )
+                agree = res.agreement if res is not None else None
+                if res is not None and res.ok:
+                    # The chain: this frame's offset is the previous one's, plus
+                    # however far its content sits from the previous frame's.
+                    shift_r, shift_c = res.drow, res.dcol
+                    offset = state["offset"] - np.array([res.drow, res.dcol])
+                    blind = 0
+                    status = "chained"
+                else:
+                    blind = state["blind"] + 1
+                    offset = state["offset"].copy()
+                    status = "held"
+                    if blind > config.REGISTER_MAX_BLIND_FRAMES:
+                        offset = np.zeros(2)
+                        chain_id += 1
+                        blind = 0
+                        status = "reseeded"
+
+            # The drag: pull the centre point toward the brightness centre of
+            # gravity, slowly. It runs on every frame including held ones, which
+            # is what makes holding safe -- a held offset is still being pulled,
+            # so it cannot run away.
+            if row["cog_row"] is not None:
+                target = (np.array([row["cog_row"], row["cog_col"]], dtype=float) - centre) * zoom
+                offset = offset + alpha * (target - offset)
+
+            counts[status] = counts.get(status, 0) + 1
+            conn.execute(
+                f"INSERT OR REPLACE INTO register ({COLUMNS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    row["product_id"],
+                    float(offset[0] / max(zoom, 1e-6)),
+                    float(offset[1] / max(zoom, 1e-6)),
+                    float(offset[0]),
+                    float(offset[1]),
+                    shift_r,
+                    shift_c,
+                    agree,
+                    zoom,
+                    chain_id,
+                    blind,
+                    status,
+                ),
+            )
+            state = {"offset": offset, "chain_id": chain_id, "blind": blind, "prev": row}
+            if (i + 1) % COMMIT_EVERY == 0:
+                conn.commit()
+                print(f"[register]   {i + 1}/{len(rows)}", flush=True)
         conn.commit()
 
-        print(
-            f"[register] {applied} of {len(rows)} frames corrected "
-            f"({100 * applied / max(len(rows), 1):.1f}%), {run_id} run(s)"
-        )
-        for why, n in sorted(refusals.items(), key=lambda kv: -kv[1])[:8]:
-            print(f"[register]   break: {why}: {n}")
+        for k, v in sorted(counts.items(), key=lambda kv: -kv[1]):
+            print(f"[register]   {k}: {v}")
+        print(summary(conn))
 
 
 def summary(conn: sqlite3.Connection) -> str:
@@ -284,12 +267,12 @@ def summary(conn: sqlite3.Connection) -> str:
     if "register" not in tables:
         return "[register] table does not exist yet"
     r = conn.execute(
-        "SELECT COUNT(*), AVG(ABS(drow)), AVG(ABS(dcol)), MAX(ABS(drow)), MAX(ABS(dcol)) "
-        "FROM register WHERE status = 'applied'"
+        "SELECT COUNT(*), AVG(ABS(canvas_drow)), AVG(ABS(canvas_dcol)), "
+        "MAX(ABS(canvas_drow)), MAX(ABS(canvas_dcol)), COUNT(DISTINCT chain_id) FROM register"
     ).fetchone()
     if not r[0]:
-        return "[register] no corrections applied"
+        return "[register] no rows"
     return (
-        f"[register] applied to {r[0]} frame(s); mean |correction| "
-        f"({r[1]:.2f}, {r[2]:.2f}) px, max ({r[3]:.1f}, {r[4]:.1f}) px"
+        f"[register] {r[0]} frame(s) in {r[5]} chain(s); mean |offset| "
+        f"({r[1]:.1f}, {r[2]:.1f}) canvas px, max ({r[3]:.0f}, {r[4]:.0f})"
     )

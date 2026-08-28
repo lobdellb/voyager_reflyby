@@ -7,10 +7,12 @@ naive phase correlation (`turns/17/brief.md` §8): the frame boundary capturing
 the answer, and peak strength lying about confidence.
 """
 
+import datetime as dt
+
 import numpy as np
 import pytest
 
-from voyager_flyby import config, register
+from voyager_flyby import register
 
 SIZE = 400
 
@@ -118,36 +120,6 @@ def test_missing_data_bands_do_not_move_the_answer():
 # --------------------------------------------------------------------------
 
 
-def test_a_consistent_pair_is_accepted_and_reports_its_shift():
-    res = register.measure_pair(_scene(), _scene((8, -5)), (200.0, 200.0), (200.0, 200.0), 60.0)
-    assert res.ok
-    assert (-res.drow, -res.dcol) == pytest.approx((8, -5), abs=1.0)
-    assert res.agreement > config.REGISTER_MIN_AGREEMENT
-
-
-def test_two_unrelated_frames_are_refused():
-    """The gate is agreement at the claimed shift, and it has to be that.
-
-    Peak strength lies -- 3.88 peak-to-next on a zero-lock that missed 137 px.
-    Bidirectional consistency is worse than useless: the reversed phase
-    correlation surface is the exact point reflection of the forward one, so the
-    peaks always negate. These two pure-noise frames passed that check with a
-    disagreement of exactly 0.0 before it was replaced.
-    """
-    rng = np.random.default_rng(9)
-    a = rng.normal(0, 1, (SIZE, SIZE)).astype(np.float32)
-    b = rng.normal(0, 1, (SIZE, SIZE)).astype(np.float32)
-    res = register.measure_pair(a, b, (200.0, 200.0), (200.0, 200.0), 60.0)
-    assert not res.ok
-    assert res.agreement < config.REGISTER_MIN_AGREEMENT
-
-
-def test_an_empty_patch_is_refused_rather_than_returning_zero():
-    blank = np.full((SIZE, SIZE), -500.0, dtype=np.float32)  # all below the pedestal floor
-    res = register.measure_pair(blank, _scene(), (200.0, 200.0), (200.0, 200.0), 60.0)
-    assert not res.ok and res.reason == "no usable pixels"
-
-
 def test_agreement_separates_a_real_match_from_an_accidental_peak():
     a, b = _scene(), _scene((6, -3))
     pa, pb = _prep(a), _prep(b)
@@ -167,18 +139,8 @@ def test_agreement_separates_a_real_match_from_an_accidental_peak():
     assert good > 0.5 and wrong < good
 
 
-def test_a_shift_beyond_the_bound_is_refused():
-    """Where the prior is trusted, a large demanded correction is a detector
-    failure rather than a discovery."""
-    big = int(config.REGISTER_MAX_RESIDUAL_PX) + 25
-    res = register.measure_pair(
-        _scene(), _scene((big, 0)), (200.0, 200.0), (200.0, 200.0), 60.0, max_shift=big + 20
-    )
-    assert not res.ok
-
-
 # --------------------------------------------------------------------------
-# patch extraction and the drift split
+# patch extraction
 # --------------------------------------------------------------------------
 
 
@@ -188,42 +150,6 @@ def test_extract_patch_marks_everything_outside_the_frame_invalid():
     assert patch.shape == (200, 200)
     assert not valid.all() and valid.any()
     assert valid.sum() == 110 * 110  # the part that overlaps the frame
-
-
-def test_patch_size_tracks_saturn_and_stays_within_its_bounds():
-    small = register.patch_size_for(5.0)
-    big = register.patch_size_for(5000.0)
-    assert small == config.REGISTER_PATCH_MIN_PX
-    assert big == config.REGISTER_PATCH_MAX_PX
-    assert small < register.patch_size_for(120.0) < big
-
-
-def test_smoothing_removes_drift_and_keeps_jitter():
-    """The property that makes integration safe: a ramp is drift, not jitter.
-
-    Chaining alone accumulates without bound -- the failure the previous attempt
-    fought with the brightness centroid. Subtracting a running mean leaves the
-    slow component with SPICE.
-    """
-    n = 300
-    drift = np.linspace(0, 60, n)
-    jitter = np.zeros(n)
-    jitter[::2] = 3.0
-    out = register.smooth_correction(drift + jitter, config.REGISTER_SMOOTH_FRAMES)
-
-    assert abs(out.mean()) < 1.0, "the ramp should be gone"
-    assert out.std() == pytest.approx(jitter.std(), abs=0.6), "the jitter should survive"
-
-
-def test_smoothing_is_a_no_op_for_a_degenerate_window():
-    v = np.array([1.0, 2.0, 3.0])
-    assert np.array_equal(register.smooth_correction(v, 1), v)
-    assert register.smooth_correction(np.array([]), 9).size == 0
-
-
-# --------------------------------------------------------------------------
-# the stage itself
-# --------------------------------------------------------------------------
 
 
 def test_the_stage_runs_end_to_end(tmp_path):
@@ -239,16 +165,21 @@ def test_the_stage_runs_end_to_end(tmp_path):
     import sqlite3
 
     from voyager_flyby import db
+    from voyager_flyby.stages.cog import SCHEMA as COG_SCHEMA
     from voyager_flyby.stages.ingest import SCHEMA as METADATA_SCHEMA
     from voyager_flyby.stages.ingest import pickle_path
+    from voyager_flyby.stages.normalize import SCHEMA as NORM_SCHEMA
     from voyager_flyby.stages.register import RegisterStage
     from voyager_flyby.stages.saturn_centered_scaled import SCHEMA as SCALED_SCHEMA
     from voyager_flyby.stages.spice import SCHEMA_GEOMETRY as SPICE_SCHEMA
 
-    conn = sqlite3.connect(":memory:")
+    # PARSE_DECLTYPES so TIMESTAMP columns come back as datetimes, as
+    # `db.connect` does -- `export.select_frames` compares them to the dwell
+    # window and a string would raise.
+    conn = sqlite3.connect(":memory:", detect_types=sqlite3.PARSE_DECLTYPES)
     conn.row_factory = sqlite3.Row
     db.ensure_pipeline_state(conn)
-    for schema in (METADATA_SCHEMA, SPICE_SCHEMA, SCALED_SCHEMA):
+    for schema in (METADATA_SCHEMA, SPICE_SCHEMA, SCALED_SCHEMA, COG_SCHEMA, NORM_SCHEMA):
         conn.executescript(schema)
 
     images = tmp_path / "images"
@@ -261,8 +192,8 @@ def test_the_stage_runs_end_to_end(tmp_path):
             pickle.dump(big, f, protocol=5)
         conn.execute(
             "INSERT INTO image_metadata (product_id, image_time, instrument_name, is_used) "
-            "VALUES (?, ?, 'NARROW ANGLE', 1)",
-            (pid, f"1980-09-01 00:0{i}:00+00:00"),
+            "VALUES (?, ?, 'IMAGING SCIENCE SUBSYSTEM - NARROW ANGLE', 1)",
+            (pid, dt.datetime(1980, 9, 1, 0, i, tzinfo=dt.UTC)),
         )
         conn.execute(
             "INSERT INTO spice_geometry (product_id, has_pointing, saturn_row, saturn_col, "
@@ -270,8 +201,13 @@ def test_the_stage_runs_end_to_end(tmp_path):
             (pid,),
         )
         conn.execute(
-            "INSERT INTO saturn_centered_scaled (product_id, regime, centering) "
-            "VALUES (?, 'A', 'saturn')",
+            "INSERT INTO saturn_centered_scaled (product_id, regime, centering, zoom, "
+            "center_row, center_col) VALUES (?, 'A', 'saturn', 1.0, 500.0, 500.0)",
+            (pid,),
+        )
+        conn.execute("INSERT INTO histogram_norm VALUES (?, 0.0, 100.0)", (pid,))
+        conn.execute(
+            "INSERT INTO image_cog (product_id, cog_row, cog_col) VALUES (?, 500.0, 500.0)",
             (pid,),
         )
     conn.commit()
@@ -280,7 +216,9 @@ def test_the_stage_runs_end_to_end(tmp_path):
 
     rows = {r["product_id"]: r for r in conn.execute("SELECT * FROM register")}
     assert len(rows) == 3
-    assert any(r["status"] == "applied" for r in rows.values())
+    assert sum(r["status"] == "chained" for r in rows.values()) == 2
+    assert sum(r["status"] == "seeded" for r in rows.values()) == 1
+    assert len({r["chain_id"] for r in rows.values()}) == 1, "one unbroken chain"
     for r in rows.values():
         assert r["drow"] is not None and r["dcol"] is not None
 
@@ -334,16 +272,21 @@ def test_the_stage_is_resumable(tmp_path):
     import sqlite3
 
     from voyager_flyby import db
+    from voyager_flyby.stages.cog import SCHEMA as COG_SCHEMA
     from voyager_flyby.stages.ingest import SCHEMA as METADATA_SCHEMA
     from voyager_flyby.stages.ingest import pickle_path
+    from voyager_flyby.stages.normalize import SCHEMA as NORM_SCHEMA
     from voyager_flyby.stages.register import RegisterStage
     from voyager_flyby.stages.saturn_centered_scaled import SCHEMA as SCALED_SCHEMA
     from voyager_flyby.stages.spice import SCHEMA_GEOMETRY as SPICE_SCHEMA
 
-    conn = sqlite3.connect(":memory:")
+    # PARSE_DECLTYPES so TIMESTAMP columns come back as datetimes, as
+    # `db.connect` does -- `export.select_frames` compares them to the dwell
+    # window and a string would raise.
+    conn = sqlite3.connect(":memory:", detect_types=sqlite3.PARSE_DECLTYPES)
     conn.row_factory = sqlite3.Row
     db.ensure_pipeline_state(conn)
-    for schema in (METADATA_SCHEMA, SPICE_SCHEMA, SCALED_SCHEMA):
+    for schema in (METADATA_SCHEMA, SPICE_SCHEMA, SCALED_SCHEMA, COG_SCHEMA, NORM_SCHEMA):
         conn.executescript(schema)
     images = tmp_path / "images"
     images.mkdir()
@@ -355,8 +298,8 @@ def test_the_stage_is_resumable(tmp_path):
             pickle.dump(big, f, protocol=5)
         conn.execute(
             "INSERT INTO image_metadata (product_id, image_time, instrument_name, is_used) "
-            "VALUES (?, ?, 'NARROW ANGLE', 1)",
-            (pid, f"1980-09-01 00:0{i}:00+00:00"),
+            "VALUES (?, ?, 'IMAGING SCIENCE SUBSYSTEM - NARROW ANGLE', 1)",
+            (pid, dt.datetime(1980, 9, 1, 0, i, tzinfo=dt.UTC)),
         )
         conn.execute(
             "INSERT INTO spice_geometry (product_id, has_pointing, saturn_row, saturn_col, "
@@ -364,20 +307,230 @@ def test_the_stage_is_resumable(tmp_path):
             (pid,),
         )
         conn.execute(
-            "INSERT INTO saturn_centered_scaled (product_id, regime, centering) "
-            "VALUES (?, 'A', 'saturn')",
+            "INSERT INTO saturn_centered_scaled (product_id, regime, centering, zoom, "
+            "center_row, center_col) VALUES (?, 'A', 'saturn', 1.0, 500.0, 500.0)",
+            (pid,),
+        )
+        conn.execute("INSERT INTO histogram_norm VALUES (?, 0.0, 100.0)", (pid,))
+        conn.execute(
+            "INSERT INTO image_cog (product_id, cog_row, cog_col) VALUES (?, 500.0, 500.0)",
             (pid,),
         )
     conn.commit()
 
     stage = RegisterStage(images_dir=images)
     stage.run(conn)
-    first = {r["product_id"]: r["pair_drow"] for r in conn.execute("SELECT * FROM register")}
+    first = {r["product_id"]: r["canvas_drow"] for r in conn.execute("SELECT * FROM register")}
 
     # Deleting the pickles means a second run *must* be skipping the measurement:
     # if it re-measured anything it would fail to open them.
     for f in images.iterdir():
         f.unlink()
     stage.run(conn)
-    again = {r["product_id"]: r["pair_drow"] for r in conn.execute("SELECT * FROM register")}
+    again = {r["product_id"]: r["canvas_drow"] for r in conn.execute("SELECT * FROM register")}
     assert again == first
+
+
+# --------------------------------------------------------------------------
+# turn 18: output-scale correlation, brightness-proofing, and the drag
+# --------------------------------------------------------------------------
+
+
+def _big(shift=(0, 0), scale=1.0, pedestal=0.0, seed=3):
+    """A full 1000x1000 source frame with the scene shifted, scaled and offset.
+
+    Noise fills the whole frame, as a real one does. An earlier version left
+    exact zeros outside a central box, which made the robust scale collapse to
+    zero -- a fixture artifact, but it did surface a real point: GEOMA's padding
+    really is exact zero, and `working_patch` now treats it as invalid.
+    """
+    rng = np.random.default_rng(seed + 17)
+    a = rng.normal(0.0, 1.0, (1000, 1000)).astype(np.float32)
+    a[300:700, 300:700] = _scene(shift, seed)
+    return (a * scale + pedestal).astype(np.float32)
+
+
+def test_a_shift_is_recovered_at_output_scale_in_canvas_pixels():
+    """The measurement comes back in canvas px, not source px.
+
+    Turn 17 measured in source px and bounded them there, so a 3 px correction
+    became 17 canvas px at zoom 5.6 and the wide-angle regime got worse.
+    """
+    zoom = 2.0
+    res = register.measure_chain_step(
+        _big(), _big((6, -4)), zoom, zoom, (500.0, 500.0), (500.0, 500.0)
+    )
+    assert res.ok
+    assert (-res.drow / zoom, -res.dcol / zoom) == pytest.approx((6, -4), abs=2.0)
+
+
+def test_the_camera_change_is_not_a_break():
+    """A 7.5x plate-scale step is comparable once both sides are at output scale.
+
+    This is the property that lets the chain run straight through the NA->WA cut
+    instead of resetting there. The two frames are the same scene at 7.5x
+    different source scales, each with the zoom that the scale schedule would
+    give it.
+    """
+    from PIL import Image as PILImage
+
+    fine = _big()
+    small = np.zeros((1000, 1000), dtype=np.float32)
+    shrunk = np.asarray(
+        PILImage.fromarray(fine, mode="F").resize((133, 133), PILImage.Resampling.BILINEAR),
+        dtype=np.float32,
+    )
+    small[434:567, 434:567] = shrunk  # same scene, 7.5x smaller, still centred
+
+    res = register.measure_chain_step(fine, small, 1.0, 7.5, (500.0, 500.0), (500.0, 500.0))
+    assert res.agreement > 0.3, f"agreement {res.agreement:.2f} across the camera change"
+    assert np.hypot(res.drow, res.dcol) < 40, "the scene did not move, so neither should the answer"
+
+
+@pytest.mark.parametrize(
+    ("scale", "pedestal"),
+    [(1.0, 0.0), (3.0, 0.0), (1.0, -200.0), (0.25, 500.0)],
+    ids=["as-is", "x3-brighter", "negative-pedestal", "dim-and-offset"],
+)
+def test_the_correlation_is_brightness_proof(scale, pedestal):
+    """The peak must land where the images line up, whatever the brightness map.
+
+    This is the user's stated requirement for turn 18 and the property that
+    keeps registration independent of turn 16 and of future work item 5: those
+    change how a frame is *shown*, not what this measures.
+    """
+    res = register.measure_chain_step(
+        _big(),
+        _big((5, 7), scale=scale, pedestal=pedestal),
+        1.0,
+        1.0,
+        (500.0, 500.0),
+        (500.0, 500.0),
+    )
+    assert res.ok
+    assert (-res.drow, -res.dcol) == pytest.approx((5, 7), abs=3.0)
+
+
+def test_the_frame_boundary_does_not_capture_the_answer_at_working_scale():
+    """The measured trap, at the scale the stage actually runs.
+
+    At zoom < 1 the source frame is smaller than the working patch, so GEOMA's
+    zero padding sits *inside* it -- where a plain Hann window over the patch
+    edge would not reach. `prepare_working` tapers by the validity mask instead.
+    """
+    res = register.measure_chain_step(
+        _big(), _big((7, 5)), 0.7, 0.7, (500.0, 500.0), (500.0, 500.0)
+    )
+    assert res.ok
+    assert np.hypot(res.drow, res.dcol) > 1.0, "locked onto the stationary frame boundary"
+
+
+def test_drag_alpha_has_the_requested_half_life():
+    """Applied repeatedly, the drag must halve the distance in the configured time."""
+    fps, half = 30.0, 1.0
+    alpha = register.drag_alpha(half, fps)
+    x = 100.0
+    for _ in range(int(half * fps)):
+        x += alpha * (0.0 - x)
+    assert x == pytest.approx(50.0, rel=0.02)
+
+
+def test_drag_alpha_is_slower_for_a_longer_half_life():
+    assert register.drag_alpha(4.0, 30.0) < register.drag_alpha(1.0, 30.0)
+
+
+# --------------------------------------------------------------------------
+# regressions for the three bugs found by review after the first turn-18 render
+# --------------------------------------------------------------------------
+
+
+def test_the_patch_is_placed_to_sub_pixel_precision():
+    """BUG 3. Rounding the centre to a whole source pixel injected up to
+    0.5 x zoom canvas px of noise per frame -- 2.8 px at zoom 5.6, against a
+    sub-pixel fit that resolves ~0.4 px -- and the chain accumulated it as a
+    random walk. Half-pixel steps must move the patch.
+    """
+    a = _big()
+    base, _ = register.working_patch(a, 1.0, 500.0, 500.0)
+    for delta in (0.25, 0.5, 0.75):
+        moved, _ = register.working_patch(a, 1.0, 500.0 + delta, 500.0)
+        assert not np.allclose(base, moved), f"a {delta} px move did not change the patch"
+
+
+def test_a_sub_pixel_shift_is_measured_not_rounded_away():
+    """The whole point of BUG 3's fix: a fractional displacement must register."""
+    a = _big()
+    whole = register.measure_chain_step(a, a, 1.0, 1.0, (500.0, 500.0), (506.0, 500.0))
+    half = register.measure_chain_step(a, a, 1.0, 1.0, (500.0, 500.0), (506.5, 500.0))
+    assert abs(half.drow - whole.drow) > 0.1, "half a source pixel vanished"
+
+
+def test_the_stage_reads_the_raw_centre_not_its_own_output(tmp_path):
+    """BUG 1. `export.select_frames` returns `center_row + register.drow`, so a
+    stage that took its centre from there would add its offset on top of itself
+    on any re-run over a populated table. `frames()` must read
+    `saturn_centered_scaled` directly.
+    """
+    import pickle
+    import sqlite3
+
+    from voyager_flyby import db
+    from voyager_flyby.stages.cog import SCHEMA as COG_SCHEMA
+    from voyager_flyby.stages.ingest import SCHEMA as METADATA_SCHEMA
+    from voyager_flyby.stages.ingest import pickle_path
+    from voyager_flyby.stages.normalize import SCHEMA as NORM_SCHEMA
+    from voyager_flyby.stages.register import SCHEMA as REG_SCHEMA
+    from voyager_flyby.stages.register import RegisterStage
+    from voyager_flyby.stages.saturn_centered_scaled import SCHEMA as SCALED_SCHEMA
+    from voyager_flyby.stages.spice import SCHEMA_GEOMETRY as SPICE_SCHEMA
+
+    conn = sqlite3.connect(":memory:", detect_types=sqlite3.PARSE_DECLTYPES)
+    conn.row_factory = sqlite3.Row
+    db.ensure_pipeline_state(conn)
+    for schema in (
+        METADATA_SCHEMA,
+        SPICE_SCHEMA,
+        SCALED_SCHEMA,
+        COG_SCHEMA,
+        NORM_SCHEMA,
+        REG_SCHEMA,
+    ):
+        conn.executescript(schema)
+
+    images = tmp_path / "images"
+    images.mkdir()
+    pid = "FEED00000_GEOMED"
+    with open(pickle_path(images, pid), "wb") as f:
+        pickle.dump(_big(), f, protocol=5)
+    conn.execute(
+        "INSERT INTO image_metadata (product_id, image_time, instrument_name, is_used) "
+        "VALUES (?, ?, 'IMAGING SCIENCE SUBSYSTEM - NARROW ANGLE', 1)",
+        (pid, dt.datetime(1980, 9, 1, tzinfo=dt.UTC)),
+    )
+    conn.execute(
+        "INSERT INTO spice_geometry (product_id, has_pointing, saturn_row, saturn_col, "
+        "saturn_eq_radius_px, pole_pos_angle_deg) VALUES (?, 1, 500.0, 500.0, 60.0, 45.0)",
+        (pid,),
+    )
+    conn.execute(
+        "INSERT INTO saturn_centered_scaled (product_id, regime, centering, zoom, "
+        "center_row, center_col) VALUES (?, 'A', 'saturn', 1.0, 500.0, 500.0)",
+        (pid,),
+    )
+    conn.execute("INSERT INTO histogram_norm VALUES (?, 0.0, 100.0)", (pid,))
+    conn.execute(
+        "INSERT INTO image_cog (product_id, cog_row, cog_col) VALUES (?, 500.0, 500.0)", (pid,)
+    )
+    # a pre-existing correction, as a resumed or re-run stage would find
+    conn.execute(
+        "INSERT INTO register (product_id, drow, dcol, canvas_drow, canvas_dcol, status) "
+        "VALUES (?, 40.0, 40.0, 40.0, 40.0, 'chained')",
+        (pid,),
+    )
+    conn.commit()
+
+    row = RegisterStage(images_dir=images).frames(conn)[0]
+    assert row["center_row"] == 500.0, (
+        f"got {row['center_row']}, so the stage is reading its own output back "
+        "through export.select_frames"
+    )

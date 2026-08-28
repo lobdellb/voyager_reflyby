@@ -36,9 +36,11 @@ failure:
    frames passed it with a disagreement of 0.0.
 """
 
+import math
 from typing import NamedTuple
 
 import numpy as np
+from PIL import Image
 
 from voyager_flyby import config
 
@@ -52,17 +54,6 @@ class PairShift(NamedTuple):
     agreement: float
     ok: bool
     reason: str
-
-
-def patch_size_for(radius_px: float) -> int:
-    """How much of the frame to correlate, from Saturn's predicted size.
-
-    Scaled to the ring system so the correlator sees the subject rather than
-    mostly sky, and clamped so a tiny Saturn still gets enough context and a
-    huge one does not drag the whole frame (and its boundary) back in.
-    """
-    want = config.REGISTER_PATCH_SCALE * 2.0 * config.NORMALIZE_SUBJECT_RADII * radius_px
-    return int(np.clip(want, config.REGISTER_PATCH_MIN_PX, config.REGISTER_PATCH_MAX_PX))
 
 
 def extract_patch(
@@ -183,41 +174,6 @@ def agreement(a: np.ndarray, b: np.ndarray, drow: float, dcol: float) -> float:
     return float(np.corrcoef(x, y)[0, 1])
 
 
-def measure_pair(
-    image_a: np.ndarray,
-    image_b: np.ndarray,
-    center_a: tuple[float, float],
-    center_b: tuple[float, float],
-    radius_px: float,
-    max_shift: int | None = None,
-) -> PairShift:
-    """Residual displacement of frame B relative to frame A, after SPICE.
-
-    Both patches are cut about each frame's *own* predicted Saturn position, so
-    the prediction's own motion is already removed and what comes back is the
-    error in it. A perfect prediction returns (0, 0).
-    """
-    max_shift = config.REGISTER_MAX_SEARCH_PX if max_shift is None else max_shift
-    size = patch_size_for(radius_px)
-
-    raw_a, valid_a = extract_patch(image_a, center_a[0], center_a[1], size)
-    raw_b, valid_b = extract_patch(image_b, center_b[0], center_b[1], size)
-    pa, pb = prepare(raw_a, valid_a), prepare(raw_b, valid_b)
-    if not pa.any() or not pb.any():
-        return PairShift(0.0, 0.0, 0.0, 0.0, False, "no usable pixels")
-
-    dr, dc, peak = correlate(pa, pb, max_shift)
-    score = agreement(
-        prepare(raw_a, valid_a, window=False), prepare(raw_b, valid_b, window=False), dr, dc
-    )
-
-    if score < config.REGISTER_MIN_AGREEMENT:
-        return PairShift(dr, dc, peak, score, False, "frames do not match")
-    if np.hypot(dr, dc) > config.REGISTER_MAX_RESIDUAL_PX:
-        return PairShift(dr, dc, peak, score, False, "residual too large")
-    return PairShift(dr, dc, peak, score, True, "")
-
-
 def smooth_correction(values: np.ndarray, window: int) -> np.ndarray:
     """Split a cumulative error series into the fast part we correct and the slow part we keep.
 
@@ -238,3 +194,176 @@ def smooth_correction(values: np.ndarray, window: int) -> np.ndarray:
     kernel = np.ones(k) / k
     trend = np.convolve(padded, kernel, mode="same")[pad : pad + n]
     return values - trend
+
+
+# --------------------------------------------------------------------------
+# working-scale patches: the same angular scale regardless of camera or zoom
+# --------------------------------------------------------------------------
+
+
+def _crop_at(image: np.ndarray, r0: int, c0: int, size: int) -> tuple[np.ndarray, np.ndarray]:
+    """`size`x`size` crop whose top-left corner is source pixel `(r0, c0)`.
+
+    Corner-based rather than centre-based so `working_patch` can keep the
+    fractional part of the requested centre and hand it to the resampler.
+    Anything not backed by real pixels is marked invalid rather than wrapped or
+    reflected -- a fabricated edge is exactly the stationary feature the
+    apodisation exists to suppress.
+    """
+    out = np.zeros((size, size), dtype=np.float32)
+    valid = np.zeros((size, size), dtype=bool)
+    sr0, sc0 = max(0, r0), max(0, c0)
+    sr1, sc1 = min(image.shape[0], r0 + size), min(image.shape[1], c0 + size)
+    if sr1 > sr0 and sc1 > sc0:
+        out[sr0 - r0 : sr1 - r0, sc0 - c0 : sc1 - c0] = image[sr0:sr1, sc0:sc1]
+        valid[sr0 - r0 : sr1 - r0, sc0 - c0 : sc1 - c0] = True
+    return out, valid
+
+
+def working_patch(
+    image: np.ndarray, zoom: float, row: float, col: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """A patch at *output* scale, so two frames are comparable whatever their camera.
+
+    Every frame is resampled so that one working pixel is
+    `REGISTER_CANVAS_PER_WORK_PX` canvas pixels. Two consequences, and the
+    second is why the chain can run through a camera change:
+
+    * the measured shift comes out in **canvas** pixels, which is the unit that
+      matters visually. Measuring in source pixels and bounding them there is
+      what made turn 17 worse in the wide-angle regime, where a 3 px correction
+      became 17 canvas px at zoom 5.6;
+    * the narrow and wide cameras differ by 7.5x in plate scale, but the scale
+      schedule already resamples both to a common output scale -- that is what
+      `saturn_centered_scaled` is for -- so after this they are directly
+      comparable and the camera cut is just another pair.
+
+    Working small is deliberate rather than a saving: we are measuring a shift
+    of tens of pixels, the parabolic fit recovers fractions of a working pixel,
+    and downsampling suppresses the reseau grid for free.
+
+    Returns the patch and a **soft** validity mask (0..1), which is what lets
+    `prepare` taper the frame's own boundary rather than leaving a step in the
+    middle of the patch.
+    """
+    work = config.REGISTER_WORK_PX
+    span = work * config.REGISTER_CANVAS_PER_WORK_PX / max(zoom, 1e-6)
+
+    # Sub-pixel positioning. The centre arrives as a float -- it is the chain's
+    # offset divided by zoom -- and rounding it to a whole source pixel injects
+    # up to 0.5 * zoom canvas px of noise per frame, which is 2.8 px at zoom 5.6
+    # against a sub-pixel fit that resolves ~0.4. The chain accumulates that as a
+    # random walk. So crop on the integer grid with a margin and let PIL's float
+    # `box` place the window exactly.
+    r_lo, c_lo = row - span / 2.0, col - span / 2.0
+    r0, c0 = int(math.floor(r_lo)), int(math.floor(c_lo))
+    fr, fc = r_lo - r0, c_lo - c0
+    n = max(8, int(math.ceil(span)) + 2)
+
+    patch, valid = _crop_at(image, r0, c0, n)
+    # GEOMA pads the resampled frame with *exact* zeros in a barrel shape, and
+    # that padding is the stationary 100%-contrast feature a correlator locks
+    # onto. Exact zero is what separates it from sky, which is noisy about zero
+    # -- the same test `bands.py` uses to tell padding from a dropout.
+    valid = valid & (patch != 0.0)
+
+    box = (fc, fr, fc + span, fr + span)
+    resized = Image.fromarray(patch, mode="F").resize(
+        (work, work), Image.Resampling.BILINEAR, box=box
+    )
+    soft = Image.fromarray(valid.astype(np.float32), mode="F").resize(
+        (work, work), Image.Resampling.BILINEAR, box=box
+    )
+    return np.asarray(resized, dtype=np.float32), np.asarray(soft, dtype=np.float32)
+
+
+def _boxblur(a: np.ndarray, k: int) -> np.ndarray:
+    if k < 2:
+        return a
+    kern = np.ones(k, dtype=np.float32) / k
+    out = np.apply_along_axis(lambda m: np.convolve(m, kern, mode="same"), 0, a)
+    return np.apply_along_axis(lambda m: np.convolve(m, kern, mode="same"), 1, out)
+
+
+def prepare_working(patch: np.ndarray, valid: np.ndarray) -> np.ndarray:
+    """Normalise and apodise a working-scale patch.
+
+    **Brightness-proof by construction**: the median is subtracted and a robust
+    scale divided out, so neither a DC pedestal nor a brightness multiplier can
+    move the correlation peak. That is what keeps registration independent of
+    the brightness map -- turn 16 and future item 5 change how a frame is
+    *shown*, not what this measures.
+
+    The apodisation tapers **both** the patch edge and the frame's own boundary.
+    The boundary matters: GEOMA pads every frame with exact zeros in a barrel
+    shape, giving a 100%-contrast edge at identical coordinates in every frame,
+    and raw phase correlation locks onto it and confidently reports *no motion*.
+    Tapering by a blurred validity mask is what removes it; cropping does not.
+    Where the frame is smaller than the patch (the approach, at zoom < 1) that
+    boundary sits inside the patch, so a plain Hann window over the patch edge
+    would not reach it.
+    """
+    inside = valid > 0.5
+    if inside.sum() < config.REGISTER_MIN_VALID_PX:
+        return np.zeros_like(patch)
+    med = float(np.median(patch[inside]))
+    scale = float(np.median(np.abs(patch[inside] - med))) * 1.4826
+    if scale <= 0:
+        return np.zeros_like(patch)
+
+    # Normalise FIRST, then reject missing data in normalised units. Order
+    # matters: an absolute floor would throw away an entire frame carrying a
+    # genuine DC pedestal, which is exactly the brightness-sensitivity this is
+    # supposed to be free of. A dropout sits many robust deviations below the
+    # local sky whatever the pedestal is (KI-25, KI-29).
+    x = ((patch - med) / scale).astype(np.float32)
+    usable = inside & (x > -config.REGISTER_DROPOUT_SIGMA)
+    if usable.sum() < config.REGISTER_MIN_VALID_PX:
+        return np.zeros_like(patch)
+    x = np.where(usable, x, 0.0)
+    n0, n1 = patch.shape
+    hann = np.hanning(n0)[:, None] * np.hanning(n1)[None, :]
+    taper = _boxblur(np.clip(valid, 0.0, 1.0) * usable, max(2, n0 // 16))
+    return x * hann * taper
+
+
+def measure_chain_step(
+    prev_image: np.ndarray,
+    image: np.ndarray,
+    prev_zoom: float,
+    zoom: float,
+    prev_center: tuple[float, float],
+    center: tuple[float, float],
+) -> PairShift:
+    """How far this frame's content sits from the previous frame's, in canvas px.
+
+    Both patches are cut at output scale, so the answer does not depend on which
+    camera took them. `prev_center` is the previous frame's *corrected* centre,
+    not its prediction: with SPICE off by 40 px at the p90 and 80 px at worst,
+    cutting the patch around the prediction would let the error this is meant to
+    measure push Saturn away from the patch centre.
+    """
+    a = prepare_working(*working_patch(prev_image, prev_zoom, *prev_center))
+    b = prepare_working(*working_patch(image, zoom, *center))
+    if not a.any() or not b.any():
+        return PairShift(0.0, 0.0, 0.0, 0.0, False, "no usable pixels")
+
+    dr, dc, peak = correlate(a, b, config.REGISTER_MAX_SEARCH_WORK_PX)
+    score = agreement(a, b, dr, dc)
+    per = config.REGISTER_CANVAS_PER_WORK_PX
+    ok = score >= config.REGISTER_MIN_AGREEMENT
+    return PairShift(dr * per, dc * per, peak, score, ok, "" if ok else "weak match")
+
+
+def drag_alpha(halflife_seconds: float, framerate: float) -> float:
+    """Per-frame pull toward the centre-of-gravity, from a half-life in seconds.
+
+    The drag is the whole of drift control: the chain accumulates error, and
+    this bleeds it off. `KI-6` says the centre-of-gravity is a poor estimator of
+    Saturn's *centre* -- pulled by the rings and by the lit limb at high phase --
+    and the slowness is exactly what makes it usable anyway. A consistent bias
+    just places Saturn slightly off centre, which is invisible; a fast drag would
+    turn that same bias into visible motion.
+    """
+    n = max(halflife_seconds * framerate, 1e-6)
+    return float(1.0 - 2.0 ** (-1.0 / n))
