@@ -36,11 +36,11 @@ def _scene(shift=(0, 0), seed=3):
 
 
 def _all_valid(a):
-    return np.ones(a.shape, dtype=bool)
+    return np.ones(a.shape, dtype=np.float32)
 
 
-def _prep(a):
-    return register.prepare(a, _all_valid(a))
+def _prep(a, valid=None):
+    return register.prepare_working(a, _all_valid(a) if valid is None else valid)
 
 
 # --------------------------------------------------------------------------
@@ -50,20 +50,20 @@ def _prep(a):
 
 @pytest.mark.parametrize("shift", [(0, 0), (5, 0), (0, -7), (11, 6), (-9, -13)])
 def test_a_known_shift_is_recovered(shift):
-    dr, dc, _ = register.correlate(_prep(_scene()), _prep(_scene(shift)), 40)
-    assert (-dr, -dc) == pytest.approx(shift, abs=0.6)
+    res = register.select_shift(_prep(_scene()), _prep(_scene(shift)))
+    assert (-res.drow, -res.dcol) == pytest.approx(shift, abs=0.6)
 
 
 def test_the_sign_convention_is_what_the_stage_assumes():
-    """`correlate(a, b)` returns the negative of b's content shift.
+    """`select_shift(a, b)` returns the negative of b's content shift.
 
     Pinned as a test because the stage integrates pairwise residuals and a sign
     error there would produce a correction that doubles the jitter instead of
     removing it -- while still looking like a plausible number in the table.
     """
-    dr, dc, _ = register.correlate(_prep(_scene()), _prep(_scene((7, -4))), 40)
-    assert dr == pytest.approx(-7, abs=0.6)
-    assert dc == pytest.approx(+4, abs=0.6)
+    res = register.select_shift(_prep(_scene()), _prep(_scene((7, -4))))
+    assert res.drow == pytest.approx(-7, abs=0.6)
+    assert res.dcol == pytest.approx(+4, abs=0.6)
 
 
 def test_subpixel_refinement_returns_a_non_integer_answer():
@@ -75,8 +75,117 @@ def test_subpixel_refinement_returns_a_non_integer_answer():
     """
     a = _scene()
     b = 0.5 * (_scene((4, 0)) + _scene((5, 0)))  # something between two integers
-    dr, _, _ = register.correlate(_prep(a), _prep(b), 40)
-    assert 3.5 < -dr < 5.5
+    res = register.select_shift(_prep(a), _prep(b))
+    assert 3.5 < -res.drow < 5.5
+
+
+# --------------------------------------------------------------------------
+# turn 19: the search is global and agreement chooses
+# --------------------------------------------------------------------------
+
+
+def test_the_selector_prefers_a_true_match_over_a_stronger_spurious_peak():
+    """The property the whole turn-19 design rests on.
+
+    A feature identical in both frames -- here a grid, in the archive GEOMA's
+    zero padding and the reseau residue -- produces a strong phase-correlation
+    peak at zero shift, because phase correlation whitens the spectrum and so
+    weights a 5% periodic pattern as heavily as the subject. The global maximum
+    is therefore wrong. Agreement, evaluated at each candidate, is what finds
+    the right one.
+
+    Without this test the selector could silently degrade into "take the global
+    maximum" and every number in the table would still look plausible.
+
+    The fixture puts the moving subject in the low frequencies (a band-limited
+    texture, which carries nearly all the variance) and the stationary feature in
+    the high ones (white noise, identical in both frames). Phase correlation
+    normalises every frequency to unit magnitude, so the stationary component
+    wins the vote and the surface peaks at zero; the plain correlation
+    coefficient is dominated by the variance, so it prefers the truth.
+    """
+    from voyager_flyby import config
+
+    rng = np.random.default_rng(3)
+    texture = register._boxblur(rng.normal(0, 1, (SIZE, SIZE)).astype(np.float32), 8) * 160.0
+    stationary = rng.normal(0, 4.0, (SIZE, SIZE)).astype(np.float32)
+    a = _prep((texture + stationary).astype(np.float32))
+    b = _prep((np.roll(np.roll(texture, 9, 0), -6, 1) + stationary).astype(np.float32))
+
+    peaks = register.candidate_peaks(
+        register.correlation_surface(a, b),
+        config.REGISTER_CANDIDATE_PEAKS,
+        config.REGISTER_PEAK_SEPARATION_PX,
+    )
+    assert np.hypot(*peaks[0]) < 2.0, "fixture is not reproducing the zero-lock it exists for"
+
+    res = register.select_shift(a, b)
+    assert (-res.drow, -res.dcol) == pytest.approx((9, -6), abs=1.0)
+    assert res.rank > 0, "the true shift was the global maximum, so nothing was selected"
+
+
+def test_the_true_peak_is_not_blanked_by_a_nearby_spurious_one():
+    """`REGISTER_PEAK_SEPARATION_PX` must stay small.
+
+    Each accepted candidate blanks a box about itself, so a separation wider
+    than the distance between the artifact and the truth deletes the answer.
+    Turn 17's measured zero-lock had the two peaks 41 px apart, and the value
+    this test guards was originally set to 48 -- which would have blanked it.
+    """
+    from voyager_flyby import config
+
+    assert config.REGISTER_PEAK_SEPARATION_PX <= 16
+
+    surface = np.zeros((256, 256), dtype=np.float32)
+    surface[128, 128] = 1.0  # the artifact, at zero shift
+    surface[138, 148] = 0.9  # the truth, 22 px away
+    peaks = register.candidate_peaks(surface, 4, config.REGISTER_PEAK_SEPARATION_PX)
+    assert any(abs(r - 10) < 2 and abs(c - 20) < 2 for r, c in peaks), (
+        f"the true peak was blanked by the artifact; got {peaks}"
+    )
+
+
+def test_agreement_is_evaluated_at_the_shift_it_was_given():
+    """The sign regression.
+
+    Through turn 18 `agreement` rolled the wrong way, so every pair was scored at
+    twice the wrong offset: 0.0023 at the true peak against 0.9972 at its
+    negation. Small steps hid it -- a few pixels correlates nearly as well either
+    way -- so what it actually did was reject the pairs with large real motion.
+    """
+    rng = np.random.default_rng(1)
+    a = rng.normal(0, 1, (256, 256)).astype(np.float32)
+    b = np.roll(np.roll(a, 40, axis=0), -25, axis=1)
+    pa, pb = _prep(a), _prep(b)
+    res = register.select_shift(pa, pb)
+    assert res.agreement > 0.9
+    assert register.agreement(pa, pb, -res.drow, -res.dcol) < 0.2
+
+
+def test_a_large_shift_is_recovered_that_the_old_bound_could_not_express():
+    """The bounded search reached +-160 canvas px. Real motion exceeds it.
+
+    Measured on two real pairs, the bound was truncating shifts of 230 and 260
+    canvas px that scored better than the answers it allowed.
+    """
+    n = 1024
+    rng = np.random.default_rng(5)
+    scene = rng.normal(0.0, 1.0, (n, n)).astype(np.float32)
+    rr, cc = np.mgrid[0:n, 0:n]
+    scene[np.hypot(rr - n // 2, cc - n // 2) < 90] += 20.0
+    moved = np.roll(np.roll(scene, 300, axis=0), -200, axis=1)
+
+    res = register.select_shift(_prep(scene), _prep(moved))
+    assert (-res.drow, -res.dcol) == pytest.approx((300, -200), abs=2.0)
+
+
+def test_both_frames_of_a_pair_get_the_same_array_size():
+    """The FFT requires it, so the size is chosen from the pair, not per frame."""
+    from voyager_flyby import config
+
+    assert register.work_size(0.66, 0.7) == config.REGISTER_WORK_PX_LOW
+    assert register.work_size(0.66, 5.19) == config.REGISTER_WORK_PX_HIGH
+    assert register.work_size(5.19, 0.66) == register.work_size(0.66, 5.19)
 
 
 # --------------------------------------------------------------------------
@@ -91,7 +200,10 @@ def test_a_stationary_frame_boundary_does_not_capture_the_answer():
     100%-contrast boundary at identical coordinates in every frame. Raw phase
     correlation locks onto it and confidently reports zero motion -- measured on
     real frames, a peak of 0.068 at (0,0) against 0.033 for the true shift.
-    Cropping does not fix it; the Hann window in `prepare` does.
+    Cropping does not fix it; tapering does.
+
+    This test carries more weight since turn 19 dropped the global Hann window:
+    the validity-mask taper is now the *only* thing suppressing the boundary.
     """
     border = np.zeros((SIZE, SIZE), dtype=bool)
     border[40:-40, 40:-40] = True  # everything outside is "padding"
@@ -99,20 +211,20 @@ def test_a_stationary_frame_boundary_does_not_capture_the_answer():
     a, b = _scene(), _scene((9, -6))
     a = np.where(border, a, 0.0).astype(np.float32)
     b = np.where(border, b, 0.0).astype(np.float32)
+    valid = border.astype(np.float32)
 
-    dr, dc, _ = register.correlate(_prep(a), _prep(b), 40)
-    assert (-dr, -dc) == pytest.approx((9, -6), abs=1.0)
-    assert (abs(dr), abs(dc)) != (0.0, 0.0), "locked onto the stationary border"
+    res = register.select_shift(_prep(a, valid), _prep(b, valid))
+    assert (-res.drow, -res.dcol) == pytest.approx((9, -6), abs=1.0)
+    assert (abs(res.drow), abs(res.dcol)) != (0.0, 0.0), "locked onto the stationary border"
 
 
 def test_missing_data_bands_do_not_move_the_answer():
     """`KI-25` / `KI-29` regions are masked out rather than correlated on."""
     a, b = _scene(), _scene((6, 5))
-    va, vb = _all_valid(a), _all_valid(b)
     a[80:130, :] = -400.0  # a dropout band, at different rows in each frame
     b[300:350, :] = -400.0
-    dr, dc, _ = register.correlate(register.prepare(a, va), register.prepare(b, vb), 40)
-    assert (-dr, -dc) == pytest.approx((6, 5), abs=1.5)
+    res = register.select_shift(_prep(a), _prep(b))
+    assert (-res.drow, -res.dcol) == pytest.approx((6, 5), abs=1.5)
 
 
 # --------------------------------------------------------------------------
@@ -121,22 +233,24 @@ def test_missing_data_bands_do_not_move_the_answer():
 
 
 def test_agreement_separates_a_real_match_from_an_accidental_peak():
-    a, b = _scene(), _scene((6, -3))
-    pa, pb = _prep(a), _prep(b)
-    dr, dc, _ = register.correlate(pa, pb, 40)
-    good = register.agreement(
-        register.prepare(a, _all_valid(a), window=False),
-        register.prepare(b, _all_valid(b), window=False),
-        dr,
-        dc,
-    )
-    wrong = register.agreement(
-        register.prepare(a, _all_valid(a), window=False),
-        register.prepare(b, _all_valid(b), window=False),
-        dr + 25,
-        dc - 25,
-    )
+    pa, pb = _prep(_scene()), _prep(_scene((6, -3)))
+    res = register.select_shift(pa, pb)
+    good = register.agreement(pa, pb, res.drow, res.dcol)
+    wrong = register.agreement(pa, pb, res.drow + 25, res.dcol - 25)
     assert good > 0.5 and wrong < good
+
+
+def test_two_unrelated_frames_are_reported_as_matching_nothing():
+    """The last resort, and the only refusal left after turn 19.
+
+    Applying a shift measured between frames with no relationship would put a
+    several-hundred-pixel lurch in the film. `ok` is what the stage tests to
+    carry its offset instead.
+    """
+    rng = np.random.default_rng(99)
+    a = _prep(rng.normal(0, 1, (SIZE, SIZE)).astype(np.float32))
+    b = _prep(rng.normal(0, 1, (SIZE, SIZE)).astype(np.float32))
+    assert not register.select_shift(a, b).ok
 
 
 # --------------------------------------------------------------------------
@@ -144,12 +258,24 @@ def test_agreement_separates_a_real_match_from_an_accidental_peak():
 # --------------------------------------------------------------------------
 
 
-def test_extract_patch_marks_everything_outside_the_frame_invalid():
+def test_a_patch_hanging_off_the_frame_is_marked_invalid_there():
     a = np.ones((1000, 1000), dtype=np.float32)
-    patch, valid = register.extract_patch(a, 10.0, 10.0, 200)
+    patch, valid = register.working_patch(a, 1.0, 10.0, 10.0, 200)
     assert patch.shape == (200, 200)
-    assert not valid.all() and valid.any()
-    assert valid.sum() == 110 * 110  # the part that overlaps the frame
+    assert (valid > 0.5).any(), "the overlapping part must survive"
+    assert (valid < 0.5).sum() > 200 * 200 // 2, "most of this patch is off the frame"
+
+
+def test_the_array_edge_is_tapered_even_when_the_frame_runs_past_it():
+    """At zoom > 2 the array crops the source, so the crop boundary is a hard
+    edge -- the same trap as GEOMA's padding. Dropping the global Hann window
+    means `working_patch` has to mark that border invalid itself.
+    """
+    a = np.ones((1000, 1000), dtype=np.float32)
+    _, valid = register.working_patch(a, 4.0, 500.0, 500.0, 256)
+    assert valid[0, :].max() == 0.0 and valid[-1, :].max() == 0.0
+    assert valid[:, 0].max() == 0.0 and valid[:, -1].max() == 0.0
+    assert valid[128, 128] > 0.5, "the middle of a fully-covered patch must be valid"
 
 
 def test_the_stage_runs_end_to_end(tmp_path):
@@ -451,9 +577,9 @@ def test_the_patch_is_placed_to_sub_pixel_precision():
     random walk. Half-pixel steps must move the patch.
     """
     a = _big()
-    base, _ = register.working_patch(a, 1.0, 500.0, 500.0)
+    base, _ = register.working_patch(a, 1.0, 500.0, 500.0, 512)
     for delta in (0.25, 0.5, 0.75):
-        moved, _ = register.working_patch(a, 1.0, 500.0 + delta, 500.0)
+        moved, _ = register.working_patch(a, 1.0, 500.0 + delta, 500.0, 512)
         assert not np.allclose(base, moved), f"a {delta} px move did not change the patch"
 
 

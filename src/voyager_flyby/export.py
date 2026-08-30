@@ -1,7 +1,9 @@
 """Untracked export: PNG frames + ffmpeg video.
 
-Not tracked in the DB, not resumable; overwrite-safe because every run writes
-to a fresh output/export_{name}_{yyyyMMdd_hhmmss}/ directory.
+Not tracked in the DB; overwrite-safe because every run writes to a fresh
+output/export_{name}_{yyyyMMdd_hhmmss}/ directory. `resume` re-enters an existing
+one and renders only the missing frames -- a restart rather than a checkpoint,
+since the frame list is recomputed and the manifest rewritten in full.
 
 Recipes differ in **one thing only** -- where the source frame is pasted on the
 canvas. Selection, ordering, the camera-by-date filter, brightness rescaling,
@@ -670,6 +672,7 @@ def run_export(
     output_root: Path | None = None,
     run_ffmpeg: bool = True,
     dwell_sequence: list[dwell.DwellEntry] | None = None,
+    resume: Path | str | None = None,
 ) -> Path:
     recipes = ["basic", "saturn_centered"] if compare else [name]
     for recipe in recipes:
@@ -683,10 +686,22 @@ def run_export(
 
     stamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
     label = "compare" if compare else name
-    out_dir = output_root / f"export_{label}_{stamp}"
+    # `resume` re-enters an existing run directory and skips any frame whose PNG
+    # is already there. The export is otherwise deliberately not resumable -- it
+    # is untracked and overwrite-safe by timestamping -- but a full render is
+    # ~35 minutes and an environment that cannot hold a process open that long
+    # can never finish one, because each restart begins from zero.
+    #
+    # It is a restart, not a checkpoint: the frame list is recomputed and every
+    # manifest row is rewritten, so a resumed run and an uninterrupted run
+    # produce the same directory. If the database moved in between, delete the
+    # directory rather than resuming into it -- frame numbering is positional.
+    out_dir = Path(resume) if resume else output_root / f"export_{label}_{stamp}"
+    if resume and not out_dir.is_dir():
+        raise RuntimeError(f"cannot resume: {out_dir} does not exist")
     frame_dirs = {r: out_dir / (f"images_{r}" if compare else "images") for r in recipes}
     for d in frame_dirs.values():
-        d.mkdir(parents=True)
+        d.mkdir(parents=True, exist_ok=bool(resume))
 
     frames = select_frames(conn, limit=limit, since=since, until=until)
     if not frames:
@@ -734,6 +749,7 @@ def run_export(
     font = _load_font() if annotate else None
     fallbacks = dict.fromkeys(recipes, 0)
     clipped = dict.fromkeys(recipes, 0)
+    skipped = 0
     started = time.monotonic()
     index = -1  # output frame counter; dwell stills consume several each
     manifest = FrameManifest(out_dir / "frames.csv")
@@ -762,6 +778,10 @@ def run_export(
             kind="video",
             centering=row["centering"] if "centering" in keys else "",
         )
+        if resume and all((frame_dirs[r] / f"image_{index:05d}.png").exists() for r in recipes):
+            skipped += 1
+            continue
+
         with open(pickle_path(images_dir, row["product_id"]), "rb") as f:
             image = pickle.load(f)
         # Unzoomed recipes share one rescale; zoomed ones resample first, since
@@ -826,6 +846,8 @@ def run_export(
     manifest.close()
     elapsed = time.monotonic() - started
     print(f"[export] wrote {manifest.path} ({manifest.rows} rows)")
+    if resume:
+        print(f"[export] resumed into {out_dir.name}: {skipped} source frame(s) already present")
     print(
         f"[export] rendered {index + 1} output frames from {len(frames)} sources "
         f"x {len(recipes)} recipe(s) in {elapsed / 60:.1f} min "

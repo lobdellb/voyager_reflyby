@@ -18,11 +18,20 @@ residual against SPICE and high-passed it within short runs
 
 * **it never resets.** Turn 17 restarted the alignment at every uncomparable
   pair -- 4,546 of them, giving runs of median length 3 -- so the jitter was
-  relocated to run boundaries rather than removed. Here a failed correlation
-  *holds* the offset and the drag keeps working;
+  relocated to run boundaries rather than removed. Here the chain breaks in two
+  places only, ten pairs in all;
 * **it measures at output scale**, so the correction is in canvas pixels and the
   7.5x camera change is not a break;
 * **the patch follows the chain**, not the prediction.
+
+Turn 19 removed the two rules that used to refuse a measurement -- a cadence-gap
+limit and an agreement threshold -- because a refused frame is aligned to nothing
+and shows its full original jitter, which was the whole of what was still wrong
+with the film (30% of approach frames, 28% of the wide-angle segment). What
+replaces the agreement gate is agreement in a different job: the correlation
+surface is searched whole and the coefficient *chooses* among its peaks rather
+than vetoing the one the search happened to land on. A threshold survives only as
+a last resort, for pairs that match at no shift at all.
 """
 
 import datetime as dt
@@ -38,50 +47,57 @@ from voyager_flyby.stages.ingest import pickle_path
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS register (
-  product_id   TEXT PRIMARY KEY,
-  drow         REAL,
-  dcol         REAL,
-  canvas_drow  REAL,
-  canvas_dcol  REAL,
-  shift_drow   REAL,
-  shift_dcol   REAL,
-  agreement    REAL,
-  zoom_used    REAL,
-  chain_id     INTEGER,
-  blind_frames INTEGER,
-  status       TEXT
+  product_id     TEXT PRIMARY KEY,
+  drow           REAL,
+  dcol           REAL,
+  canvas_drow    REAL,
+  canvas_dcol    REAL,
+  shift_drow     REAL,
+  shift_dcol     REAL,
+  agreement      REAL,
+  candidate_rank INTEGER,
+  zoom_used      REAL,
+  work_px        INTEGER,
+  chain_id       INTEGER,
+  status         TEXT
 )
 """
 
 COLUMNS = (
     "product_id, drow, dcol, canvas_drow, canvas_dcol, shift_drow, shift_dcol, "
-    "agreement, zoom_used, chain_id, blind_frames, status"
+    "agreement, candidate_rank, zoom_used, work_px, chain_id, status"
 )
 
 COMMIT_EVERY = 200
 
 
-def _gap_minutes(a, b) -> float:
-    t0 = dt.datetime.fromisoformat(str(a))
-    t1 = dt.datetime.fromisoformat(str(b))
-    return abs((t1 - t0).total_seconds()) / 60.0
-
-
 def chain_breaks(a, b) -> str | None:
     """Whether the chain must restart between these two frames.
 
-    Exactly one thing breaks it: the dwell window, where the video is cut
-    anyway, so a discontinuity is invisible -- and which conveniently keeps the
-    closest-approach frames, where Saturn overflows the frame and the centre of
-    gravity stops meaning anything, out of the drag.
+    Two things break it, neither of them the camera:
+
+    * the **dwell window**, where the video is cut anyway, so a discontinuity is
+      invisible -- and which conveniently keeps the closest-approach frames,
+      where Saturn overflows the frame and the centre of gravity stops meaning
+      anything, out of the drag;
+    * a change of **`centering`**, where the schedule switches between placing a
+      frame on SPICE's prediction and placing it at the frame centre (inside a
+      degraded-pointing window, or on a contradicted frame). The two frames are
+      positioned by different rules, so their content does not correspond by
+      construction and no correlator should be asked to bridge it.
 
     A camera change deliberately does **not** break it: after resampling to
-    output scale the two cameras are directly comparable.
+    output scale the two cameras are directly comparable. The October cut is a
+    break only because it coincides with the first instant of a degraded-pointing
+    window -- measured, it correlates at -0.04 there, while the December cut,
+    which has no such change, correlates at 0.55 and needs nothing.
     """
     ta = dt.datetime.fromisoformat(str(a["image_time"]))
     tb = dt.datetime.fromisoformat(str(b["image_time"]))
     if ta < config.DWELL_WINDOW_START <= tb or ta < config.DWELL_WINDOW_END <= tb:
         return "dwell window"
+    if a["centering"] != b["centering"]:
+        return "centering change"
     return None
 
 
@@ -155,7 +171,6 @@ class RegisterStage(Stage):
             state = {
                 "offset": np.array([prev["canvas_drow"], prev["canvas_dcol"]], dtype=float),
                 "chain_id": prev["chain_id"],
-                "blind": prev["blind_frames"],
                 "prev": rows[start - 1],
             }
             print(f"[register] resuming at frame {start} in chain {prev['chain_id']}")
@@ -178,64 +193,59 @@ class RegisterStage(Stage):
             row = rows[i]
             zoom = row["zoom"] or 1.0
             centre = np.array([row["center_row"], row["center_col"]], dtype=float)
-            shift_r = shift_c = agree = None
+            shift_r = shift_c = agree = rank = None
+            work = None
 
             seed = state is None or chain_breaks(state["prev"], row) is not None
             if seed:
                 offset = np.zeros(2)
                 chain_id += 1
-                blind = 0
                 status = "seeded"
             else:
                 prev = state["prev"]
                 prev_zoom = prev["zoom"] or 1.0
-                res = None
-                if _gap_minutes(prev["image_time"], row["image_time"]) <= (
-                    config.REGISTER_MAX_GAP_MINUTES
-                ):
-                    prev_centre = np.array(
-                        [prev["center_row"], prev["center_col"]], dtype=float
-                    ) + state["offset"] / max(prev_zoom, 1e-6)
-                    res = register.measure_chain_step(
-                        image(prev["product_id"]),
-                        image(row["product_id"]),
-                        prev_zoom,
-                        zoom,
-                        (prev_centre[0], prev_centre[1]),
-                        (
-                            centre[0] + state["offset"][0] / max(zoom, 1e-6),
-                            centre[1] + state["offset"][1] / max(zoom, 1e-6),
-                        ),
-                    )
-                agree = res.agreement if res is not None else None
-                if res is not None and res.ok:
+                work = register.work_size(prev_zoom, zoom)
+                prev_centre = np.array(
+                    [prev["center_row"], prev["center_col"]], dtype=float
+                ) + state["offset"] / max(prev_zoom, 1e-6)
+                res = register.measure_chain_step(
+                    image(prev["product_id"]),
+                    image(row["product_id"]),
+                    prev_zoom,
+                    zoom,
+                    (prev_centre[0], prev_centre[1]),
+                    (
+                        centre[0] + state["offset"][0] / max(zoom, 1e-6),
+                        centre[1] + state["offset"][1] / max(zoom, 1e-6),
+                    ),
+                )
+                agree, rank = res.agreement, res.rank
+                if res.ok:
                     # The chain: this frame's offset is the previous one's, plus
                     # however far its content sits from the previous frame's.
                     shift_r, shift_c = res.drow, res.dcol
                     offset = state["offset"] - np.array([res.drow, res.dcol])
-                    blind = 0
                     status = "chained"
                 else:
-                    blind = state["blind"] + 1
+                    # Nothing matched at any shift. Keeping the offset means this
+                    # frame inherits SPICE's own step, since the offset is a
+                    # correction relative to the prediction -- an error of median
+                    # 9.6 px, against the several hundred canvas px the best
+                    # candidate would have demanded.
                     offset = state["offset"].copy()
-                    status = "held"
-                    if blind > config.REGISTER_MAX_BLIND_FRAMES:
-                        offset = np.zeros(2)
-                        chain_id += 1
-                        blind = 0
-                        status = "reseeded"
+                    status = "unmatched"
 
             # The drag: pull the centre point toward the brightness centre of
-            # gravity, slowly. It runs on every frame including held ones, which
-            # is what makes holding safe -- a held offset is still being pulled,
-            # so it cannot run away.
+            # gravity, slowly. It runs on every frame including unmatched ones,
+            # so an offset that is being carried rather than measured is still
+            # being pulled and cannot run away.
             if row["cog_row"] is not None:
                 target = (np.array([row["cog_row"], row["cog_col"]], dtype=float) - centre) * zoom
                 offset = offset + alpha * (target - offset)
 
             counts[status] = counts.get(status, 0) + 1
             conn.execute(
-                f"INSERT OR REPLACE INTO register ({COLUMNS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                f"INSERT OR REPLACE INTO register ({COLUMNS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     row["product_id"],
                     float(offset[0] / max(zoom, 1e-6)),
@@ -245,13 +255,14 @@ class RegisterStage(Stage):
                     shift_r,
                     shift_c,
                     agree,
+                    rank,
                     zoom,
+                    work,
                     chain_id,
-                    blind,
                     status,
                 ),
             )
-            state = {"offset": offset, "chain_id": chain_id, "blind": blind, "prev": row}
+            state = {"offset": offset, "chain_id": chain_id, "prev": row}
             if (i + 1) % COMMIT_EVERY == 0:
                 conn.commit()
                 print(f"[register]   {i + 1}/{len(rows)}", flush=True)

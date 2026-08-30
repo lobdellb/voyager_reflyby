@@ -240,15 +240,45 @@ ANNOTATE_FONT_SIZE = 14
 # Correlation happens at OUTPUT scale: one working pixel is a fixed number of
 # canvas pixels, so the measurement is in the units that matter visually and the
 # 7.5x camera change stops being a discontinuity.
-REGISTER_WORK_PX = 320
-REGISTER_CANVAS_PER_WORK_PX = 4.0
-REGISTER_MAX_SEARCH_WORK_PX = 40  # 160 canvas px
-REGISTER_MIN_VALID_PX = 3000  # of REGISTER_WORK_PX^2, below this the patch is mostly nothing
+#
+# Turn 19 went to 1:1. At 4 canvas px the measurement quantum was larger than the
+# residual being chased; measured on good pairs, 1:1 costs nothing in quality
+# (agreement 0.778 at 4:1 against 0.770 at 1:1) and a great deal in time -- a
+# sweep goes from ~10 min to ~90 min.
+REGISTER_CANVAS_PER_WORK_PX = 1.0
+# At 1:1 the array size IS the field of view. 1024 already contains a whole
+# 1000 px source frame at zoom <= 1 (70% of rendered frames) and costs a quarter
+# of the larger array: 0.28 s/frame against 1.31. Above zoom 1 the array covers
+# the whole 2000 px canvas. Chosen per PAIR, from the larger of its two zooms,
+# because both frames must share a shape for the FFT.
+REGISTER_WORK_PX_LOW = 1024
+REGISTER_WORK_PX_HIGH = 2048
+REGISTER_MIN_VALID_FRACTION = 0.03  # below this the patch is mostly nothing
+# The bounded search is gone (turn 19). It was measurably truncating real motion
+# of 230-260 canvas px, but unbounded, the global maximum of the surface is often
+# an artifact -- on 4 of 14 good pairs it scored 0.09, 0.00, 0.60 and 0.21 where
+# the bounded answer scored 0.91, 0.58, 0.87 and 0.53. So the surface is searched
+# whole, the strongest separated peaks are kept, and agreement picks between
+# them. Measured: improves 4 of 14 good pairs, unchanged on 9, worse on 1, and
+# rescues 7 of 10 pairs that previously matched nothing.
+REGISTER_CANDIDATE_PEAKS = 12
+# Separation only has to stop one peak being counted twice through its own
+# shoulders, and a phase-correlation peak is 1-3 px wide. It must stay SMALL:
+# the true shift is usually close to the spurious one it competes with -- turn
+# 17's measured zero-lock had the true peak 41 px away -- so a wide separation
+# blanks the answer along with the artifact. 48 did exactly that.
+REGISTER_PEAK_SEPARATION_PX = 8
+REGISTER_AGREEMENT_DOWNSAMPLE = 4  # candidates are scored downsampled; the winner is not
 # Agreement is the correlation coefficient at the claimed shift. Peak strength is
 # not usable (3.88 peak-to-next on a zero-lock that missed 137 px) and neither is
-# bidirectional consistency, which is satisfied identically. Deliberately loose:
-# turn 17 used 0.35 and threw away 44% of rejected pairs that scored above 0.2.
-REGISTER_MIN_AGREEMENT = 0.25
+# bidirectional consistency, which is satisfied identically.
+#
+# This is no longer a gate that refuses a measurement -- agreement now *chooses*
+# one. It is a last resort only: a pair where even the best candidate scores
+# below this has no measurable relationship at any shift, and applying its answer
+# would put a several-hundred-pixel lurch in the film. At 0.25 it fired on 7.5%
+# of frames; near zero it fires on ~2%.
+REGISTER_MIN_AGREEMENT = 0.10
 # Missing-data regions are rejected in *normalised* units, so a frame-wide DC
 # pedestal cannot disqualify a whole frame. A dropout sits far below the local
 # sky however the frame is scaled.
@@ -256,13 +286,14 @@ REGISTER_DROPOUT_SIGMA = 8.0
 # Drift control. Half-life in seconds of finished video, so it is a statement
 # about what the eye sees rather than about frame counts.
 REGISTER_DRAG_HALFLIFE_S = 1.0
-# A failed correlation HOLDS the offset -- the drag keeps pulling, so it cannot
-# run away -- and only after this many consecutive blind frames is the chain
-# re-seeded from SPICE. Resetting on every failure is what made turn 17 jumpy.
-REGISTER_MAX_BLIND_FRAMES = 20
-# Was 45.0, which refused 893 of 1,349 chain steps. Correlating those refused
-# pairs anyway gave a median agreement of 0.63 and 74% of them would have passed
-# the gate -- the limit was set from intuition, not measurement. It now exists
-# only to stop a multi-day gap (the largest in the archive is 71 hours) being
-# correlated at all; agreement decides everything inside it.
-REGISTER_MAX_GAP_MINUTES = 240.0
+# The blind-frame counter, the reseed and the cadence-gap rule are gone (turn
+# 19). A frame is never refused a measurement for being far from its predecessor
+# in time; if the two frames match, the gap did not matter, and if they do not,
+# agreement says so without a clock being consulted.
+#
+# The chain breaks in exactly two places, neither of them about the camera:
+# the dwell window, where the video is cut anyway, and a change of `centering`,
+# where the schedule switches between placing a frame on SPICE's prediction and
+# placing it on the frame centre. Frames either side of that are positioned by
+# different rules, so their content does not correspond by construction. Ten
+# such pairs in the rendered sequence, one of which is the October camera cut.

@@ -78,7 +78,7 @@ def register(c):
 
 @task(name="run-all")
 def run_all(c):
-    """Run every stage in dependency order (ingest through saturn_centered_scaled).
+    """Run every stage in dependency order (ingest through register).
 
     Each stage runs exactly ONCE. Calling run_with_deps per stage instead would
     re-run every upstream stage for each downstream one -- ingest seven times over
@@ -150,7 +150,16 @@ def reset_derived(c, yes=False):
 
 
 @task
-def export(c, name="basic", annotate=False, compare=False, limit=None, since=None, until=None):
+def export(
+    c,
+    name="basic",
+    annotate=False,
+    compare=False,
+    limit=None,
+    since=None,
+    until=None,
+    resume=None,
+):
     """Run the untracked export: PNG frames + video.
 
     Recipes: basic (source-centered), saturn_centered (Saturn pinned to the
@@ -159,6 +168,11 @@ def export(c, name="basic", annotate=False, compare=False, limit=None, since=Non
     to hold Saturn's tilt constant). --compare renders two recipes over one
     identical frame list; --limit N, --since and --until (YYYY-MM-DD) narrow the
     frame list for a quick look.
+
+    --resume DIR re-enters an existing run directory and renders only the frames
+    whose PNGs are missing, then encodes. For an interrupted render: a full one
+    is ~35 minutes and restarting from zero never finishes on a machine that
+    cannot hold the process that long.
 
     Frames whose filter is in config.EXPORT_EXCLUDED_FILTERS never appear.
     """
@@ -171,6 +185,7 @@ def export(c, name="basic", annotate=False, compare=False, limit=None, since=Non
         limit=int(limit) if limit is not None else None,
         since=since,
         until=until,
+        resume=resume,
     )
 
 

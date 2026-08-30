@@ -1,3 +1,4 @@
+import csv
 import pickle
 from datetime import UTC, datetime, timedelta
 
@@ -200,6 +201,53 @@ def test_run_export_basic(exportable, images_dir, tmp_path):
 def test_run_export_unknown_recipe(exportable):
     with pytest.raises(ValueError, match="unknown export recipe"):
         run_export("fancy", conn=exportable)
+
+
+def test_resume_skips_frames_that_are_already_rendered(exportable, images_dir, tmp_path):
+    """A resumed run must not re-render what is on disk.
+
+    Deleting the pickles between the two runs is what makes this a real test: if
+    the second run re-rendered anything it would fail to open them. Same device
+    as the register stage's resumability test.
+    """
+    out_dir = run_export(
+        "basic",
+        conn=exportable,
+        images_dir=images_dir,
+        output_root=tmp_path / "output",
+        run_ffmpeg=False,
+    )
+    before = {p.name: p.read_bytes() for p in (out_dir / "images").iterdir()}
+    assert len(before) == 3
+
+    for f in images_dir.iterdir():
+        f.unlink()
+
+    again = run_export(
+        "basic",
+        conn=exportable,
+        images_dir=images_dir,
+        output_root=tmp_path / "output",
+        run_ffmpeg=False,
+        resume=out_dir,
+    )
+    assert again == out_dir, "resume must re-enter the directory, not mint a new one"
+    after = {p.name: p.read_bytes() for p in (again / "images").iterdir()}
+    assert after == before
+    # the manifest is rewritten in full, so a resumed run is indistinguishable
+    assert len(list(csv.DictReader(open(again / "frames.csv")))) == 3
+
+
+def test_resume_into_a_missing_directory_fails(exportable, images_dir, tmp_path):
+    with pytest.raises(RuntimeError, match="cannot resume"):
+        run_export(
+            "basic",
+            conn=exportable,
+            images_dir=images_dir,
+            output_root=tmp_path / "output",
+            run_ffmpeg=False,
+            resume=tmp_path / "nope",
+        )
 
 
 def test_run_export_nothing_to_do(conn, images_dir, tmp_path):

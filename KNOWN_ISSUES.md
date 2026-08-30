@@ -23,8 +23,8 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-2 | `horizons_state.time` is TDB stored as UTC | Compromise | Open |
 | KI-3 | `horizons_state` is relative to Saturn barycenter, not body centre | Compromise | Open |
 | KI-4 | OPUS geometry covers only 56% of used images; December 1980 absent entirely | Limitation | Superseded in turn 3 |
-| KI-5 | Reconstructed Voyager pointing carries ~40 px of SEDR error | Limitation | Open — frame-to-frame part corrected in turn 17 |
-| KI-6 | CoG diagnostics are not comparable across the dataset | Limitation | Open — no longer blocks item 4 |
+| KI-5 | Reconstructed Voyager pointing carries ~40 px of SEDR error | Limitation | Open — frame-to-frame part corrected in turns 18/19; the "~11 px" figure corrected in turn 19 |
+| KI-6 | CoG diagnostics are not comparable across the dataset | Limitation | Open — used deliberately as the drag target since turn 18 |
 | KI-7 | ~3.3% of images take pointing from a neighbouring observation | Limitation | Mitigated in turns 3, 6 |
 | KI-8 | Position angles are not exactly perpendicular far off the optical axis | Limitation | Open (benign) |
 | KI-9 | Camera transitions pop Saturn's apparent size by 7.5x | Defect | **Fixed in turn 5** |
@@ -49,6 +49,8 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-28 | `EDIT_MODE_ID` is wrong on at least three frames | Limitation | Open (external) — designed around in turn 13 |
 | KI-29 | Some telemetry arrives as random bytes, giving bright noise bands | Limitation | Open (external) — documented in turn 15 |
 | KI-30 | The archive's `_CALIB` product renders 18 frames at half scale | Defect | Open (external) — excluded in turn 15 |
+| KI-31 | Registration's confidence measure was evaluated at the negated shift | Defect | **Fixed in turn 19** |
+| KI-32 | Large frame-to-frame shifts near closest approach are applied with nothing to gate them | Compromise | Open — deliberate, turn 19 |
 
 ---
 
@@ -195,6 +197,25 @@ images (234 frames, disc fully in frame):
 In a 1000 px narrow-angle frame that is ~4–8% of frame width. It is **not** a
 constant offset that can be calibrated away — per-month medians swing from −8 px
 to +35 px in x, so it is genuine per-frame error.
+
+**The frame-to-frame component is a distribution, not the single number this
+entry used to quote.** "~11 px frame to frame" was carried in `SPEC.md` and in
+this file's turn-17 section, and it is a *median*. Measured over 120 consecutive
+narrow-angle pairs, unfiltered, with a wide search:
+
+| median | p75 | p90 | p99 | max |
+|---|---|---|---|---|
+| 9.6 px | 15.9 px | 40.6 px | 72.0 px | 80.9 px |
+
+**One pair in five disagrees by more than 20 px and one in twelve by more than
+50 px.** On a 205 px Saturn that tail is a fifth to a quarter of the planet, and
+near closest approach the scale schedule multiplies it by up to 5.6×.
+
+This correction is worth the space because the missing tail **cost two turns**.
+Turn 17 designed around "~11 px" — it bounded the correction it would accept to a
+prior it believed was good to a dozen pixels, and refused 416 corrections as
+"detector failures" that were mostly real motion. Turn 19 removed the bound.
+A median quoted as though it were a range is not a small documentation error.
 
 Also note this error is **common to OPUS and SPICE**: OPUS's VGISS geometry is
 derived from the same SEDR. Measured boresight agreement between the two is
@@ -1488,3 +1509,165 @@ Two edits also went in by scripted string replacement **without** the
 did nothing — a schema block that had been reformatted since — and surfaced only
 when a test failed on a missing column. The rule exists because of turn 6 and it
 was still worth following.
+
+---
+
+## KI-31 — Registration's confidence measure was evaluated at the negated shift
+
+**Category:** Defect **Status:** **Fixed in turn 19** **Found:** turn 19
+**Where:** `src/voyager_flyby/register.py` → `agreement`
+
+`agreement` is the correlation coefficient between two patches once one has been
+shifted onto the other, and it is the only thing registration uses to decide
+whether a measurement is real. It rolled the patch **the wrong way**.
+
+`correlate` returns the *negative* of b's content shift, so undoing that shift
+means rolling b **by** the returned value; the code rolled it by the negation, so
+every pair was scored at twice the wrong offset. Measured on a pure 40 px shift
+of a noise field:
+
+| | correlation coefficient |
+|---|---|
+| at the true peak | **0.0023** |
+| at its negation | **0.9972** |
+
+**Why it survived a full turn and a render.** The chain's steps are usually
+small, and at a small shift a patch correlates nearly as well at `+d` as at `−d`
+— so the score looked healthy (median 0.841 on accepted pairs) and the bug was
+invisible on exactly the frames it did not matter for. What it actually did was
+**reject the pairs with large real motion**, because those are the ones where
+`+d` and `−d` are far apart. Turn 18 held 686 frames, 647 of them for "weak
+agreement" at a median score of 0.058; re-measuring a sample of them with the
+sign corrected gives a median of **0.94**, and every pair sampled clears the
+threshold. Most of that population was never weak.
+
+This is the third time in this project that a plausible-looking number has been
+wrong in a way that only showed up on the cases it was meant to catch — after
+`KI-26`'s band detector and `KI-30`'s half-scale scorer. The pattern is the same
+each time: the measure was validated where it agreed with expectation and never
+against a case with a known answer. The regression is
+`test_agreement_is_evaluated_at_the_shift_it_was_given`, which uses a 40 px shift
+precisely because a small one would pass either way.
+
+---
+
+## KI-32 — Large frame-to-frame shifts near closest approach are applied with nothing to gate them
+
+**Category:** Compromise **Status:** Open — deliberate **Found:** turn 19
+**Where:** `SPEC.md` § Frame-to-frame registration
+
+Turn 19 removed both of registration's defences at the user's instruction: the
+bounded search (which was truncating real motion of 230–260 canvas px) and the
+agreement gate (which was refusing 7.5% of frames and leaving them showing their
+full original jitter). Agreement now *selects* among candidate peaks instead of
+vetoing them, and that recovers most of what the gate was costing — but selection
+cannot decline. Whatever wins is applied.
+
+Measured over the 9,096 chained frames:
+
+| | |
+|---|---|
+| steps over 200 canvas px | **256 (2.8%)**, median agreement 0.78 |
+| where | regime B near closest approach — 111, plus 141 in regime A |
+| relative to the subject | median **0.59 × Saturn's displayed diameter** |
+| effect on the applied correction | p99 step **443 canvas px**, against turn 18's 101 |
+
+**It shows on screen, and only where predicted.** Measuring Saturn's movement
+between consecutive output frames on the rendered film, against the previous
+render over the same seeded sample:
+
+| segment | median | p90 | p99 | max |
+|---|---|---|---|---|
+| approach NA | 3.17 → 2.45 | 103.96 → 31.16 | 408 → 139 | 409 → 162 |
+| **closing WA** | 21.97 → 11.64 | 178.86 → 135.98 | **543 → 772** | **731 → 1219** |
+| receding WA | 3.30 → 3.31 | 6.79 → 6.34 | 111 → 12.4 | 121 → 28.3 |
+| departure NA | 3.09 → 3.07 | 6.68 → 6.48 | 77 → 62 | 83 → 76 |
+
+Three regimes improve on every statistic. The closing wide-angle segment improves
+at the median and p90 — it is half as shaky most of the time — while its **worst
+frames get worse**, to a single-frame jump of 1,219 canvas px. That is this issue
+and nothing else: regime B is where the ungated large shifts are.
+
+**The obvious explanation is not supported.** A shift of 0.59 diameters is
+exactly the scale at which one ring could match another, which would be a
+textbook self-similarity failure. But a spurious ring match has to lie *along*
+the ring plane, and these do not: median 36.5° away from it, against 45° for
+uniformly random directions and 28% within 25° either way. Whatever is producing
+them, it is not simply the rings aligning with themselves.
+
+They may also be real. Near closest approach the geometry changes fastest and the
+scan platform slewed most, and `KI-5`'s error is a distribution whose tail was
+underestimated once already. What is certain is only that nothing distinguishes
+the two cases at present.
+
+**Why it is accepted rather than fixed.** Every mechanism that would catch it is
+one the user removed on purpose, and the alternative — refusing the frame — is
+what turn 18 did, at a cost of 7.5% of frames showing raw jitter. The materials
+to investigate are stored per frame (`shift_drow`, `shift_dcol`, `agreement`,
+`candidate_rank`), so the population is a query rather than a re-measurement. A
+physically-motivated bound derived from `KI-5`'s *measured* error distribution
+would be a different thing from the arbitrary one that was removed, and is the
+obvious next move if the film shows this.
+
+---
+
+## Turns 18 and 19 — registration rebuilt twice more
+
+Recorded here rather than as new `KI`s, in the same form as the turn-17 section
+above. Builds: `turns/18/plan.md`, `turns/19/plan.md`.
+
+### `KI-5` — what is corrected, and what is not
+
+Turn 17's claim in this file — 10,645 frames corrected across 1,956 runs — no
+longer describes anything. That design was replaced in turn 18 by a chain, and
+the run-based figures went with it.
+
+The frame-to-frame component is now removed by aligning each frame to its
+predecessor. **The ~38 px absolute SEDR error is untouched and this issue stays
+open**: the chain's absolute placement is set by the centre-of-gravity drag, not
+by SPICE and not by anything better-founded than SPICE.
+
+The entry's own headline number was also wrong; see the correction above.
+
+### `KI-6` — no longer a blocker, now a load-bearing dependency
+
+Turn 17's note here said the centre of gravity "is not used at all". That is no
+longer true and the reversal is deliberate. Turn 18 chains frames, which drifts,
+and the drift is bled off by pulling the centre point toward the centre of
+gravity with a ~1 s half-life.
+
+So `KI-6`'s warning — that the intensity-weighted centroid is pulled by the rings
+and by the lit limb — is **accepted rather than resolved**. What makes a biased
+estimator usable is the slowness: a consistent bias places Saturn slightly off
+centre, which is invisible, where a fast drag would turn the same bias into
+visible motion. The residual risk is that the bias is not consistent — the target
+moves as the filter changes — and that has not been measured.
+
+### `KI-7` — the degraded-pointing window is now a deliberate break
+
+Turn 17 tried to rescue the degraded window by widening the search there and
+reported 329 frames corrected. Turn 19 stops trying, on measurement: the chain
+now **breaks** wherever `centering` changes, which includes both edges of the
+window.
+
+The reason is that the schedule places frames inside the window at the *frame
+centre* and frames outside it on SPICE's prediction. Two frames either side are
+positioned by different rules, so their content does not correspond by
+construction. Measured at that boundary — which is also the October camera cut —
+the correlation scores **−0.04** and demands a 625 canvas px shift. There is
+nothing there to recover.
+
+`KI-7` therefore stays open, and the sentence in it about closing "when an
+image-based refinement stage can recover pointing for the stale frames directly"
+should be read as still outstanding.
+
+### `KI-18` — the reseau warning is now unconfirmed twice over
+
+Turn 17 showed the correlator's zero-lock is GEOMA's padding, not the reseau
+grid, but did so at 4:1 downsampling — which would itself suppress a 100 px-pitch
+grid, so the test was not clean. Turn 19 correlates at **1:1**, where nothing
+suppresses it, and the result is the same: a 5 px box blur changed the selected
+shift on **0 of 24 real pairs**.
+
+The grid may still matter for sub-pixel accuracy. It is not what makes a
+correlator report no motion, at either scale.

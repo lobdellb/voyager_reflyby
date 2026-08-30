@@ -1,39 +1,44 @@
-"""Measuring the residual pointing error between two frames.
+"""Measuring how far one frame's content sits from the previous frame's.
 
-Pure numpy: no DB, no Pillow, no SPICE, so it unit-tests without fixtures --
-same shape as `spice_geom`, `scale_schedule`, `stretch` and `pointing_check`.
+Pure numpy and PIL: no DB, no SPICE, so it unit-tests without fixtures -- same
+shape as `spice_geom`, `scale_schedule`, `stretch` and `pointing_check`.
 
-SPICE puts Saturn within ~30 px absolute and ~11 px frame to frame (`KI-5`), and
-that frame-to-frame component is the shake in the film: measured on the turn-15
-render, the p90 step is 68 px on a 205 px Saturn through the approach. This
-module measures it so the schedule can take it out.
+Each frame is aligned to its predecessor, so consecutive frames match by
+construction; the stage chains those steps and bleeds off the accumulated drift
+with a slow pull toward the brightness centre of gravity. SPICE seeds the chain
+and no more, because its own frame-to-frame disagreement runs to a p90 of 40 px
+and a max of 81 on a 205 px Saturn (`KI-5`'s "~11 px" is the median only).
 
-**It is not "phase-correlate two frames".** That was tried and is worse than
-doing nothing -- median residual against SPICE of 41 px, p90 151 px, with
-confident failures in both directions (`turns/17/brief.md` §8.3). Three things
-make the measurement well-conditioned, and each answers a specific measured
-failure:
+Four things make the measurement work, and each answers a measured failure:
 
-1. **Correlate patches centred on the predicted position**, not whole frames. Then
-   Saturn is at the patch centre in both by construction, the expected answer is
-   ~0, and the search can be bounded -- which structurally excludes the 224 px
-   spurious answers.
-2. **Hann window.** The measured dominant trap is GEOMA's barrel-shaped zero
-   padding: a 100% contrast boundary at identical coordinates in every frame, so
-   the correlator locks to zero shift and reports no motion. Windowing fixes it;
-   cropping does not. (`KI-18`'s reseau grid was the original suspect and is not
-   what dominates -- smoothing at 9 px, which would suppress a 2-5% grid,
-   changes the answer not at all.)
-3. **Agreement at the found shift as the confidence**, because peak strength is
-   not one: a zero-lock scored 3.88 peak-to-next while missing 137 px of real
-   motion. What is used instead is the ordinary correlation coefficient between
-   the two patches once one is shifted onto the other -- unrelated frames score
-   near zero however sharp their phase-correlation peak looked.
+1. **Correlate at output scale.** Every frame is resampled so one working pixel
+   is `REGISTER_CANVAS_PER_WORK_PX` canvas pixels, whatever its camera or zoom.
+   The answer therefore comes out in canvas pixels -- the unit the eye sees --
+   and the 7.5x narrow/wide plate-scale gap stops being a discontinuity, because
+   the scale schedule already resamples both cameras to a common output scale.
 
-   Bidirectional consistency was tried first and is *worthless*: the phase
-   correlation surface of (b, a) is the exact point reflection of (a, b), so the
-   peaks always negate and the check is satisfied identically. Two pure-noise
-   frames passed it with a disagreement of 0.0.
+2. **Taper by the validity mask.** The dominant trap is GEOMA's barrel-shaped
+   zero padding: a 100%-contrast boundary at identical coordinates in every
+   frame, which the correlator locks onto to report no motion at all. Windowing
+   fixes it; cropping does not. A *global* Hann window would also work, and is
+   what this module used through turn 18 -- but it suppresses the frame edges,
+   which is exactly where a Saturn that can appear anywhere would be, so the
+   taper now follows the real data boundary instead (`turns/19/brief.md` §4.6).
+
+3. **Search globally; let agreement choose.** The peak search used to be bounded
+   to a radius about the previous frame's position, which measurably truncated
+   real motion of 230-260 canvas px. Unbounded, the global maximum of the
+   correlation surface is frequently an artifact -- on 4 of 14 good pairs it
+   scored 0.09, 0.00, 0.60 and 0.21 where the bounded answer scored 0.91, 0.58,
+   0.87 and 0.53. So the surface is searched whole, several separated peaks are
+   kept, and the ordinary correlation coefficient picks between them.
+
+4. **Agreement, not peak height, is the confidence.** Peak strength lies: a
+   zero-lock scored 3.88 peak-to-next while missing 137 px of real motion.
+   Bidirectional consistency is worse than useless -- the reversed phase
+   correlation surface is the exact point reflection of the forward one, so the
+   peaks always negate; two pure-noise frames passed it with a disagreement of
+   exactly 0.0.
 """
 
 import math
@@ -46,159 +51,14 @@ from voyager_flyby import config
 
 
 class PairShift(NamedTuple):
-    """The measured residual between two frames, and why to believe it."""
+    """The measured step between two frames, in canvas px, and why to believe it."""
 
     drow: float
     dcol: float
-    peak: float
     agreement: float
     ok: bool
     reason: str
-
-
-def extract_patch(
-    image: np.ndarray, row: float, col: float, size: int
-) -> tuple[np.ndarray, np.ndarray]:
-    """A `size`x`size` patch centred on `(row, col)`, plus a validity mask.
-
-    The centre may be outside the frame, and the patch may hang over the edge;
-    everything not backed by real pixels is marked invalid rather than wrapped
-    or reflected, because a fabricated edge is exactly the stationary feature
-    the Hann window exists to suppress.
-    """
-    half = size // 2
-    r0, c0 = int(round(row)) - half, int(round(col)) - half
-    out = np.zeros((size, size), dtype=np.float32)
-    valid = np.zeros((size, size), dtype=bool)
-
-    sr0, sc0 = max(0, r0), max(0, c0)
-    sr1, sc1 = min(image.shape[0], r0 + size), min(image.shape[1], c0 + size)
-    if sr1 > sr0 and sc1 > sc0:
-        out[sr0 - r0 : sr1 - r0, sc0 - c0 : sc1 - c0] = image[sr0:sr1, sc0:sc1]
-        valid[sr0 - r0 : sr1 - r0, sc0 - c0 : sc1 - c0] = True
-    return out, valid
-
-
-def prepare(patch: np.ndarray, valid: np.ndarray, window: bool = True) -> np.ndarray:
-    """Make a patch correlatable regardless of how it is going to be displayed.
-
-    Invalid pixels -- outside the frame, GEOMA's exact-zero padding, and the
-    missing-data regions of `KI-25` / `KI-29`, which sit below the pedestal
-    floor -- are replaced by the patch median so they carry no structure. Then
-    the patch is centred and robustly scaled, which is what makes this
-    independent of the brightness map: turn 16 and future item 5 change how a
-    frame is *shown* and cannot change what this measures.
-
-    Returns zeros when there is nothing usable, which `correlate` reports as a
-    failure rather than a shift.
-    """
-    usable = valid & (patch > config.NORMALIZE_PEDESTAL_FLOOR_DN)
-    if usable.sum() < config.REGISTER_MIN_VALID_PX:
-        return np.zeros_like(patch)
-
-    med = float(np.median(patch[usable]))
-    x = np.where(usable, patch, med).astype(np.float32) - med
-    scale = float(np.median(np.abs(x[usable]))) * 1.4826
-    if scale <= 0:
-        return np.zeros_like(patch)
-    x /= scale
-
-    if not window:
-        return x
-    w = np.hanning(patch.shape[0])[:, None] * np.hanning(patch.shape[1])[None, :]
-    return x * w
-
-
-def _subpixel(surface: np.ndarray, r: int, c: int) -> tuple[float, float]:
-    """Parabolic refinement about an integer peak."""
-
-    def offset(a, b, cc):
-        d = a - 2 * b + cc
-        return 0.0 if d == 0 else 0.5 * (a - cc) / d
-
-    dr = dc = 0.0
-    if 0 < r < surface.shape[0] - 1:
-        dr = offset(surface[r - 1, c], surface[r, c], surface[r + 1, c])
-    if 0 < c < surface.shape[1] - 1:
-        dc = offset(surface[r, c - 1], surface[r, c], surface[r, c + 1])
-    return float(np.clip(dr, -1, 1)), float(np.clip(dc, -1, 1))
-
-
-def correlate(a: np.ndarray, b: np.ndarray, max_shift: int) -> tuple[float, float, float]:
-    """Phase-correlate two prepared patches; `(drow, dcol, peak)` for b relative to a.
-
-    The search is bounded to `max_shift`. That bound is doing real work, not
-    saving time: unbounded, the strongest peak is frequently an artifact
-    hundreds of pixels away, and where the prior is trustworthy a large answer is
-    a detector failure rather than a discovery.
-    """
-    if not a.any() or not b.any():
-        return 0.0, 0.0, 0.0
-    A = np.fft.fft2(a)
-    B = np.fft.fft2(b)
-    R = A * np.conj(B)
-    R /= np.maximum(np.abs(R), 1e-9)
-    surface = np.fft.fftshift(np.real(np.fft.ifft2(R)))
-
-    n0, n1 = surface.shape
-    cr, cc = n0 // 2, n1 // 2
-    m = max(1, min(max_shift, cr - 2, cc - 2))
-    window = surface[cr - m : cr + m + 1, cc - m : cc + m + 1]
-    i = int(np.argmax(window))
-    wr, wc = np.unravel_index(i, window.shape)
-    r, c = cr - m + wr, cc - m + wc
-    dr, dc = _subpixel(surface, r, c)
-    return float(r - cr + dr), float(c - cc + dc), float(surface[r, c])
-
-
-def agreement(a: np.ndarray, b: np.ndarray, drow: float, dcol: float) -> float:
-    """Correlation coefficient between the patches once b is shifted onto a.
-
-    This is the confidence. Phase-correlation peak height is not: it scored 3.88
-    peak-to-next on a zero-lock that missed 137 px of real motion. Neither is
-    bidirectional consistency, which is satisfied identically by construction.
-    Actual similarity at the claimed alignment is the thing that distinguishes a
-    real match from an accidental peak.
-    """
-    r, c = int(round(drow)), int(round(dcol))
-    shifted = np.roll(np.roll(b, -r, axis=0), -c, axis=1)
-    n0, n1 = a.shape
-    r0, r1 = max(0, -r) + 2, n0 - abs(r) - 2
-    c0, c1 = max(0, -c) + 2, n1 - abs(c) - 2
-    if r1 - r0 < 32 or c1 - c0 < 32:
-        return 0.0
-    x = a[r0:r1, c0:c1].ravel()
-    y = shifted[r0:r1, c0:c1].ravel()
-    if x.std() <= 0 or y.std() <= 0:
-        return 0.0
-    return float(np.corrcoef(x, y)[0, 1])
-
-
-def smooth_correction(values: np.ndarray, window: int) -> np.ndarray:
-    """Split a cumulative error series into the fast part we correct and the slow part we keep.
-
-    Pairwise residuals integrate to a per-frame error estimate, but integrating
-    alone is chaining and chaining drifts without bound -- which is what the
-    previous attempt did, and why it needed the brightness centroid to drag
-    Saturn back. Subtracting a running mean removes the low-frequency component
-    instead of accumulating it, so the slow wander stays with SPICE (the
-    absolute reference we trust) and only the jitter is taken out. Drift is
-    impossible by construction rather than corrected after the fact.
-    """
-    if window <= 1 or values.size == 0:
-        return values
-    n = values.size
-    k = min(window, n)
-    pad = k // 2
-    padded = np.pad(values, (pad, pad), mode="edge")
-    kernel = np.ones(k) / k
-    trend = np.convolve(padded, kernel, mode="same")[pad : pad + n]
-    return values - trend
-
-
-# --------------------------------------------------------------------------
-# working-scale patches: the same angular scale regardless of camera or zoom
-# --------------------------------------------------------------------------
+    rank: int  # which candidate peak won; 0 is the global maximum
 
 
 def _crop_at(image: np.ndarray, r0: int, c0: int, size: int) -> tuple[np.ndarray, np.ndarray]:
@@ -220,33 +80,35 @@ def _crop_at(image: np.ndarray, r0: int, c0: int, size: int) -> tuple[np.ndarray
     return out, valid
 
 
+def work_size(zoom_a: float, zoom_b: float) -> int:
+    """The correlation array size for a pair, from the larger of its two zooms.
+
+    Both frames of a pair must share a shape for the FFT, so the size is chosen
+    from the pair rather than per frame.
+
+    At one canvas pixel per working pixel the array's field of view *is* its
+    size. `REGISTER_WORK_PX_LOW` = 1024 already contains a whole 1000 px source
+    frame at zoom <= 1, which is 70% of rendered frames, and costs a quarter of
+    what the larger array costs. Above that the array covers the whole 2000 px
+    canvas -- everything that can appear on screen, plus half a canvas in each
+    direction. It does not cover the whole source frame at high zoom, where the
+    frame is up to 5,190 canvas px across; the part outside the canvas is never
+    rendered, so that is where the search deliberately stops.
+    """
+    if max(zoom_a, zoom_b) <= 1.0:
+        return config.REGISTER_WORK_PX_LOW
+    return config.REGISTER_WORK_PX_HIGH
+
+
 def working_patch(
-    image: np.ndarray, zoom: float, row: float, col: float
+    image: np.ndarray, zoom: float, row: float, col: float, work: int
 ) -> tuple[np.ndarray, np.ndarray]:
     """A patch at *output* scale, so two frames are comparable whatever their camera.
 
-    Every frame is resampled so that one working pixel is
-    `REGISTER_CANVAS_PER_WORK_PX` canvas pixels. Two consequences, and the
-    second is why the chain can run through a camera change:
-
-    * the measured shift comes out in **canvas** pixels, which is the unit that
-      matters visually. Measuring in source pixels and bounding them there is
-      what made turn 17 worse in the wide-angle regime, where a 3 px correction
-      became 17 canvas px at zoom 5.6;
-    * the narrow and wide cameras differ by 7.5x in plate scale, but the scale
-      schedule already resamples both to a common output scale -- that is what
-      `saturn_centered_scaled` is for -- so after this they are directly
-      comparable and the camera cut is just another pair.
-
-    Working small is deliberate rather than a saving: we are measuring a shift
-    of tens of pixels, the parabolic fit recovers fractions of a working pixel,
-    and downsampling suppresses the reseau grid for free.
-
     Returns the patch and a **soft** validity mask (0..1), which is what lets
-    `prepare` taper the frame's own boundary rather than leaving a step in the
-    middle of the patch.
+    `prepare_working` taper the frame's own boundary rather than leaving a step
+    in the middle of the patch.
     """
-    work = config.REGISTER_WORK_PX
     span = work * config.REGISTER_CANVAS_PER_WORK_PX / max(zoom, 1e-6)
 
     # Sub-pixel positioning. The centre arrives as a float -- it is the chain's
@@ -271,10 +133,23 @@ def working_patch(
     resized = Image.fromarray(patch, mode="F").resize(
         (work, work), Image.Resampling.BILINEAR, box=box
     )
-    soft = Image.fromarray(valid.astype(np.float32), mode="F").resize(
-        (work, work), Image.Resampling.BILINEAR, box=box
-    )
-    return np.asarray(resized, dtype=np.float32), np.asarray(soft, dtype=np.float32)
+    soft = np.asarray(
+        Image.fromarray(valid.astype(np.float32), mode="F").resize(
+            (work, work), Image.Resampling.BILINEAR, box=box
+        ),
+        dtype=np.float32,
+    ).copy()
+
+    # The array's own edge is marked invalid so the taper reaches it even when
+    # the source frame runs past it (zoom > 2). Without the global Hann window
+    # this is the only thing standing between the correlator and a hard crop
+    # boundary, which is the same trap as GEOMA's padding.
+    b = max(2, work // 32)
+    soft[:b, :] = 0.0
+    soft[-b:, :] = 0.0
+    soft[:, :b] = 0.0
+    soft[:, -b:] = 0.0
+    return np.asarray(resized, dtype=np.float32), soft
 
 
 def _boxblur(a: np.ndarray, k: int) -> np.ndarray:
@@ -283,6 +158,26 @@ def _boxblur(a: np.ndarray, k: int) -> np.ndarray:
     kern = np.ones(k, dtype=np.float32) / k
     out = np.apply_along_axis(lambda m: np.convolve(m, kern, mode="same"), 0, a)
     return np.apply_along_axis(lambda m: np.convolve(m, kern, mode="same"), 1, out)
+
+
+def _feather(mask: np.ndarray) -> np.ndarray:
+    """A smoothly tapered version of a validity mask.
+
+    Computed at a quarter scale and resampled back up. The taper is smooth by
+    construction so nothing is lost, and blurring a 2048x2048 array with a
+    128-wide kernel costs 0.19 s -- 58 minutes over the archive, for both
+    patches of every pair.
+    """
+    n = mask.shape[0]
+    small = np.asarray(
+        Image.fromarray(mask, mode="F").resize((n // 4, n // 4), Image.Resampling.BILINEAR),
+        dtype=np.float32,
+    )
+    small = _boxblur(small, max(2, small.shape[0] // 16))
+    return np.asarray(
+        Image.fromarray(small, mode="F").resize((n, n), Image.Resampling.BILINEAR),
+        dtype=np.float32,
+    )
 
 
 def prepare_working(patch: np.ndarray, valid: np.ndarray) -> np.ndarray:
@@ -294,17 +189,15 @@ def prepare_working(patch: np.ndarray, valid: np.ndarray) -> np.ndarray:
     the brightness map -- turn 16 and future item 5 change how a frame is
     *shown*, not what this measures.
 
-    The apodisation tapers **both** the patch edge and the frame's own boundary.
-    The boundary matters: GEOMA pads every frame with exact zeros in a barrel
-    shape, giving a 100%-contrast edge at identical coordinates in every frame,
-    and raw phase correlation locks onto it and confidently reports *no motion*.
-    Tapering by a blurred validity mask is what removes it; cropping does not.
-    Where the frame is smaller than the patch (the approach, at zoom < 1) that
-    boundary sits inside the patch, so a plain Hann window over the patch edge
-    would not reach it.
+    The apodisation follows the **validity mask**, which tapers both the frame's
+    own boundary and the array edge (`working_patch` marks the latter invalid).
+    There is deliberately no global Hann window: it would suppress the frame
+    edges, and with a full-canvas array those edges are exactly where a Saturn
+    the search is meant to find can be.
     """
     inside = valid > 0.5
-    if inside.sum() < config.REGISTER_MIN_VALID_PX:
+    min_valid = config.REGISTER_MIN_VALID_FRACTION * patch.size
+    if inside.sum() < min_valid:
         return np.zeros_like(patch)
     med = float(np.median(patch[inside]))
     scale = float(np.median(np.abs(patch[inside] - med))) * 1.4826
@@ -318,13 +211,129 @@ def prepare_working(patch: np.ndarray, valid: np.ndarray) -> np.ndarray:
     # local sky whatever the pedestal is (KI-25, KI-29).
     x = ((patch - med) / scale).astype(np.float32)
     usable = inside & (x > -config.REGISTER_DROPOUT_SIGMA)
-    if usable.sum() < config.REGISTER_MIN_VALID_PX:
+    if usable.sum() < min_valid:
         return np.zeros_like(patch)
     x = np.where(usable, x, 0.0)
-    n0, n1 = patch.shape
-    hann = np.hanning(n0)[:, None] * np.hanning(n1)[None, :]
-    taper = _boxblur(np.clip(valid, 0.0, 1.0) * usable, max(2, n0 // 16))
-    return x * hann * taper
+    return x * _feather(np.clip(valid, 0.0, 1.0) * usable)
+
+
+def _subpixel(surface: np.ndarray, r: int, c: int) -> tuple[float, float]:
+    """Parabolic refinement about an integer peak."""
+
+    def offset(a, b, cc):
+        d = a - 2 * b + cc
+        return 0.0 if d == 0 else 0.5 * (a - cc) / d
+
+    dr = dc = 0.0
+    if 0 < r < surface.shape[0] - 1:
+        dr = offset(surface[r - 1, c], surface[r, c], surface[r + 1, c])
+    if 0 < c < surface.shape[1] - 1:
+        dc = offset(surface[r, c - 1], surface[r, c], surface[r, c + 1])
+    return float(np.clip(dr, -1, 1)), float(np.clip(dc, -1, 1))
+
+
+def correlation_surface(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """The phase-correlation surface of two prepared patches, origin at the centre."""
+    A = np.fft.rfft2(a)
+    B = np.fft.rfft2(b)
+    R = A * np.conj(B)
+    R /= np.maximum(np.abs(R), 1e-9)
+    return np.fft.fftshift(np.fft.irfft2(R, s=a.shape))
+
+
+def candidate_peaks(surface: np.ndarray, count: int, separation: int) -> list[tuple[float, float]]:
+    """The `count` strongest separated peaks of a correlation surface, sub-pixel refined.
+
+    Each accepted peak blanks a `separation`-wide box about itself, so the
+    candidates are distinct peaks rather than the shoulders of one. This is the
+    replacement for the bounded search: the surface is searched whole and the
+    shortlist is handed to `agreement` to choose between.
+    """
+    remaining = surface.astype(np.float64, copy=True)
+    n0, n1 = surface.shape
+    cr, cc = n0 // 2, n1 // 2
+    out: list[tuple[float, float]] = []
+    for _ in range(count):
+        r, c = np.unravel_index(int(np.argmax(remaining)), remaining.shape)
+        if not np.isfinite(remaining[r, c]) or remaining[r, c] <= 0:
+            break
+        dr, dc = _subpixel(surface, int(r), int(c))
+        out.append((float(r - cr + dr), float(c - cc + dc)))
+        remaining[
+            max(0, r - separation) : r + separation + 1,
+            max(0, c - separation) : c + separation + 1,
+        ] = -np.inf
+    return out
+
+
+def agreement(a: np.ndarray, b: np.ndarray, drow: float, dcol: float) -> float:
+    """Correlation coefficient between the patches once b is shifted onto a.
+
+    This is the confidence, and now also the selector. Phase-correlation peak
+    height is neither: it scored 3.88 peak-to-next on a zero-lock that missed
+    137 px of real motion. Actual similarity at the claimed alignment is the
+    thing that distinguishes a real match from an accidental peak.
+
+    **The roll is by `+drow`, not `-drow`.** `correlate` returns the negative of
+    b's content shift, so undoing that shift means rolling b *by* the returned
+    value. Through turn 18 this rolled the other way and so scored every pair at
+    twice the wrong offset: measured on a pure 9 px shift, 0.0023 at the true
+    peak against 0.9972 at its negation. It went unnoticed because the chain's
+    steps are small and a small shift correlates nearly as well at +d as at -d;
+    what it did instead was silently reject the pairs with genuinely large
+    motion, which is exactly the population that was being held.
+    """
+    r, c = int(round(drow)), int(round(dcol))
+    shifted = np.roll(np.roll(b, r, axis=0), c, axis=1)
+    n0, n1 = a.shape
+    r0, r1 = max(0, r) + 2, n0 - abs(r) - 2
+    c0, c1 = max(0, c) + 2, n1 - abs(c) - 2
+    if r1 - r0 < 32 or c1 - c0 < 32:
+        return 0.0
+    x = a[r0:r1, c0:c1].ravel()
+    y = shifted[r0:r1, c0:c1].ravel()
+    if x.std() <= 0 or y.std() <= 0:
+        return 0.0
+    return float(np.corrcoef(x, y)[0, 1])
+
+
+def _downsample(a: np.ndarray, k: int) -> np.ndarray:
+    if k < 2:
+        return a
+    n = (a.shape[0] // k) * k
+    return a[:n, :n].reshape(n // k, k, n // k, k).mean(axis=(1, 3))
+
+
+def select_shift(a: np.ndarray, b: np.ndarray) -> PairShift:
+    """Search the whole surface, then let agreement choose among the peaks.
+
+    Candidates are scored on a downsampled copy -- a correlation coefficient over
+    four million pixels costs ~50 ms and there are ten of them per pair -- and
+    the winner is then re-scored at full resolution for the record.
+    """
+    if not a.any() or not b.any():
+        return PairShift(0.0, 0.0, 0.0, False, "no usable pixels", 0)
+
+    peaks = candidate_peaks(
+        correlation_surface(a, b),
+        config.REGISTER_CANDIDATE_PEAKS,
+        config.REGISTER_PEAK_SEPARATION_PX,
+    )
+    if not peaks:
+        return PairShift(0.0, 0.0, 0.0, False, "no peak", 0)
+
+    k = config.REGISTER_AGREEMENT_DOWNSAMPLE
+    ad, bd = _downsample(a, k), _downsample(b, k)
+    rank, best = 0, -2.0
+    for i, (dr, dc) in enumerate(peaks):
+        score = agreement(ad, bd, dr / k, dc / k)
+        if score > best:
+            best, rank = score, i
+
+    drow, dcol = peaks[rank]
+    score = agreement(a, b, drow, dcol)
+    ok = score >= config.REGISTER_MIN_AGREEMENT
+    return PairShift(drow, dcol, score, ok, "" if ok else "no shift matches", rank)
 
 
 def measure_chain_step(
@@ -343,16 +352,12 @@ def measure_chain_step(
     cutting the patch around the prediction would let the error this is meant to
     measure push Saturn away from the patch centre.
     """
-    a = prepare_working(*working_patch(prev_image, prev_zoom, *prev_center))
-    b = prepare_working(*working_patch(image, zoom, *center))
-    if not a.any() or not b.any():
-        return PairShift(0.0, 0.0, 0.0, 0.0, False, "no usable pixels")
-
-    dr, dc, peak = correlate(a, b, config.REGISTER_MAX_SEARCH_WORK_PX)
-    score = agreement(a, b, dr, dc)
+    work = work_size(prev_zoom, zoom)
+    a = prepare_working(*working_patch(prev_image, prev_zoom, *prev_center, work))
+    b = prepare_working(*working_patch(image, zoom, *center, work))
+    res = select_shift(a, b)
     per = config.REGISTER_CANVAS_PER_WORK_PX
-    ok = score >= config.REGISTER_MIN_AGREEMENT
-    return PairShift(dr * per, dc * per, peak, score, ok, "" if ok else "weak match")
+    return res._replace(drow=res.drow * per, dcol=res.dcol * per)
 
 
 def drag_alpha(halflife_seconds: float, framerate: float) -> float:

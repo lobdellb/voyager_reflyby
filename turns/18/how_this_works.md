@@ -1,5 +1,14 @@
 # How registration works — a reading guide
 
+> **Superseded by turn 19. Do not read this as a description of the code.**
+> Turn 19 removed holding, the blind-frame counter, the reseed and the
+> cadence-gap rule; went to 1 canvas px per working px with a per-pair array
+> size; made the peak search global with agreement selecting among candidates;
+> dropped the global Hann window; changed the chain-break rule; and fixed the
+> sign bug in `agreement` (`KI-31`) that §10 below was unknowingly measuring the
+> consequences of. `SPEC.md` § *Frame-to-frame registration* describes the
+> current code. This file is kept as the frozen record of turn 18.
+
 Written to be read next to the code. Everything here was checked against the
 files as they stand, not recalled. Where the code has a problem I have said so
 rather than described the intent.
