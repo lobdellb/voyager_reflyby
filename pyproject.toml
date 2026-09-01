@@ -49,3 +49,9 @@ select = ["E", "F", "I", "W", "UP", "B"]
 [tool.ruff.lint.per-file-ignores]
 # marimo cells end in a bare expression to display it; that's the idiom, not a bug
 "src/analysis/*" = ["B018"]
+
+
+[tool.marimo.runtime]
+output_max_bytes = 10_000_000
+
+

@@ -1,6 +1,6 @@
 import marimo
 
-__generated_with = "0.23.13"
+__generated_with = "0.24.0"
 app = marimo.App(width="medium")
 
 
@@ -39,9 +39,15 @@ def _():
 
 
 @app.cell
+def _(df_cog):
+    df_cog[:4000].shape
+    return
+
+
+@app.cell
 def _(df_cog, px):
     fig_xy = px.scatter(
-        df_cog,
+        df_cog[:4000],
         x="cog_col",
         y="cog_row",
         color="image_time",
@@ -61,14 +67,14 @@ def _(df_cog, px):
 
 @app.cell
 def _(df_cog, px):
-    px.scatter(df_cog, x="image_time", y="cog_col", opacity=0.4, title="cog_col vs image_time")
+    px.scatter(df_cog[:4000], x="image_time", y="cog_col", opacity=0.4, title="cog_col vs image_time")
     return
 
 
 @app.cell
 def _(df_cog, px):
     px.scatter(
-        df_cog, x="image_time", y="cog_spread_px", opacity=0.4, title="cog_spread_px vs image_time"
+        df_cog[:4000], x="image_time", y="cog_spread_px", opacity=0.4, title="cog_spread_px vs image_time"
     )
     return
 
