@@ -154,6 +154,7 @@ def export(
     c,
     name="basic",
     annotate=False,
+    triage=False,
     compare=False,
     limit=None,
     since=None,
@@ -169,6 +170,15 @@ def export(
     identical frame list; --limit N, --since and --until (YYYY-MM-DD) narrow the
     frame list for a quick look.
 
+    --annotate draws a small frame/time/product_id caption, meant to be read
+    paused. --triage draws a bigger, background-boxed version of the same
+    caption, meant to be read while scrubbing, plus a FALLBACK/CLIPPED flag
+    whenever this loop's own placement fallback or edge-clipping fired for that
+    frame -- built for: watch the video, note a problem frame's number and
+    product_id, then look that product_id up (`frames.csv` in the run
+    directory, or the `notebook-centering` frame selector) to see what
+    happened. Implies annotation is on even without --annotate.
+
     --resume DIR re-enters an existing run directory and renders only the frames
     whose PNGs are missing, then encodes. For an interrupted render: a full one
     is ~35 minutes and restarting from zero never finishes on a machine that
@@ -181,6 +191,7 @@ def export(
     run_export(
         name,
         annotate=annotate,
+        triage_annotate=triage,
         compare=compare,
         limit=int(limit) if limit is not None else None,
         since=since,
@@ -458,3 +469,9 @@ def notebook_cog(c):
 def notebook_spice(c):
     """Launch the SPICE geometry diagnostics notebook."""
     _notebook(c, "spice")
+
+
+@task(name="notebook-centering")
+def notebook_centering(c):
+    """Launch the CoG-vs-frame-centre centering diagnostics notebook."""
+    _notebook(c, "centering")

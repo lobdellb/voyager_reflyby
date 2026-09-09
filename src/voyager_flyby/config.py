@@ -227,6 +227,17 @@ ANNOTATE_POS_XY = (10, 10)  # canvas pixels, top-left origin
 ANNOTATE_FONT_NAME = "DejaVuSansMono.ttf"
 ANNOTATE_FONT_SIZE = 14
 
+# Triage annotation (`--triage` on `inv export`): a bigger, background-boxed
+# overlay meant to be read while scrubbing a 2000px-canvas video, not just when
+# paused -- ANNOTATE_FONT_SIZE=14 disappears at that scale. Frame number is the
+# thing to jot down while watching; product_id and time are there so the frame
+# resolves without a second lookup once you go inspect it (`frames.csv`, or the
+# `notebook-centering` frame selector, ties back to the same product_id).
+TRIAGE_ANNOTATE_FONT_SIZE = 40
+TRIAGE_ANNOTATE_BG_COLOR = (0, 0, 0)
+TRIAGE_ANNOTATE_BG_PADDING = 10
+TRIAGE_FLAG_COLOR = (255, 80, 80)  # fallback / clipped -- known, self-explaining problems
+
 # Frame-to-frame registration (item 4; KI-5) -- turn 18
 #
 # Each frame is aligned to the one before it, so consecutive frames match by

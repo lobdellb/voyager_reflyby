@@ -51,6 +51,7 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-30 | The archive's `_CALIB` product renders 18 frames at half scale | Defect | Open (external) — excluded in turn 15 |
 | KI-31 | Registration's confidence measure was evaluated at the negated shift | Defect | **Fixed in turn 19** |
 | KI-32 | Large frame-to-frame shifts near closest approach are applied with nothing to gate them | Compromise | Open — deliberate, turn 19 |
+| KI-33 | `notebook-centering`'s correlation-surface panel assumes its `df` ordering matches `register`'s chain, unverified per-frame | Compromise | Open (deliberate) |
 
 ---
 
@@ -1671,3 +1672,34 @@ shift on **0 of 24 real pairs**.
 
 The grid may still matter for sub-pixel accuracy. It is not what makes a
 correlator report no motion, at either scale.
+
+
+## KI-33 — `notebook-centering`'s correlation-surface panel assumes its `df` ordering matches `register`'s chain, unverified per-frame
+
+**Category:** Compromise **Status:** Open (deliberate) **Found:** this session
+**Where:** `src/analysis/notebook_centering.py` (panel 6)
+
+The panel reconstructs the exact working-scale patches `register.py` compared
+for a selected frame, by taking `df.iloc[frame_number - 1]` as "the previous
+frame in the chain" and pulling that row's accumulated offset
+(`register.canvas_drow/canvas_dcol`) as the search's starting point. That is
+only correct if `df`'s row order — time-ordered, restricted to
+`export.select_frames` frames that also have a computed CoG — exactly matches
+`RegisterStage.frames()`'s own traversal, which runs over *all* of
+`export.select_frames` regardless of whether CoG is null.
+
+It happens to hold today: every one of the 9,168 `export.select_frames` rows
+also has a non-null `image_cog` row, verified by direct count while building
+the panel. If a future re-run ever left some export-selected frame without a
+CoG (a failed load, a zero-mass frame), that frame would silently drop out of
+`df` while staying in `register`'s chain, and the panel would reconstruct the
+*wrong* pair for whichever frame lands at its old position — with no error, just
+a mismatched surface. The panel does not check `chain_id` or otherwise verify
+adjacency before assuming it.
+
+**Why left open.** Fixing it properly means resolving "previous chain frame" by
+querying `register` for adjacency (or storing an explicit predecessor id) rather
+than by position, which is more machinery than a diagnostic notebook panel
+warrants unless the assumption actually breaks. Recorded here so that if panel 6
+ever shows an inexplicable surface, the coverage assumption is the first thing
+to check.

@@ -49,14 +49,14 @@ FONT_DIRS = [
 PROGRESS_EVERY = 200
 
 
-def _load_font() -> ImageFont.FreeTypeFont:
+def _load_font(size: int = config.ANNOTATE_FONT_SIZE) -> ImageFont.FreeTypeFont:
     try:
-        return ImageFont.truetype(config.ANNOTATE_FONT_NAME, config.ANNOTATE_FONT_SIZE)
+        return ImageFont.truetype(config.ANNOTATE_FONT_NAME, size)
     except OSError:
         for d in FONT_DIRS:
             path = d / config.ANNOTATE_FONT_NAME
             if path.exists():
-                return ImageFont.truetype(str(path), config.ANNOTATE_FONT_SIZE)
+                return ImageFont.truetype(str(path), size)
     raise RuntimeError(
         f"font {config.ANNOTATE_FONT_NAME!r} not found (looked in PIL's search path and "
         f"{[str(d) for d in FONT_DIRS]})"
@@ -336,12 +336,36 @@ def crop_resize(
     return resized, offset
 
 
-def _annotate(img: Image.Image, font: ImageFont.FreeTypeFont, lines: list[str]) -> None:
+def _annotate(
+    img: Image.Image,
+    font: ImageFont.FreeTypeFont,
+    lines: list[str],
+    bg_color: tuple[int, int, int] | None = None,
+    colors: list[tuple[int, int, int]] | None = None,
+) -> None:
+    """Draw `lines` at ANNOTATE_POS_XY, one per row.
+
+    `bg_color` draws a solid box behind the text block first, sized to fit --
+    for a frame number meant to be read while a video is scrubbing rather than
+    paused, legibility against an arbitrary (possibly bright) background beats
+    a subtle overlay. `colors` lets one line (e.g. a problem flag) stand out
+    from the rest; it defaults to ANNOTATE_COLOR for every line, unchanged from
+    before this parameter existed.
+    """
     draw = ImageDraw.Draw(img)
     x, y = config.ANNOTATE_POS_XY
-    for line in lines:
-        draw.text((x, y), line, fill=config.ANNOTATE_COLOR, font=font)
-        y += config.ANNOTATE_FONT_SIZE + 2
+    colors = colors or [config.ANNOTATE_COLOR] * len(lines)
+    line_h = font.size + 2
+    if bg_color is not None:
+        pad = config.TRIAGE_ANNOTATE_BG_PADDING
+        widths = [draw.textlength(line, font=font) for line in lines]
+        draw.rectangle(
+            (x - pad, y - pad, x + max(widths) + pad, y + line_h * len(lines) + pad),
+            fill=bg_color,
+        )
+    for line, color in zip(lines, colors, strict=True):
+        draw.text((x, y), line, fill=color, font=font)
+        y += line_h
 
 
 # --------------------------------------------------------------------------
@@ -610,6 +634,7 @@ def _render_dwell_section(
     font,
     manifest: FrameManifest | None = None,
     meta: dict | None = None,
+    triage: bool = False,
 ) -> int:
     """Emit the held stills. Returns the last output frame index written.
 
@@ -625,17 +650,15 @@ def _render_dwell_section(
             image = pickle.load(f)
         canvas_arr = render_dwell_canvas(image, entry.stretch, entry.zoom)
         img = Image.fromarray(canvas_arr, mode="L")
-        if annotate:
+        if annotate or triage:
             img = img.convert("RGB")
-            _annotate(
-                img,
-                font,
-                [
-                    f"frame {index + 1:05d}  DWELL",
-                    f"hold  {entry.hold_seconds:g}s  [{entry.stretch}]",
-                    f"pid   {entry.product_id}",
-                ],
-            )
+            lines = [
+                f"frame {index + 1:05d}  DWELL",
+                f"hold  {entry.hold_seconds:g}s  [{entry.stretch}]",
+                f"pid   {entry.product_id}",
+            ]
+            bg = config.TRIAGE_ANNOTATE_BG_COLOR if triage else None
+            _annotate(img, font, lines, bg_color=bg)
         count = entry.frame_count(config.EXPORT_FRAMERATE)
         for recipe in recipes:
             first = frame_dirs[recipe] / f"image_{index + 1:05d}.png"
@@ -663,6 +686,7 @@ def _render_dwell_section(
 def run_export(
     name: str = "basic",
     annotate: bool = False,
+    triage_annotate: bool = False,
     compare: bool = False,
     limit: int | None = None,
     since: str | None = None,
@@ -747,6 +771,7 @@ def run_export(
         )
 
     font = _load_font() if annotate else None
+    triage_font = _load_font(config.TRIAGE_ANNOTATE_FONT_SIZE) if triage_annotate else None
     fallbacks = dict.fromkeys(recipes, 0)
     clipped = dict.fromkeys(recipes, 0)
     skipped = 0
@@ -763,9 +788,10 @@ def run_export(
                 recipes,
                 images_dir,
                 annotate,
-                font,
+                triage_font if triage_annotate else font,
                 manifest,
                 dwell_meta,
+                triage=triage_annotate,
             )
         index += 1
         keys = row.keys()
@@ -790,6 +816,7 @@ def run_export(
 
         for recipe in recipes:
             placement = RECIPES[recipe](row)
+            is_fallback = placement is None
             if placement is None:
                 placement = _place_basic(row)
                 fallbacks[recipe] += 1
@@ -799,7 +826,8 @@ def run_export(
                 int(round(half - placement.zoom * placement.center_row)),
                 int(round(half - placement.zoom * placement.center_col)),
             )
-            if is_clipped(offset, (config.EXPORT_SOURCE_SIZE,) * 2):
+            was_clipped = is_clipped(offset, (config.EXPORT_SOURCE_SIZE,) * 2)
+            if was_clipped:
                 clipped[recipe] += 1
 
             if placement.zoom == 1.0 and not placement.rotation_deg:
@@ -821,18 +849,37 @@ def run_export(
                 canvas_arr = rescale(placed, row["p01"], row["p99"])
 
             img = Image.fromarray(canvas_arr, mode="L")
-            if annotate:
+            if annotate or triage_annotate:
                 img = img.convert("RGB")
                 utc_naive = row["image_time"].astimezone(UTC).replace(tzinfo=None)
-                _annotate(
-                    img,
-                    font,
-                    [
-                        f"frame {index:05d}",
-                        f"time  {utc_naive.isoformat()}Z",
-                        f"pid   {row['product_id']}",
-                    ],
-                )
+                lines = [
+                    f"frame {index:05d}",
+                    f"time  {utc_naive.isoformat()}Z",
+                    f"pid   {row['product_id']}",
+                ]
+                colors = [config.ANNOTATE_COLOR] * len(lines)
+                if triage_annotate:
+                    # The two failure modes this loop already diagnoses, spelled
+                    # out on the frame itself: many "problem frames" a triage
+                    # pass turns up are explained the moment they're visible,
+                    # with no notebook trip required.
+                    flags = []
+                    if is_fallback:
+                        flags.append("FALLBACK: recipe placement failed, source-centred")
+                    if was_clipped:
+                        flags.append("CLIPPED: source runs past the canvas edge")
+                    if flags:
+                        lines += flags
+                        colors += [config.TRIAGE_FLAG_COLOR] * len(flags)
+                    _annotate(
+                        img,
+                        triage_font,
+                        lines,
+                        bg_color=config.TRIAGE_ANNOTATE_BG_COLOR,
+                        colors=colors,
+                    )
+                else:
+                    _annotate(img, font, lines)
             img.save(frame_dirs[recipe] / f"image_{index:05d}.png")
 
         if (position + 1) % PROGRESS_EVERY == 0:

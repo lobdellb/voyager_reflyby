@@ -1041,7 +1041,7 @@ SPICE, so it unit-tests without fixtures).
 
 ### Export & compilation
 
-**`inv export [--name RECIPE] [--annotate] [--compare] [--limit N]
+**`inv export [--name RECIPE] [--annotate] [--triage] [--compare] [--limit N]
 [--since D] [--until D] [--resume DIR]`**
 
 Not tracked in the DB. Overwrite-safe by output-path timestamping.
@@ -1088,8 +1088,24 @@ slides within the canvas, so the black edges move. That is intended, not a
 defect.
 
 **Frames are written grayscale** (`mode="L"`), which roughly halves both runtime
-and disk against RGB and matches the source data. `--annotate` promotes to RGB,
-because `ANNOTATE_COLOR` is not grey.
+and disk against RGB and matches the source data. `--annotate` or `--triage`
+promotes to RGB, because the overlay colours are not grey.
+
+**`--triage` is a second, purpose-built annotation style** for scrubbing a
+rendered video to find problem frames rather than reading a paused one: bigger
+text (`TRIAGE_ANNOTATE_FONT_SIZE` vs `ANNOTATE_FONT_SIZE`) on a solid background
+box (`TRIAGE_ANNOTATE_BG_COLOR`), so it stays legible against whatever the frame
+holds. It implies annotation even without `--annotate`, and if `--annotate` is
+also given `--triage` wins. It draws the same three lines as `--annotate`
+(frame/time/product_id), plus a red (`TRIAGE_FLAG_COLOR`) `FALLBACK` line when
+that recipe's placement fell back to source-centred and/or a `CLIPPED` line
+when the source ran past the canvas edge — the two failure modes the render
+loop already computes per frame, surfaced on the frame itself. The intended
+loop: watch the video, note a problem frame's number and `product_id`, then
+resolve what happened either via that run's `frames.csv` or by typing the
+`product_id`'s frame number into `notebook-centering`'s frame selector (§
+Diagnostic notebooks), which can additionally show the `register` correlation
+surface behind that frame's placement.
 
 **Scaling is applied after centring.** Because Saturn sits at the canvas centre
 it is the fixed point of the scaling, so scaling the centred canvas and scaling
@@ -1224,11 +1240,15 @@ Frame numbers are zero-padded to 5 digits, starting at `00000`.
     - Rescale: `v = np.clip((image - p01) / (p99 - p01), 0, 1) * 255` → `uint8`.
     - Create a black uint8 canvas of shape `(EXPORT_CANVAS_SIZE, EXPORT_CANVAS_SIZE)
       = (2000, 2000)`. Paste `v` at the recipe's offset, clipping at the edges.
-    - If `--annotate`: draw at `ANNOTATE_POS_XY` in `ANNOTATE_COLOR` using
-      `ANNOTATE_FONT_NAME` at `ANNOTATE_FONT_SIZE`, three lines:
-      `frame {i:05d}`, `time  {image_time.isoformat()}Z`, `pid   {product_id}`.
-    - Save `images/image_{i:05d}.png` (Pillow, mode `L`; promoted to RGB only
-      by `--annotate`).
+    - If `--annotate` (and not `--triage`): draw at `ANNOTATE_POS_XY` in
+      `ANNOTATE_COLOR` using `ANNOTATE_FONT_NAME` at `ANNOTATE_FONT_SIZE`, three
+      lines: `frame {i:05d}`, `time  {image_time.isoformat()}Z`,
+      `pid   {product_id}`.
+    - If `--triage`: draw the same three lines at `TRIAGE_ANNOTATE_FONT_SIZE` on
+      a `TRIAGE_ANNOTATE_BG_COLOR` box, plus a `TRIAGE_FLAG_COLOR` line per
+      `FALLBACK`/`CLIPPED` condition that fired for this frame and recipe.
+    - Save `images/image_{i:05d}.png` (Pillow, mode `L`; promoted to RGB by
+      `--annotate` or `--triage`).
 7. Stitch: `ffmpeg -y -framerate {EXPORT_FRAMERATE} -i images/image_%05d.png
    {EXPORT_FFMPEG_ARGS} video.mp4`.
 
@@ -1276,9 +1296,9 @@ window the section plays in, so enabling one makes the film jump in time
 (`KI-19`).
 
 **Named recipes only.** No `--through-stage` flag; adding a new export shape means
-adding a new named recipe. `--annotate`, `--compare`, `--limit` and `--resume` are
-not export shapes — they annotate, run two existing recipes, truncate, and finish
-an interrupted run respectively.
+adding a new named recipe. `--annotate`, `--triage`, `--compare`, `--limit` and
+`--resume` are not export shapes — they annotate (two different ways), run two
+existing recipes, truncate, and finish an interrupted run respectively.
 
 
 ## Diagnostic notebooks
@@ -1309,6 +1329,34 @@ launched via `inv notebook-<stage>`.
   ring opening angle vs time (crosses zero at the Nov 12/13 ring-plane
   crossing); phase angle vs time; agreement with `opus_geometry` on the overlap;
   frame-to-frame jitter with and without centring.
+- **`notebook-centering`** — restricted to `export.select_frames`, i.e. the
+  actual timelapse frame list (is_used, right camera for that date, not an
+  excluded filter, not inside the dwell window) rather than every CoG-computed
+  frame, so the numbers describe what the film will actually show. For each of
+  those frames: distance from brightness CoG to frame centre vs a 0-indexed
+  `frame_number` (hover shows `product_id` / `image_time`), overlaid with a
+  configurable-width Gaussian-weighted moving average (default 150 frames ≈ 5 s
+  at 30 fps; nearer frames weigh more, edges renormalize instead of biasing
+  toward zero) as a read on the "correct" baseline distance at each point in
+  the encounter; the same raw distance measured via the SPICE prediction,
+  overlaid for comparison; the direct CoG↔SPICE disagreement (isolates the
+  `KI-6` centroid bias); CoG offset scaled by Saturn's predicted apparent
+  radius; `cog_spread_px`/`cog_edge_dist_px` for reference. A typed frame
+  number renders that frame full-size with the brightness CoG as a large red
+  marker, the frame centre as a white cross, and the SPICE prediction (when
+  available) as a cyan X. A final panel reconstructs the `register` stage's
+  own phase-correlation surface for that frame against its predecessor in the
+  chain — calling `register.working_patch`/`prepare_working`/
+  `correlation_surface`/`candidate_peaks` directly rather than re-deriving the
+  maths, so it cannot disagree with what the pipeline actually decided — and
+  plots it as a `dcol`-by-`drow` heatmap (cropped to the region spanning the
+  candidate peaks, then stride-downsampled to a ~400px cap: the full array is
+  up to 2048×2048 float64 sent as JSON numbers, since a numeric colorbar needs
+  real values, which silently exceeded marimo's per-output size limit before
+  this was added). Candidate peaks are marked, the one `register` chose is
+  starred, and the caption reports `status`/`agreement`/`candidate_rank` read
+  straight from the `register` table. Chain-seed frames (`status='seeded'`,
+  no predecessor to compare against) show an explanatory message instead.
 
 
 ### Bad-image triage
@@ -1472,8 +1520,9 @@ Each task declares and runs its dependencies.
   cached external responses rather than of `is_used`. Use it rather than
   `mark-dirty --cascade` when the *input set* changes: dirtying re-runs the
   stages but leaves orphan rows for products that are no longer `is_used`.
-- `inv export [--name RECIPE] [--annotate] [--compare] [--limit N] [--since D]
-  [--until D] [--resume DIR]` — run the untracked export.
+- `inv export [--name RECIPE] [--annotate] [--triage] [--compare] [--limit N]
+  [--since D] [--until D] [--resume DIR]` — run the untracked export. `--triage`
+  is the problem-frame-hunting overlay (§ Export & compilation).
 - `inv mark-dirty <stage> [--product <pid>] [--cascade]` — dirty control.
 - `inv status` — per-stage counts of done vs pending, plus the SPICE pointing
   coverage breakdown once `spice_geometry` exists.
