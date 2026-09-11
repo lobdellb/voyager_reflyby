@@ -232,12 +232,24 @@ def _subpixel(surface: np.ndarray, r: int, c: int) -> tuple[float, float]:
     return float(np.clip(dr, -1, 1)), float(np.clip(dc, -1, 1))
 
 
-def correlation_surface(a: np.ndarray, b: np.ndarray) -> np.ndarray:
-    """The phase-correlation surface of two prepared patches, origin at the centre."""
+def correlation_surface(a: np.ndarray, b: np.ndarray, gamma: float | None = None) -> np.ndarray:
+    """The phase-correlation surface of two prepared patches, origin at the centre.
+
+    `gamma` (KI-34) interpolates the cross-power spectrum's whitening between
+    full (0.0, the default -- classic phase correlation, every frequency
+    weighted equally regardless of its real strength) and none (1.0, ordinary
+    cross-correlation, dominated by the strongest/lowest frequencies):
+    `R_gamma = R * |R|^(gamma - 1)`. Read from `config.REGISTER_WHITENING_GAMMA`
+    when not given explicitly, so the pipeline's default is set in one place.
+    Not exposed as a stage parameter or CLI flag -- see KI-34 for why.
+    """
+    if gamma is None:
+        gamma = config.REGISTER_WHITENING_GAMMA
     A = np.fft.rfft2(a)
     B = np.fft.rfft2(b)
     R = A * np.conj(B)
-    R /= np.maximum(np.abs(R), 1e-9)
+    mag = np.maximum(np.abs(R), 1e-9)
+    R = R * np.power(mag, gamma - 1.0)
     return np.fft.fftshift(np.fft.irfft2(R, s=a.shape))
 
 

@@ -188,6 +188,50 @@ def test_both_frames_of_a_pair_get_the_same_array_size():
     assert register.work_size(5.19, 0.66) == register.work_size(0.66, 5.19)
 
 
+def test_gamma_zero_is_the_pipeline_default_and_matches_the_old_formula():
+    """`REGISTER_WHITENING_GAMMA` defaults to 0.0 -- KI-34's fix is not built yet.
+
+    Guards two things at once: that the config default is still full whitening
+    (every turn 17-19 measurement was taken there, and nothing has re-validated
+    a different setting), and that an explicit `gamma=0.0` reproduces the exact
+    `R / |R|` formula this replaced, so the refactor changed nothing by default.
+    """
+    from voyager_flyby import config
+
+    assert config.REGISTER_WHITENING_GAMMA == 0.0
+
+    a, b = _scene(), _scene((9, -6))
+    surface_default = register.correlation_surface(_prep(a), _prep(b))
+    surface_explicit = register.correlation_surface(_prep(a), _prep(b), gamma=0.0)
+    np.testing.assert_allclose(surface_default, surface_explicit)
+
+
+def test_gamma_interpolates_toward_unwhitened_cross_correlation():
+    """`gamma=1.0` should behave like ordinary correlation, not phase correlation.
+
+    Reuses the zero-lock fixture from
+    `test_the_selector_prefers_a_true_match_over_a_stronger_spurious_peak`: at
+    gamma=0 the stationary high-frequency artifact wins the vote (that is the
+    whole point of the fixture). At gamma=1, amplitude is no longer discarded,
+    so the band-limited, high-variance true motion should dominate instead --
+    the failure this stage's `agreement`-based selector exists to route around
+    should not need routing around at gamma=1 on this fixture.
+    """
+    rng = np.random.default_rng(3)
+    texture = register._boxblur(rng.normal(0, 1, (SIZE, SIZE)).astype(np.float32), 8) * 160.0
+    stationary = rng.normal(0, 4.0, (SIZE, SIZE)).astype(np.float32)
+    a = _prep((texture + stationary).astype(np.float32))
+    b = _prep((np.roll(np.roll(texture, 9, 0), -6, 1) + stationary).astype(np.float32))
+
+    surface = register.correlation_surface(a, b, gamma=1.0)
+    n0 = surface.shape[0] // 2
+    r, c = np.unravel_index(np.argmax(surface), surface.shape)
+    # The surface reports the negative of b's content shift (same convention
+    # `select_shift`/`agreement` use elsewhere in this file), so a +9,-6 roll
+    # of b's content peaks at -9,+6.
+    assert (r - n0, c - n0) == (-9, 6)
+
+
 # --------------------------------------------------------------------------
 # the measured traps
 # --------------------------------------------------------------------------

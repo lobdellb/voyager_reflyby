@@ -297,6 +297,18 @@ REGISTER_DROPOUT_SIGMA = 8.0
 # Drift control. Half-life in seconds of finished video, so it is a statement
 # about what the eye sees rather than about frame counts.
 REGISTER_DRAG_HALFLIFE_S = 1.0
+
+# Spectral whitening exponent for `register.correlation_surface` (KI-34).
+# R_gamma = R * |R|^(gamma - 1): 0.0 is full whitening -- classic phase
+# correlation / PHAT, every frequency counted equally regardless of how much
+# real signal it carried -- and 1.0 is ordinary, unwhitened cross-correlation.
+# 0.0 is the validated default (turns 17-19's measurements are all at this
+# setting) and is not wired to any CLI flag or stage parameter; changing it
+# means editing this constant or setting it at runtime before calling the
+# stage directly, deliberately, until KI-34's fix is actually built and
+# re-validated against a labeled pair set rather than the single pair that
+# motivated it.
+REGISTER_WHITENING_GAMMA = 0.0
 # The blind-frame counter, the reseed and the cadence-gap rule are gone (turn
 # 19). A frame is never refused a measurement for being far from its predecessor
 # in time; if the two frames match, the gap did not matter, and if they do not,

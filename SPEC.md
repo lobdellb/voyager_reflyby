@@ -932,6 +932,17 @@ is satisfied identically by construction, since the reversed correlation surface
 is the point reflection of the forward one. It is evaluated at `+drow`, which is
 the direction that undoes the measured shift; getting that backwards is `KI-31`.
 
+**The whitening itself is tunable but not tuned.** `correlation_surface` accepts
+`gamma`, defaulting to `config.REGISTER_WHITENING_GAMMA = 0.0` — full spectral
+whitening (`R / |R|`, every frequency weighted equally regardless of real
+strength); `gamma=1.0` is ordinary, unwhitened cross-correlation, and values
+between interpolate. 0.0 is what every measurement on this page was taken at,
+and it is not wired to any CLI flag or stage parameter — overriding it means
+calling `register.correlation_surface`/the stage directly. `KI-34` found a pair
+where full whitening buries the correct peak entirely (outside the top 200
+separated local maxima of the surface) and a softer setting recovers it, but
+that is one pair, not a validated replacement for the default.
+
 **The chain breaks in two places**, neither of them the camera: the dwell window,
 where the video is cut anyway, and a change of `centering`, where the schedule
 switches between placing a frame on SPICE's prediction and placing it at the

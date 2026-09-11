@@ -52,6 +52,7 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-31 | Registration's confidence measure was evaluated at the negated shift | Defect | **Fixed in turn 19** |
 | KI-32 | Large frame-to-frame shifts near closest approach are applied with nothing to gate them | Compromise | Open — deliberate, turn 19 |
 | KI-33 | `notebook-centering`'s correlation-surface panel assumes its `df` ordering matches `register`'s chain, unverified per-frame | Compromise | Open (deliberate) |
+| KI-34 | Full phase-only whitening can bury the correct correlation peak on a faint pair; a softer transform is untried | Compromise | Open — deferred |
 
 ---
 
@@ -1703,3 +1704,81 @@ than by position, which is more machinery than a diagnostic notebook panel
 warrants unless the assumption actually breaks. Recorded here so that if panel 6
 ever shows an inexplicable surface, the coverage assumption is the first thing
 to check.
+
+
+## KI-34 — Full phase-only whitening can bury the correct correlation peak on a faint pair; a softer transform is untried
+
+**Category:** Compromise **Status:** Open — deferred, found this session
+**Where:** `register.correlation_surface`
+
+`correlation_surface` divides the cross-power spectrum by its own magnitude at
+every frequency (`R / |R|`) — classic phase correlation, sometimes called
+"PHAT". Every spatial frequency ends up weighted equally, however strong or
+weak (however noisy) its real content was. That is what gives sharp, sub-pixel
+peaks on a normal pair, and it is also a known, named weakness: a frame with a
+lot of weak, uncorrelated high-frequency content (sensor noise, cosmic-ray
+hits, faint fixed-pattern texture) gets amplified to compete on equal footing
+with the real, larger, correlated feature — here, Saturn's disk.
+
+**One measured case, not a survey.** Frames 02135→02136 of the
+`export_saturn_stabilized_20260902_042312` render
+(`C3341127_GEOMED`→`C3341133_GEOMED`, a GREEN→UV filter change 4m48s apart) is
+the one pair actually measured wrong end to end this session. On it, full
+whitening (γ=0 below) never puts the correct answer anywhere near the top of
+the surface — it ranks **1,142nd of 1,048,576** surface pixels, outside even
+the top 200 separated local maxima — so the pipeline's 12-candidate shortlist
+never contains it, and the frame it picked instead scores 0.11 real-pixel
+agreement (`register.agreement`), against **0.92** at the true offset. This is
+a *different* failure from `KI-32`'s: not a shift picked wrong from a shortlist
+that had the right answer, but a shortlist that never had it, and it happens
+51 days before closest approach (`KI-32`'s tail is concentrated near it), so
+faint/filter-changed frames are a distinct source of bad correlations from
+large real slews.
+
+**What was tried, informally, and not adopted.** Generalizing the whitening to
+`R_γ = R * |R|^(γ-1)` — γ=0 is today's full whitening, γ=1 is ordinary
+(unwhitened) cross-correlation, γ in between interpolates — is the standard
+"Generalized Cross-Correlation" family (Knapp & Carter 1976). On this one pair,
+γ=0.25 alone moves the top peak from 0.00 to 0.92 real-pixel agreement, landing
+almost exactly on the offset a brute-force ±15px search independently confirms
+is best.
+
+The exponent itself is now real code — `register.correlation_surface(a, b,
+gamma=...)`, defaulting to `config.REGISTER_WHITENING_GAMMA = 0.0` (unchanged
+behaviour; regression-tested against the pre-existing `R / |R|` formula) — but
+it is **not** adopted as the pipeline's default and **not** wired to any CLI
+flag or stage parameter. One pair is not a validation set: the existing
+14/24-good-pair, 10-held-pair measurements that justified turn 19's design (see
+the `KI-7`/`KI-18` entries above and `turns/19/brief.md` §4) were never saved as
+a re-runnable fixture, so changing the default whitening today would be tuning
+against a single anecdote, exactly the mistake this project's "never validate a
+plausible number on only the case that agrees with it" rule (see `CLAUDE.md`)
+exists to catch. A one-off render at γ=0.25, for visual inspection only, was
+produced by editing the constant and calling the stage directly against a
+separate copy of the cache DB — see the render's own notes for where.
+
+Other directions discussed, further off and also not attempted:
+
+- **Smooth the magnitude before dividing** (the SCOT variant) rather than
+  exponentiating it — divide `R` by a locally-averaged `|A|·|B|` instead of the
+  instantaneous per-pixel value, so an individual frequency bin that happens to
+  have near-zero power in both spectra doesn't get divided up to full unit
+  weight. This targets the specific instability more precisely than a flat γ,
+  which softens everywhere, including frequencies where full whitening's
+  precision is actually earning its keep.
+- **Coherence-weighted (maximum-likelihood) weighting** — down-rank frequencies
+  where the two spectra don't actually agree, estimated via local coherence
+  (itself needing the same neighborhood-smoothing as SCOT, since a single
+  complex sample has trivial coherence 1). More powerful, more machinery.
+- **A spatial-frequency bandpass** keyed to Saturn's known apparent radius
+  (already in `spice_geometry`), suppressing frequencies finer than the
+  disk/limb scale — which is mostly where sensor noise and cosmic-ray hits
+  live — before whitening at all. Complementary to any of the above, not a
+  replacement.
+
+**What closing this properly needs.** Rebuild a labeled pair set (good and bad,
+including this frame as a regression case — the turn-20 `notebook-register`
+plan's `remeasure_pair`/candidate-shortlist view is the natural place to do
+this from), sweep γ (and ideally SCOT) against it, and check neither regresses
+the pairs full whitening was chosen for before changing
+`REGISTER_CANDIDATE_PEAKS`' generation away from pure PHAT.
