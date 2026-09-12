@@ -236,12 +236,13 @@ def correlation_surface(a: np.ndarray, b: np.ndarray, gamma: float | None = None
     """The phase-correlation surface of two prepared patches, origin at the centre.
 
     `gamma` (KI-34) interpolates the cross-power spectrum's whitening between
-    full (0.0, the default -- classic phase correlation, every frequency
-    weighted equally regardless of its real strength) and none (1.0, ordinary
-    cross-correlation, dominated by the strongest/lowest frequencies):
-    `R_gamma = R * |R|^(gamma - 1)`. Read from `config.REGISTER_WHITENING_GAMMA`
-    when not given explicitly, so the pipeline's default is set in one place.
-    Not exposed as a stage parameter or CLI flag -- see KI-34 for why.
+    full (0.0 -- classic phase correlation, every frequency weighted equally
+    regardless of its real strength) and none (1.0, ordinary cross-correlation,
+    dominated by the strongest/lowest frequencies): `R_gamma = R * |R|^(gamma -
+    1)`. Read from `config.REGISTER_WHITENING_GAMMA` (0.25, adopted this
+    session -- not a strict improvement, see KI-34) when not given explicitly,
+    so the pipeline's default is set in one place. Not exposed as a stage
+    parameter or CLI flag -- see KI-34 for why.
     """
     if gamma is None:
         gamma = config.REGISTER_WHITENING_GAMMA
@@ -316,12 +317,23 @@ def _downsample(a: np.ndarray, k: int) -> np.ndarray:
     return a[:n, :n].reshape(n // k, k, n // k, k).mean(axis=(1, 3))
 
 
-def select_shift(a: np.ndarray, b: np.ndarray) -> PairShift:
+def select_shift(
+    a: np.ndarray, b: np.ndarray, anchor: tuple[float, float] | None = None
+) -> PairShift:
     """Search the whole surface, then let agreement choose among the peaks.
 
     Candidates are scored on a downsampled copy -- a correlation coefficient over
     four million pixels costs ~50 ms and there are ten of them per pair -- and
     the winner is then re-scored at full resolution for the record.
+
+    `anchor` (turn 21, KI-35) is an optional `(drow, dcol)` in this function's
+    own coordinates (work px, same as `peaks`) -- the candidate shift that
+    would land exactly on the CoG-based drag target. When given, it adds a
+    soft, continuous bonus to a candidate's *ranking* score, favouring peaks
+    closer to it, per `config.REGISTER_ANCHOR_PRIOR_WEIGHT`/`_SIGMA`. It never
+    touches the *reported* agreement below -- that stays the pure real-pixel
+    correlation at the winning shift, unbiased by position, because it is also
+    `REGISTER_MIN_AGREEMENT`'s confidence measure and must mean what it says.
     """
     if not a.any() or not b.any():
         return PairShift(0.0, 0.0, 0.0, False, "no usable pixels", 0)
@@ -339,6 +351,11 @@ def select_shift(a: np.ndarray, b: np.ndarray) -> PairShift:
     rank, best = 0, -2.0
     for i, (dr, dc) in enumerate(peaks):
         score = agreement(ad, bd, dr / k, dc / k)
+        if anchor is not None:
+            d = math.hypot(dr - anchor[0], dc - anchor[1])
+            score += config.REGISTER_ANCHOR_PRIOR_WEIGHT * math.exp(
+                -((d / config.REGISTER_ANCHOR_PRIOR_SIGMA) ** 2)
+            )
         if score > best:
             best, rank = score, i
 
@@ -355,6 +372,7 @@ def measure_chain_step(
     zoom: float,
     prev_center: tuple[float, float],
     center: tuple[float, float],
+    anchor: tuple[float, float] | None = None,
 ) -> PairShift:
     """How far this frame's content sits from the previous frame's, in canvas px.
 
@@ -363,12 +381,17 @@ def measure_chain_step(
     not its prediction: with SPICE off by 40 px at the p90 and 80 px at worst,
     cutting the patch around the prediction would let the error this is meant to
     measure push Saturn away from the patch centre.
+
+    `anchor` (turn 21, KI-35), if given, is in *canvas* px like everything else
+    here -- converted to work px once, at this boundary, since `select_shift`
+    itself stays purely in the array's own coordinates.
     """
     work = work_size(prev_zoom, zoom)
     a = prepare_working(*working_patch(prev_image, prev_zoom, *prev_center, work))
     b = prepare_working(*working_patch(image, zoom, *center, work))
-    res = select_shift(a, b)
     per = config.REGISTER_CANVAS_PER_WORK_PX
+    anchor_work = (anchor[0] / per, anchor[1] / per) if anchor is not None else None
+    res = select_shift(a, b, anchor=anchor_work)
     return res._replace(drow=res.drow * per, dcol=res.dcol * per)
 
 

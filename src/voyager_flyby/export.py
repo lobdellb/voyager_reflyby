@@ -685,7 +685,7 @@ def _render_dwell_section(
 
 def run_export(
     name: str = "basic",
-    annotate: bool = False,
+    annotate: bool = True,
     triage_annotate: bool = False,
     compare: bool = False,
     limit: int | None = None,

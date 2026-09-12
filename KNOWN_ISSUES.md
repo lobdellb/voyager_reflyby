@@ -50,9 +50,10 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-29 | Some telemetry arrives as random bytes, giving bright noise bands | Limitation | Open (external) — documented in turn 15 |
 | KI-30 | The archive's `_CALIB` product renders 18 frames at half scale | Defect | Open (external) — excluded in turn 15 |
 | KI-31 | Registration's confidence measure was evaluated at the negated shift | Defect | **Fixed in turn 19** |
-| KI-32 | Large frame-to-frame shifts near closest approach are applied with nothing to gate them | Compromise | Open — deliberate, turn 19 |
+| KI-32 | Large frame-to-frame shifts near closest approach are applied with nothing to gate them | Compromise | Open — mitigated turn 21 (KI-35), not closed |
 | KI-33 | `notebook-centering`'s correlation-surface panel assumes its `df` ordering matches `register`'s chain, unverified per-frame | Compromise | Open (deliberate) |
-| KI-34 | Full phase-only whitening can bury the correct correlation peak on a faint pair; a softer transform is untried | Compromise | Open — deferred |
+| KI-34 | Registration whitening is now γ=0.25 (was full PHAT); a real improvement on one pair, a real regression on the closing-WA tail | Compromise | Open — adopted, not validated |
+| KI-35 | Closing-WA loss of lock (KI-32): an offset clamp and a CoG-proximity prior, measured — unmatched 43%→2.5% on the bad segment, but not a cure | Compromise | Open — improved, not closed |
 
 ---
 
@@ -1611,6 +1612,15 @@ physically-motivated bound derived from `KI-5`'s *measured* error distribution
 would be a different thing from the arbitrary one that was removed, and is the
 obvious next move if the film shows this.
 
+**It did, and it is worse than "one bad frame."** Turn 21 localized a
+user-reported failure to frames 05143–05419 of a subsequent render and found
+this segment's worst frames are not isolated large jumps that the drag then
+bleeds off — the applied offset balloons early in the segment and **stays
+elevated for all 276 remaining frames** rather than decaying back to baseline,
+consistent with a self-sustaining loss of lock rather than independent bad
+correlations. See `KI-34` for the full writeup (real data gaps up to 13h were
+checked and ruled out as the sole cause).
+
 ---
 
 ## Turns 18 and 19 — registration rebuilt twice more
@@ -1706,10 +1716,10 @@ ever shows an inexplicable surface, the coverage assumption is the first thing
 to check.
 
 
-## KI-34 — Full phase-only whitening can bury the correct correlation peak on a faint pair; a softer transform is untried
+## KI-34 — Registration whitening is now γ=0.25 (was full PHAT); a real improvement on one pair, a real regression on the closing-WA tail
 
-**Category:** Compromise **Status:** Open — deferred, found this session
-**Where:** `register.correlation_surface`
+**Category:** Compromise **Status:** Open — adopted, not validated **Found/adopted:** turn 21
+**Where:** `register.correlation_surface`, `config.REGISTER_WHITENING_GAMMA`
 
 `correlation_surface` divides the cross-power spectrum by its own magnitude at
 every frequency (`R / |R|`) — classic phase correlation, sometimes called
@@ -1723,7 +1733,7 @@ with the real, larger, correlated feature — here, Saturn's disk.
 **One measured case, not a survey.** Frames 02135→02136 of the
 `export_saturn_stabilized_20260902_042312` render
 (`C3341127_GEOMED`→`C3341133_GEOMED`, a GREEN→UV filter change 4m48s apart) is
-the one pair actually measured wrong end to end this session. On it, full
+the one pair actually measured wrong end to end in turn 21. On it, full
 whitening (γ=0 below) never puts the correct answer anywhere near the top of
 the surface — it ranks **1,142nd of 1,048,576** surface pixels, outside even
 the top 200 separated local maxima — so the pipeline's 12-candidate shortlist
@@ -1743,19 +1753,62 @@ large real slews.
 almost exactly on the offset a brute-force ±15px search independently confirms
 is best.
 
-The exponent itself is now real code — `register.correlation_surface(a, b,
-gamma=...)`, defaulting to `config.REGISTER_WHITENING_GAMMA = 0.0` (unchanged
-behaviour; regression-tested against the pre-existing `R / |R|` formula) — but
-it is **not** adopted as the pipeline's default and **not** wired to any CLI
-flag or stage parameter. One pair is not a validation set: the existing
-14/24-good-pair, 10-held-pair measurements that justified turn 19's design (see
-the `KI-7`/`KI-18` entries above and `turns/19/brief.md` §4) were never saved as
-a re-runnable fixture, so changing the default whitening today would be tuning
-against a single anecdote, exactly the mistake this project's "never validate a
-plausible number on only the case that agrees with it" rule (see `CLAUDE.md`)
-exists to catch. A one-off render at γ=0.25, for visual inspection only, was
-produced by editing the constant and calling the stage directly against a
-separate copy of the cache DB — see the render's own notes for where.
+**Adopted as the default anyway, on more than one pair but still less than a
+real validation.** `config.REGISTER_WHITENING_GAMMA = 0.25` as of turn 21
+(`register.correlation_surface(a, b, gamma=...)` reads it when `gamma` isn't
+given explicitly). Before adopting, the *whole archive* was re-registered at
+γ=0.25 in a separate DB copy and compared against the live γ=0.0 table:
+
+| | γ=0.0 | γ=0.25 |
+|---|---|---|
+| unmatched frames | 59 (0.6%) | 144 (1.6%) |
+| median applied offset | 142.5 px | 126.0 px |
+| p99 applied offset | 1,132.6 px | 2,124.9 px |
+| max applied offset | 2,022.8 px | 2,941.1 px |
+| agreement (median) | 0.990 | 0.990 |
+
+That is a real archive-wide comparison, not the single pair that motivated the
+idea — but it is still not the labeled good/bad-pair validation set described
+below as what closing this properly needs, and the table itself shows the
+adoption is **not a strict improvement**: the bulk of the distribution is
+essentially unchanged (median offset actually improves slightly), but the tail
+is worse on both measures that matter — more frames match nothing at all, and
+the worst applied offsets are worse than before, some by close to 1,000 px.
+Adopted anyway, on the user's judgment after watching the full rendered video,
+with this table and the finding below in front of them.
+
+**Confirmed regressing `KI-32`'s already-known "closing WA" tail by name.**
+Investigating a user-reported failure at frames 05143–05419 of the γ=0.25
+render (`export_saturn_stabilized_20260909_042232_gamma025`) found it is
+exactly the "closing WA" segment `turns/19/brief.md` §4.4's table already
+flagged as the one segment turn 19's design made worse, not better (p99
+543→772, max 731→1219 canvas px, at γ=0.0). At γ=0.25 it is worse again: the
+accumulated offset from SPICE balloons from ~90 canvas px to 800–2,900 canvas
+px starting at frame 05143 and **never recovers** for the remaining 276 frames
+(43% unmatched) up to the dwell cut. Two things ruled out, two things found:
+
+- *Not* an artifact of the camera-by-date rule starving this stretch of
+  frames — narrow-angle images exist throughout this window (125
+  `is_used=1` in it) but including them would not have closed any of the
+  large real-time gaps: the same ~15 gaps over 1,000s (up to 47,040s / 13h)
+  appear whether or not NA is included. The gaps are real, external, and
+  outside anything this pipeline controls.
+- *Is* a period of fast-changing real geometry: distance drops from 4.5M km
+  to under 1M km and Saturn's canvas-space apparent radius grows from ~700 to
+  over 1,300 px across this stretch — real frame-to-frame motion here is
+  large by construction, gaps or no gaps.
+- The failure looks like a **self-sustaining loss of lock**, not a string of
+  independent bad frames: the first degraded correlation (frame 05143,
+  agreement 0.59, a low-ranked candidate) follows a 69-minute real-time gap,
+  but the very next frame — at ordinary ~5-minute cadence — already shows a
+  362 px shift. Once the chain's corrected centre drifts off Saturn's true
+  position, the next search starts from that bad position and is itself more
+  likely to fail, with nothing but the slow (α≈0.023/frame) CoG drag pulling
+  back — and new large perturbations arrive faster than 277 frames of drag can
+  bleed off a few-thousand-pixel error.
+- Not yet determined whether γ=0.25 specifically *causes* more of these
+  self-sustaining episodes, or just fails to help once one starts, the way it
+  helped the motivating GREEN/UV pair. Diagnostics only; no fix attempted.
 
 Other directions discussed, further off and also not attempted:
 
@@ -1777,8 +1830,121 @@ Other directions discussed, further off and also not attempted:
   replacement.
 
 **What closing this properly needs.** Rebuild a labeled pair set (good and bad,
-including this frame as a regression case — the turn-20 `notebook-register`
-plan's `remeasure_pair`/candidate-shortlist view is the natural place to do
-this from), sweep γ (and ideally SCOT) against it, and check neither regresses
-the pairs full whitening was chosen for before changing
-`REGISTER_CANDIDATE_PEAKS`' generation away from pure PHAT.
+including both this entry's motivating pair and the closing-WA episode above
+as regression cases — the turn-20 `notebook-register` plan's
+`remeasure_pair`/candidate-shortlist view is the natural place to do this
+from), sweep γ (and ideally SCOT) against it, and check which one actually
+reduces `KI-32`'s closing-WA tail rather than deepening it. The sustained-loss-
+of-lock mechanism above is arguably the more important half of that work: it
+suggests the real fix may not be in the whitening exponent at all, but in
+giving the chain a way to recover once it starts drifting — a velocity-aware
+prediction instead of pure previous-frame, a faster drag or an outright reset
+when agreement stays low for several consecutive frames, or falling back to an
+uncorrected SPICE placement rather than carrying a bad offset forward. None of
+that is designed or attempted here.
+
+
+## KI-35 — Closing-WA loss of lock: a clamp and a CoG-proximity prior, measured — a real improvement, not a cure
+
+**Category:** Compromise **Status:** Open — improved turn 21, not closed
+**Where:** `stages/register.py` (the clamp), `register.select_shift`/
+`measure_chain_step` (the prior), `config.REGISTER_MAX_OFFSET_PX`/
+`REGISTER_ANCHOR_PRIOR_SIGMA`/`REGISTER_ANCHOR_PRIOR_WEIGHT`
+
+Turn 21 built two mitigations for `KI-32`'s self-sustaining loss of lock
+(§ the entry above), both specified directly by the user rather than derived
+from a validation set — recorded as such, not dressed up as measured
+conclusions.
+
+**The clamp.** The chain's cumulative offset from SPICE is radially capped at
+`REGISTER_MAX_OFFSET_PX = 1,000` canvas px, applied after the chain step and
+the drag both run, direction preserved. 1,000px is half the 2,000px canvas —
+past that point a "centred" placement's centre has left the canvas outright —
+and is far above any *legitimate* correction's scale (`KI-5`: SPICE's own
+error is tens of px; turn 19's largest confirmed-real single-step motion was
+230–260px), so it costs nothing on a frame that's actually working. It is a
+safety net, not a fix: a clamped frame is still wrong for as long as the
+underlying error persists, just bounded rather than unbounded. It also
+backstops a bad CoG jump, not only a bad correlation, since it runs
+unconditionally (`seeded`/`chained`/`unmatched` alike), same as the drag.
+
+**The CoG-proximity prior.** `select_shift`'s candidate ranking (previously
+pure real-pixel agreement) now adds a soft, continuous bonus for peaks closer
+to the CoG-based drag target:
+
+```
+candidate_score = agreement + REGISTER_ANCHOR_PRIOR_WEIGHT
+                               * exp(-(distance_to_anchor / REGISTER_ANCHOR_PRIOR_SIGMA) ** 2)
+```
+
+Deliberately *not* the same idea as `KI-34`'s temptation to smooth the CoG
+target first. That was proposed, then rejected by the user with a specific,
+checked reasoning: CoG drifting gradually as Saturn's orientation to the
+spacecraft changes is real signal, not noise, and smoothing would fight that;
+CoG's two actual failure modes are noisy images (fine unless Saturn's disk is
+*small*) and truncation (Saturn *large* in frame — this segment's regime) —
+and there's no reason to think CoG itself degrades in the second case.
+Checked directly against frames 05100–05440: raw CoG's own frame-to-frame step
+is *smaller* in the large-Saturn "bad" stretch than in the clean stretch
+before it (median 62.5px vs 111.3px), and only weakly correlates with Saturn's
+canvas-space size (r=0.24) — CoG stays comparatively stable exactly where the
+correlator doesn't. So the prior reads raw, already-computed
+`image_cog.cog_row`/`cog_col` directly; no new precompute step, table, or
+column.
+
+`SIGMA = 1000/sqrt(ln 10) ≈ 659.0` solves `exp(-(1000/sigma)**2) = 0.1`
+exactly — gentle at ordinary distances (0.977× retained at 100px) and fades
+hard past a few hundred px. `WEIGHT = 0.5`, read as 0.25× the correlation
+coefficient's true range (`[-1, 1]` → range 2; if the user meant the
+practically-observed range instead, `WEIGHT` would be 0.25 — flagged, not yet
+resolved either way). The *reported* `agreement` — also
+`REGISTER_MIN_AGREEMENT`'s threshold and the diagnostic column the rest of
+this file relies on — is never touched by the prior; only the ranking that
+picks which candidate wins uses the combined score.
+
+**Not a subtle nudge, and said so before building it.** At `distance=0` the
+prior adds a full `+0.5` to a candidate's score — a spurious, low-confidence
+candidate landing near the anchor (agreement ~0.05) would score 0.55,
+comfortably beating a real match at modest distance and middling agreement
+(agreement 0.4 at 700px scores ≈0.56, barely ahead). This is a real,
+first-order effect on selection near the anchor, called out in
+`turns/21/brief.md` §3.2 as something to check against the archive, not
+assumed benign because the arithmetic is tidy.
+
+**Validation status: real improvement, not a cure.** Checked with unit tests
+(the prior never overrides a decisively better real match — turn 19's lesson
+applied to it; the clamp preserves direction and fires unconditionally), then
+with a full archive rebuild (also carrying the moved camera cutover, so frame
+counts differ from earlier entries — 8,808 rendered frames, not 9,168):
+
+| | γ=0.0, original | γ=0.25 alone | turn 21 (γ=0.25 + clamp + prior) |
+|---|---|---|---|
+| unmatched | 59 (0.6%) | 144 (1.6%) | **7 (0.08%)** |
+| p10 agreement | 0.832 | 0.830 | **0.890** |
+| max applied offset | 2,022.8px | 2,941.1px | **1,000.0px** (clamp exact) |
+| frames >1,000px | 111 (1.2%) | 213 (2.3%) | **2** (rounding at the boundary) |
+
+The specific frames 05143–05419-equivalent segment (same product ids/time
+window, now at different frame numbers after the cutover move): unmatched fell
+from 120/277 (43%) to **7/277 (2.5%)**, and the offset never exceeds 1,000px.
+**Not a clean recovery, though**: the offset still runs elevated (>300 canvas
+px) for 188 of 277 frames, and the longest unbroken elevated run is 42 frames
+— down from 276 straight before, but the segment does not settle back to the
+~100px archive baseline the way a healthy chain does. Visual spot check (two
+consecutive frames inside the old failure window, `C3485602`→`C3485608`)
+confirms it plainly: a real ~370px measured step, but Saturn's screen position
+stays continuous between the two frames rather than jumping.
+
+So: genuinely large, measured improvement — the loss-of-lock mechanism
+`KI-32`/`KI-35` describe is now bounded and far less frequent, not just
+theoretically mitigated — but the underlying tendency to drift under
+sustained real motion is still there, contained rather than fixed. Rendered
+into `output/export_saturn_stabilized_20260912_155048/video.mp4` (9,258
+frames, annotated by default per turn 21 §0).
+
+**What closing this properly needs.** The `WEIGHT` range ambiguity (§ above)
+is still open — resolving it wants a labeled pair set, not another
+single-segment read. `KI-32`'s own list (a velocity-aware prediction, a faster
+drag, an outright reset after sustained low agreement) is still the deeper
+fix; the clamp and the prior are measured, working damage control around the
+same unaddressed mechanism, not a replacement for it.

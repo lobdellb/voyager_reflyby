@@ -84,15 +84,20 @@ def test_subpixel_refinement_returns_a_non_integer_answer():
 # --------------------------------------------------------------------------
 
 
-def test_the_selector_prefers_a_true_match_over_a_stronger_spurious_peak():
+def test_the_selector_prefers_a_true_match_over_a_stronger_spurious_peak(monkeypatch):
     """The property the whole turn-19 design rests on.
 
     A feature identical in both frames -- here a grid, in the archive GEOMA's
     zero padding and the reseau residue -- produces a strong phase-correlation
-    peak at zero shift, because phase correlation whitens the spectrum and so
-    weights a 5% periodic pattern as heavily as the subject. The global maximum
-    is therefore wrong. Agreement, evaluated at each candidate, is what finds
-    the right one.
+    peak at zero shift, because *full* phase whitening weights a 5% periodic
+    pattern as heavily as the subject. The global maximum is therefore wrong.
+    Agreement, evaluated at each candidate, is what finds the right one.
+
+    Pinned at `gamma=0.0` deliberately, monkeypatched in regardless of the
+    pipeline's live default (0.25 as of KI-34's adoption, which softens this
+    exact failure and would make the fixture's zero-lock premise stop holding)
+    -- this test is about the selector's defence against full whitening's known
+    failure mode, not about whatever gamma happens to be configured today.
 
     Without this test the selector could silently degrade into "take the global
     maximum" and every number in the table would still look plausible.
@@ -105,6 +110,8 @@ def test_the_selector_prefers_a_true_match_over_a_stronger_spurious_peak():
     coefficient is dominated by the variance, so it prefers the truth.
     """
     from voyager_flyby import config
+
+    monkeypatch.setattr(config, "REGISTER_WHITENING_GAMMA", 0.0)
 
     rng = np.random.default_rng(3)
     texture = register._boxblur(rng.normal(0, 1, (SIZE, SIZE)).astype(np.float32), 8) * 160.0
@@ -188,22 +195,34 @@ def test_both_frames_of_a_pair_get_the_same_array_size():
     assert register.work_size(5.19, 0.66) == register.work_size(0.66, 5.19)
 
 
-def test_gamma_zero_is_the_pipeline_default_and_matches_the_old_formula():
-    """`REGISTER_WHITENING_GAMMA` defaults to 0.0 -- KI-34's fix is not built yet.
-
-    Guards two things at once: that the config default is still full whitening
-    (every turn 17-19 measurement was taken there, and nothing has re-validated
-    a different setting), and that an explicit `gamma=0.0` reproduces the exact
-    `R / |R|` formula this replaced, so the refactor changed nothing by default.
+def test_gamma_0p25_is_the_pipeline_default():
+    """`REGISTER_WHITENING_GAMMA` = 0.25, adopted after the pair/archive comparison
+    that motivated `KI-34`. Not a strict improvement (the tail got worse); pin the
+    value so a change to it is deliberate, not accidental.
     """
     from voyager_flyby import config
 
-    assert config.REGISTER_WHITENING_GAMMA == 0.0
+    assert config.REGISTER_WHITENING_GAMMA == 0.25
 
+
+def test_gamma_zero_still_matches_the_old_formula_exactly():
+    """Regression for the refactor, independent of whatever the current default is.
+
+    `gamma=0.0` must still reproduce the exact `R / |R|` formula this replaced --
+    full whitening is no longer the pipeline's default, but it is still real,
+    reachable behaviour (`correlation_surface(a, b, gamma=0.0)`), and turns
+    17-19's measurements were all taken there.
+    """
     a, b = _scene(), _scene((9, -6))
-    surface_default = register.correlation_surface(_prep(a), _prep(b))
     surface_explicit = register.correlation_surface(_prep(a), _prep(b), gamma=0.0)
-    np.testing.assert_allclose(surface_default, surface_explicit)
+
+    A = np.fft.rfft2(_prep(a))
+    B = np.fft.rfft2(_prep(b))
+    R = A * np.conj(B)
+    R /= np.maximum(np.abs(R), 1e-9)
+    surface_old_formula = np.fft.fftshift(np.fft.irfft2(R, s=_prep(a).shape))
+
+    np.testing.assert_allclose(surface_explicit, surface_old_formula)
 
 
 def test_gamma_interpolates_toward_unwhitened_cross_correlation():
@@ -230,6 +249,114 @@ def test_gamma_interpolates_toward_unwhitened_cross_correlation():
     # `select_shift`/`agreement` use elsewhere in this file), so a +9,-6 roll
     # of b's content peaks at -9,+6.
     assert (r - n0, c - n0) == (-9, 6)
+
+
+# --------------------------------------------------------------------------
+# the CoG-proximity prior (turn 21, KI-35)
+# --------------------------------------------------------------------------
+
+
+def test_select_shift_anchor_is_a_soft_nudge_not_an_override(monkeypatch):
+    """A decisively better real match must still win, however far the anchor is.
+
+    Turn 19's lesson applied to the new prior: a positional preference must
+    never be strong enough to override a clearly-better real match -- the same
+    failure a hard search-radius bound caused before it was removed. Mocks
+    `candidate_peaks`/`agreement` directly so the ranking arithmetic is tested
+    in isolation from real image correlation.
+    """
+    from voyager_flyby import config
+
+    monkeypatch.setattr(config, "REGISTER_AGREEMENT_DOWNSAMPLE", 1)
+    peaks = [(0.0, 0.0), (50.0, 50.0)]
+    scores = {(0.0, 0.0): 0.3, (50.0, 50.0): 0.9}
+    monkeypatch.setattr(register, "candidate_peaks", lambda *a, **k: peaks)
+    monkeypatch.setattr(register, "agreement", lambda a, b, dr, dc: scores[(round(dr), round(dc))])
+
+    a = b = np.ones((8, 8), dtype=np.float32)
+    # anchor sits exactly at the near, worse-agreement candidate
+    res = register.select_shift(a, b, anchor=(0.0, 0.0))
+    assert (res.drow, res.dcol) == (50.0, 50.0)
+
+
+def test_select_shift_anchor_breaks_a_near_tie_and_leaves_agreement_pure(monkeypatch):
+    """Near a tie, the anchor should decide it -- and the *reported* agreement
+    must stay the unbiased real-pixel value at the winning shift, never mixed
+    with the prior term (it is also `REGISTER_MIN_AGREEMENT`'s confidence
+    measure and must mean what it says).
+    """
+    from voyager_flyby import config
+
+    monkeypatch.setattr(config, "REGISTER_AGREEMENT_DOWNSAMPLE", 1)
+    peaks = [(0.0, 0.0), (600.0, 0.0)]
+    scores = {(0.0, 0.0): 0.80, (600.0, 0.0): 0.82}  # far one slightly better, unaided
+    monkeypatch.setattr(register, "candidate_peaks", lambda *a, **k: peaks)
+    monkeypatch.setattr(register, "agreement", lambda a, b, dr, dc: scores[(round(dr), round(dc))])
+
+    a = b = np.ones((8, 8), dtype=np.float32)
+
+    # without an anchor, the far-but-slightly-better candidate wins on raw agreement
+    no_anchor = register.select_shift(a, b)
+    assert (no_anchor.drow, no_anchor.dcol) == (600.0, 0.0)
+
+    # with the anchor at the near candidate, the prior flips it
+    with_anchor = register.select_shift(a, b, anchor=(0.0, 0.0))
+    assert (with_anchor.drow, with_anchor.dcol) == (0.0, 0.0)
+    assert with_anchor.agreement == scores[(0.0, 0.0)], (
+        "the reported agreement must be the pure value, not agreement + prior"
+    )
+
+
+def test_select_shift_anchor_none_reproduces_pre_turn_21_behaviour():
+    """`anchor=None` (the default) must change nothing -- every pre-existing
+    `select_shift` test calls it with no anchor and must keep passing."""
+    rng = np.random.default_rng(7)
+    a = rng.normal(0, 1, (256, 256)).astype(np.float32)
+    b = np.roll(np.roll(a, 12, axis=0), -8, axis=1)
+    pa, pb = _prep(a), _prep(b)
+    with_no_anchor = register.select_shift(pa, pb)
+    explicit_none = register.select_shift(pa, pb, anchor=None)
+    assert with_no_anchor == explicit_none
+
+
+def test_measure_chain_step_converts_anchor_to_work_px(monkeypatch):
+    """The anchor arrives in canvas px (like every other quantity in this
+    module) and must be divided by `REGISTER_CANVAS_PER_WORK_PX` before
+    reaching `select_shift`, which works purely in the array's own (work-px)
+    coordinates -- a unit mistake here would be silent (per=1.0 in production
+    hides it) rather than caught at the boundary.
+    """
+    from voyager_flyby import config
+
+    captured = {}
+
+    def fake_select_shift(a, b, anchor=None):
+        captured["anchor"] = anchor
+        return register.PairShift(0.0, 0.0, 1.0, True, "", 0)
+
+    monkeypatch.setattr(config, "REGISTER_CANVAS_PER_WORK_PX", 2.0)
+    monkeypatch.setattr(register, "select_shift", fake_select_shift)
+
+    scene = _scene()
+    register.measure_chain_step(
+        scene, scene, 1.0, 1.0, (SIZE / 2, SIZE / 2), (SIZE / 2, SIZE / 2), anchor=(100.0, 50.0)
+    )
+    assert captured["anchor"] == (50.0, 25.0)
+
+
+def test_measure_chain_step_anchor_none_by_default(monkeypatch):
+    """Callers that don't know about the prior (or explicitly want it off)
+    must not need to pass anything."""
+    captured = {}
+
+    def fake_select_shift(a, b, anchor=None):
+        captured["anchor"] = anchor
+        return register.PairShift(0.0, 0.0, 1.0, True, "", 0)
+
+    monkeypatch.setattr(register, "select_shift", fake_select_shift)
+    scene = _scene()
+    register.measure_chain_step(scene, scene, 1.0, 1.0, (SIZE / 2, SIZE / 2), (SIZE / 2, SIZE / 2))
+    assert captured["anchor"] is None
 
 
 # --------------------------------------------------------------------------
@@ -391,6 +518,94 @@ def test_the_stage_runs_end_to_end(tmp_path):
     assert len({r["chain_id"] for r in rows.values()}) == 1, "one unbroken chain"
     for r in rows.values():
         assert r["drow"] is not None and r["dcol"] is not None
+
+
+def test_the_stage_clamps_a_large_offset(tmp_path, monkeypatch):
+    """KI-32/KI-35: the offset is radially clamped after the chain step and
+    the drag, direction preserved.
+
+    Uses a real, moderate measured shift (~50 canvas px) and a tiny
+    `REGISTER_MAX_OFFSET_PX` so the clamp is exercised without needing to
+    engineer an implausibly large correlator answer through the fixture.
+    """
+    import pickle
+    import sqlite3
+
+    from voyager_flyby import config, db
+    from voyager_flyby.stages.cog import SCHEMA as COG_SCHEMA
+    from voyager_flyby.stages.ingest import SCHEMA as METADATA_SCHEMA
+    from voyager_flyby.stages.ingest import pickle_path
+    from voyager_flyby.stages.normalize import SCHEMA as NORM_SCHEMA
+    from voyager_flyby.stages.register import RegisterStage
+    from voyager_flyby.stages.saturn_centered_scaled import SCHEMA as SCALED_SCHEMA
+    from voyager_flyby.stages.spice import SCHEMA_GEOMETRY as SPICE_SCHEMA
+
+    monkeypatch.setattr(config, "REGISTER_MAX_OFFSET_PX", 2.0)
+
+    conn = sqlite3.connect(":memory:", detect_types=sqlite3.PARSE_DECLTYPES)
+    conn.row_factory = sqlite3.Row
+    db.ensure_pipeline_state(conn)
+    for schema in (METADATA_SCHEMA, SPICE_SCHEMA, SCALED_SCHEMA, COG_SCHEMA, NORM_SCHEMA):
+        conn.executescript(schema)
+
+    images = tmp_path / "images"
+    images.mkdir()
+    for i, shift in enumerate([(0, 0), (40, -30)]):
+        pid = f"CLAMP{i:05d}_GEOMED"
+        big = np.zeros((1000, 1000), dtype=np.float32)
+        big[300:700, 300:700] = _scene(shift)
+        with open(pickle_path(images, pid), "wb") as f:
+            pickle.dump(big, f, protocol=5)
+        conn.execute(
+            "INSERT INTO image_metadata (product_id, image_time, instrument_name, is_used) "
+            "VALUES (?, ?, 'IMAGING SCIENCE SUBSYSTEM - NARROW ANGLE', 1)",
+            (pid, dt.datetime(1980, 9, 1, 0, i, tzinfo=dt.UTC)),
+        )
+        conn.execute(
+            "INSERT INTO spice_geometry (product_id, has_pointing, saturn_row, saturn_col, "
+            "saturn_eq_radius_px, pole_pos_angle_deg) VALUES (?, 1, 500.0, 500.0, 60.0, 45.0)",
+            (pid,),
+        )
+        conn.execute(
+            "INSERT INTO saturn_centered_scaled (product_id, regime, centering, zoom, "
+            "center_row, center_col) VALUES (?, 'A', 'saturn', 1.0, 500.0, 500.0)",
+            (pid,),
+        )
+        conn.execute("INSERT INTO histogram_norm VALUES (?, 0.0, 100.0)", (pid,))
+        conn.execute(
+            "INSERT INTO image_cog (product_id, cog_row, cog_col) VALUES (?, 500.0, 500.0)",
+            (pid,),
+        )
+    conn.commit()
+
+    RegisterStage(images_dir=images).run(conn)
+
+    rows = {r["product_id"]: r for r in conn.execute("SELECT * FROM register")}
+    chained = rows["CLAMP00001_GEOMED"]
+    assert chained["status"] == "chained"
+    assert chained["shift_drow"] is not None, "fixture must actually measure a real shift"
+    unclamped_mag = (chained["shift_drow"] ** 2 + chained["shift_dcol"] ** 2) ** 0.5
+    assert unclamped_mag > config.REGISTER_MAX_OFFSET_PX, (
+        "fixture's real shift must exceed the clamp for this test to mean anything"
+    )
+
+    stored = np.array([chained["canvas_drow"], chained["canvas_dcol"]])
+    stored_mag = float(np.hypot(*stored))
+    assert stored_mag == pytest.approx(config.REGISTER_MAX_OFFSET_PX, abs=1e-6)
+
+    # Direction preserved: reproduce the exact pre-clamp vector (offset started
+    # at (0,0) on the seed frame, minus the measured shift, then dragged
+    # toward target=(0,0) since cog==centre in this fixture) and check the
+    # stored, clamped vector is a positive scalar multiple of it -- colinear
+    # (cross product ~0) and not flipped (dot product > 0).
+    alpha = register.drag_alpha(config.REGISTER_DRAG_HALFLIFE_S, config.EXPORT_FRAMERATE)
+    pre_clamp = np.array([-chained["shift_drow"], -chained["shift_dcol"]])
+    pre_clamp = pre_clamp + alpha * (np.array([0.0, 0.0]) - pre_clamp)
+
+    cross = pre_clamp[0] * stored[1] - pre_clamp[1] * stored[0]
+    dot = pre_clamp[0] * stored[0] + pre_clamp[1] * stored[1]
+    assert abs(cross) < 1e-3 * float(np.hypot(*pre_clamp)) * stored_mag
+    assert dot > 0
 
 
 def test_a_stale_table_shape_fails_immediately(tmp_path):

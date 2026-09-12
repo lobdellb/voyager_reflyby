@@ -395,9 +395,14 @@ def test_limit_truncates_the_frame_list(exportable, images_dir, tmp_path):
 
 
 def test_frames_are_grayscale_unless_annotating(exportable, images_dir, tmp_path):
-    """Grayscale halves runtime and disk; the source data is grayscale anyway."""
+    """Grayscale halves runtime and disk; the source data is grayscale anyway.
+
+    Annotation is on by default (as of turn 21, `--no-annotate` for a
+    clean render), so the plain/grayscale case here is the opt-out.
+    """
     plain = run_export(
         "basic",
+        annotate=False,
         conn=exportable,
         images_dir=images_dir,
         output_root=tmp_path / "plain",
@@ -717,6 +722,7 @@ def test_uncovered_canvas_is_black_on_every_render_path(
     _scaled_rows(exportable, zoom, rotation)
     out_dir = run_export(
         recipe,
+        annotate=False,  # grayscale pixel comparison below; annotation is orthogonal
         conn=exportable,
         images_dir=images_dir,
         output_root=tmp_path / "out",
@@ -903,6 +909,7 @@ def test_a_pedestal_region_does_not_relevel_the_rendered_frame(
 
     out_dir = run_export(
         "basic",
+        annotate=False,  # grayscale pixel comparison below; annotation is orthogonal
         conn=exportable,
         images_dir=images_dir,
         output_root=tmp_path / "out",

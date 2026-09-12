@@ -932,25 +932,62 @@ is satisfied identically by construction, since the reversed correlation surface
 is the point reflection of the forward one. It is evaluated at `+drow`, which is
 the direction that undoes the measured shift; getting that backwards is `KI-31`.
 
-**The whitening itself is tunable but not tuned.** `correlation_surface` accepts
-`gamma`, defaulting to `config.REGISTER_WHITENING_GAMMA = 0.0` — full spectral
-whitening (`R / |R|`, every frequency weighted equally regardless of real
-strength); `gamma=1.0` is ordinary, unwhitened cross-correlation, and values
-between interpolate. 0.0 is what every measurement on this page was taken at,
-and it is not wired to any CLI flag or stage parameter — overriding it means
-calling `register.correlation_surface`/the stage directly. `KI-34` found a pair
-where full whitening buries the correct peak entirely (outside the top 200
-separated local maxima of the surface) and a softer setting recovers it, but
-that is one pair, not a validated replacement for the default.
+**The whitening is tunable, and is now partially softened.** `correlation_surface`
+accepts `gamma`, defaulting to `config.REGISTER_WHITENING_GAMMA = 0.25` —
+`gamma=0.0` is full spectral whitening (`R / |R|`, every frequency weighted
+equally regardless of real strength, and what every measurement elsewhere on
+this page was taken at); `gamma=1.0` is ordinary, unwhitened cross-correlation.
+It is not wired to any CLI flag or stage parameter — overriding it means calling
+`register.correlation_surface`/the stage directly. `KI-34` found a pair where
+full whitening buries the correct peak entirely (outside the top 200 separated
+local maxima of the surface) and 0.25 recovers it; a full-archive comparison at
+0.25 shows the bulk of the distribution unchanged but the tail measurably
+**worse** — more unmatched frames (0.6%→1.6%), a higher worst-case applied
+offset (2,023→2,941 canvas px) — including a confirmed deepening of `KI-32`'s
+closing-WA tail. Adopted anyway; not a validated replacement for the old
+default so much as a different, still-uncharacterized trade-off.
+
+**The chain's offset is now hard-capped, and candidate selection now leans
+toward the CoG target** (turn 21, `KI-35`, responding directly to that
+deepened closing-WA tail). Two independent additions, both applied after the
+correlator and drag already run their existing logic unchanged:
+
+- A radial clamp on the offset's magnitude at `config.REGISTER_MAX_OFFSET_PX =
+  1,000` canvas px — half the 2,000px canvas, the point past which a centred
+  placement's own centre has left it — applied after the chain step and the
+  drag both run, direction preserved, unconditionally (seeded/chained/unmatched
+  frames alike, same as the drag). A safety net: it bounds how far off-canvas a
+  lost lock can push Saturn, it does not prevent the lock being lost.
+- A soft, continuous bonus in `select_shift`'s candidate ranking for peaks
+  closer to the CoG-based drag target: `agreement +
+  REGISTER_ANCHOR_PRIOR_WEIGHT * exp(-(distance_to_anchor /
+  REGISTER_ANCHOR_PRIOR_SIGMA) ** 2)`, using the **raw**, already-computed
+  `image_cog` value directly — smoothing it first was considered and rejected
+  (`KI-35`: CoG's drift is real signal, and it measurably does not get noisier
+  as Saturn gets larger in frame, the regime that actually breaks the
+  correlator). The prior affects only which candidate wins; the *reported*
+  `agreement` — also `REGISTER_MIN_AGREEMENT`'s threshold — is always the pure,
+  unbiased value at the winning shift.
+
+Both constants (1,000px; `σ≈659.0`, solving `exp(-(1000/σ)²)=0.1` exactly;
+`weight=0.5`) were specified by the user as a first, deliberately mild try, not
+derived from measurement — `KI-35` carries the full derivation and the
+still-open validation status.
 
 **The chain breaks in two places**, neither of them the camera: the dwell window,
 where the video is cut anyway, and a change of `centering`, where the schedule
 switches between placing a frame on SPICE's prediction and placing it at the
 frame centre. Frames either side of that are positioned by different rules, so
-their content does not correspond by construction. Ten such pairs in the rendered
-sequence — and the October camera cut is one of them, which is why it correlates
-at −0.04 while the December cut, which has no such change, correlates at 0.55 and
-needs nothing.
+their content does not correspond by construction. Ten such pairs in the
+rendered sequence as measured in turn 19 — and the October camera cut *then*
+coincided with the `centering` change at the degraded-pointing window's edge,
+which is why it correlated at −0.04 while the December cut, which has no such
+change, correlated at 0.55 and needed nothing.
+`CAMERA_SWITCH_START` moved earlier in turn 21 (§ config, `KI` history) so the
+camera switch and the `centering` change no longer coincide — the switch
+is now a plain camera change inside a normal-pointing stretch, not a `centering`
+break, so it may no longer need a break at all. Unverified until `register` is
+re-run over the new frame list.
 
 **Nothing else is refused a measurement.** There is no cadence-gap rule: if two
 frames match, the gap did not matter, and if they do not, agreement says so
@@ -979,31 +1016,45 @@ every 200 frames and resumes from the last committed frame, reading
 `(offset, chain_id)` back out of the table. A full sweep is **~75 minutes** over
 9,168 frames.
 
-**Current result.** 9,168 rendered frames in **13 chains** — exactly the 1 initial
-seed, 10 `centering` changes and 2 dwell boundaries the break rule predicts:
+**Current result, at γ=0.25 plus the turn-21 clamp and CoG prior (`KI-35`).**
+8,808 rendered frames (down from 9,168 — the moved camera cutover trims a
+stretch where WA coverage is sparser than NA's, `KI` history above) in **13
+chains**:
 
-| | |
-|---|---|
-| `chained` | **9,096 (99.2%)** |
-| `unmatched` | 59 (0.6%) |
-| `seeded` | 13 |
-| agreement at the chosen shift | median **0.990**, p10 0.832 |
-| the global maximum was *not* chosen | **27% of frames** |
-| measured step | median 12.8 canvas px, p90 67.8 |
-| applied offset from SPICE | median 142 canvas px, p90 309 |
+| | γ=0.0 (turn 19) | γ=0.25 alone (`KI-34`) | + clamp + prior (turn 21, `KI-35`) |
+|---|---|---|---|
+| `chained` | 9,096 (99.2%) | 9,011 (98.3%) | **8,788 (99.8%)** |
+| `unmatched` | 59 (0.6%) | 144 (1.6%) | **7 (0.08%)** |
+| `seeded` | 13 | 13 | 13 |
+| agreement at the chosen shift | median 0.990, p10 0.832 | median 0.990, p10 0.830 | median **0.991**, p10 **0.890** |
+| the global maximum was *not* chosen | 27% of frames | 10% of frames | **11% of frames** |
+| measured step | median 12.8px, p90 67.8 | median 12.7, p90 64.4 | median **12.8**, p90 **65.0** |
+| applied offset from SPICE | median 142px, p90 309 | median 126.0, p90 291.9 | median **116.6**, p90 **266.6** |
+| max applied offset | 2,022.8px | 2,941.1px | **1,000.0px** (clamp, exact) |
 
-The 59 `unmatched` frames have a best agreement of median **0.000** and max
-0.088, so the last-resort threshold is separating pairs with no relationship at
-all from everything else rather than trimming a continuum.
+γ=0.25 alone deepened `KI-32`'s closing-WA tail (unmatched and the worst-case
+offset both got worse); the clamp and prior together more than reverse that on
+every measure here, including ones neither was aimed at (agreement's p10 rose
+from 0.830 to 0.890). The `unmatched` frames' best agreement is still low —
+median 0.021, max 0.073 — so the last-resort threshold is still separating
+pairs with no relationship at all from everything else, on a much smaller
+population now. **Not a cure**, though: `KI-35`'s own look at the specific
+closing-WA segment finds the offset still runs elevated for most of it, just
+bounded rather than unbounded — see that entry for the segment-level numbers
+this archive-wide table can't show.
 
 **The known weakness is large shifts at high zoom.** 256 measured steps (2.8%)
 exceed 200 canvas px, at a median agreement of 0.78, concentrated in regime B
 near closest approach — and they are a median of **0.59 × Saturn's displayed
 diameter**, which is the scale at which ring structure could match itself. That
 hypothesis is *not* confirmed: their directions are no more aligned with the ring
-plane than chance (median 36.5° off it, against 45° for uniform). Whatever they
-are, nothing gates them any more, and they push the p99 step in the applied
-correction to 443 canvas px against the previous 101. This is `KI-32`.
+plane than chance (median 36.5° off it, against 45° for uniform). At the time
+this was measured (turn 19), nothing gated them, and they pushed the p99 step
+in the applied correction to 443 canvas px against the previous 101. This is
+`KI-32`. Turn 21 (`KI-35`) added the offset clamp and the CoG prior above,
+which measurably shrinks the population and its worst case — but as a bound
+and a nudge, not by explaining what these shifts are, so the finding in this
+paragraph still stands as-is.
 
 **Measured on the rendered film**, which is the actual claim — the movement of
 Saturn's bright mass between consecutive output frames, in canvas px, over the
@@ -1021,6 +1072,13 @@ its p90 falls by 70%. The receding leg's p99 falls by an order of magnitude. **T
 closing wide-angle segment is the exception and it is `KI-32`**: its median halves
 and its p90 improves, but its worst frames get worse, because that is where the
 ungated large shifts are.
+
+This table is turn 19's measurement, at γ=0.0, and is left as originally
+recorded. γ=0.25 (`KI-34`) moved the archive-wide numbers again, in the same
+direction on this segment: `KI-34` found the closing-WA tail specifically (a
+localized episode at frames 05143–05419 of a later render) is a *sustained*
+loss of lock, not an isolated jump — the applied offset balloons early in the
+segment and does not recover for the rest of it.
 
 **The export applies the correction in its own query** (`center_row +
 COALESCE(register.drow, 0)`), rather than the schedule writing it back. That
@@ -1052,7 +1110,7 @@ SPICE, so it unit-tests without fixtures).
 
 ### Export & compilation
 
-**`inv export [--name RECIPE] [--annotate] [--triage] [--compare] [--limit N]
+**`inv export [--name RECIPE] [--no-annotate] [--triage] [--compare] [--limit N]
 [--since D] [--until D] [--resume DIR]`**
 
 Not tracked in the DB. Overwrite-safe by output-path timestamping.
@@ -1098,16 +1156,22 @@ Centring relocates the jitter from Saturn to the frame borders: the source
 slides within the canvas, so the black edges move. That is intended, not a
 defect.
 
-**Frames are written grayscale** (`mode="L"`), which roughly halves both runtime
-and disk against RGB and matches the source data. `--annotate` or `--triage`
-promotes to RGB, because the overlay colours are not grey.
+**Frames carry a burned-in `frame/time/pid` caption by default** — annotation is
+ON unless `--no-annotate` is passed. This is an opt-out rather than an opt-in as
+of turn 21: every frame anyone reviews needs to be identifiable (by frame
+number, timestamp, and product id) without a second lookup against `frames.csv`,
+and losing that has cost investigation time more than once. **Frames are
+written grayscale** (`mode="L"`) only with `--no-annotate`, which roughly halves
+both runtime and disk against RGB and matches the source data; annotating (the
+default) or `--triage` promotes to RGB, because the overlay colours are not
+grey.
 
 **`--triage` is a second, purpose-built annotation style** for scrubbing a
 rendered video to find problem frames rather than reading a paused one: bigger
 text (`TRIAGE_ANNOTATE_FONT_SIZE` vs `ANNOTATE_FONT_SIZE`) on a solid background
 box (`TRIAGE_ANNOTATE_BG_COLOR`), so it stays legible against whatever the frame
-holds. It implies annotation even without `--annotate`, and if `--annotate` is
-also given `--triage` wins. It draws the same three lines as `--annotate`
+holds. It implies annotation even with `--no-annotate`, and always wins if both
+are given. It draws the same three lines as the default annotation
 (frame/time/product_id), plus a red (`TRIAGE_FLAG_COLOR`) `FALLBACK` line when
 that recipe's placement fell back to source-centred and/or a `CLIPPED` line
 when the source ran past the canvas edge — the two failure modes the render
@@ -1251,15 +1315,15 @@ Frame numbers are zero-padded to 5 digits, starting at `00000`.
     - Rescale: `v = np.clip((image - p01) / (p99 - p01), 0, 1) * 255` → `uint8`.
     - Create a black uint8 canvas of shape `(EXPORT_CANVAS_SIZE, EXPORT_CANVAS_SIZE)
       = (2000, 2000)`. Paste `v` at the recipe's offset, clipping at the edges.
-    - If `--annotate` (and not `--triage`): draw at `ANNOTATE_POS_XY` in
+    - Unless `--no-annotate` (and not `--triage`): draw at `ANNOTATE_POS_XY` in
       `ANNOTATE_COLOR` using `ANNOTATE_FONT_NAME` at `ANNOTATE_FONT_SIZE`, three
       lines: `frame {i:05d}`, `time  {image_time.isoformat()}Z`,
       `pid   {product_id}`.
     - If `--triage`: draw the same three lines at `TRIAGE_ANNOTATE_FONT_SIZE` on
       a `TRIAGE_ANNOTATE_BG_COLOR` box, plus a `TRIAGE_FLAG_COLOR` line per
       `FALLBACK`/`CLIPPED` condition that fired for this frame and recipe.
-    - Save `images/image_{i:05d}.png` (Pillow, mode `L`; promoted to RGB by
-      `--annotate` or `--triage`).
+    - Save `images/image_{i:05d}.png` (Pillow, mode `L`; promoted to RGB unless
+      `--no-annotate`, or by `--triage` regardless).
 7. Stitch: `ffmpeg -y -framerate {EXPORT_FRAMERATE} -i images/image_%05d.png
    {EXPORT_FFMPEG_ARGS} video.mp4`.
 
@@ -1307,9 +1371,10 @@ window the section plays in, so enabling one makes the film jump in time
 (`KI-19`).
 
 **Named recipes only.** No `--through-stage` flag; adding a new export shape means
-adding a new named recipe. `--annotate`, `--triage`, `--compare`, `--limit` and
-`--resume` are not export shapes — they annotate (two different ways), run two
-existing recipes, truncate, and finish an interrupted run respectively.
+adding a new named recipe. `--no-annotate`, `--triage`, `--compare`, `--limit`
+and `--resume` are not export shapes — they turn off / restyle the default
+annotation, run two existing recipes, truncate, and finish an interrupted run
+respectively.
 
 
 ## Diagnostic notebooks
@@ -1531,7 +1596,7 @@ Each task declares and runs its dependencies.
   cached external responses rather than of `is_used`. Use it rather than
   `mark-dirty --cascade` when the *input set* changes: dirtying re-runs the
   stages but leaves orphan rows for products that are no longer `is_used`.
-- `inv export [--name RECIPE] [--annotate] [--triage] [--compare] [--limit N]
+- `inv export [--name RECIPE] [--no-annotate] [--triage] [--compare] [--limit N]
   [--since D] [--until D] [--resume DIR]` — run the untracked export. `--triage`
   is the problem-frame-hunting overlay (§ Export & compilation).
 - `inv mark-dirty <stage> [--product <pid>] [--cascade]` — dirty control.

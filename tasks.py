@@ -153,7 +153,7 @@ def reset_derived(c, yes=False):
 def export(
     c,
     name="basic",
-    annotate=False,
+    annotate=True,
     triage=False,
     compare=False,
     limit=None,
@@ -170,14 +170,17 @@ def export(
     identical frame list; --limit N, --since and --until (YYYY-MM-DD) narrow the
     frame list for a quick look.
 
-    --annotate draws a small frame/time/product_id caption, meant to be read
-    paused. --triage draws a bigger, background-boxed version of the same
-    caption, meant to be read while scrubbing, plus a FALLBACK/CLIPPED flag
-    whenever this loop's own placement fallback or edge-clipping fired for that
-    frame -- built for: watch the video, note a problem frame's number and
-    product_id, then look that product_id up (`frames.csv` in the run
-    directory, or the `notebook-centering` frame selector) to see what
-    happened. Implies annotation is on even without --annotate.
+    Annotation (frame/time/product_id, small caption, meant to be read paused)
+    is ON BY DEFAULT as of turn 21 -- every frame the user reviews needs to
+    be identifiable without a second lookup. Pass --no-annotate for a clean
+    render with nothing burned in. --triage draws a bigger, background-boxed
+    version of the same caption, meant to be read while scrubbing, plus a
+    FALLBACK/CLIPPED flag whenever this loop's own placement fallback or
+    edge-clipping fired for that frame -- built for: watch the video, note a
+    problem frame's number and product_id, then look that product_id up
+    (`frames.csv` in the run directory, or the `notebook-centering` frame
+    selector) to see what happened. --triage implies annotation is on even with
+    --no-annotate.
 
     --resume DIR re-enters an existing run directory and renders only the frames
     whose PNGs are missing, then encodes. For an interrupted render: a full one

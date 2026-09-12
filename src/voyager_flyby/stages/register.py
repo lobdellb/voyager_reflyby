@@ -196,6 +196,14 @@ class RegisterStage(Stage):
             shift_r = shift_c = agree = rank = None
             work = None
 
+            # The CoG drag target, computed once and reused below both as the
+            # correlator's anchor (KI-35) and by the drag itself -- previously
+            # computed only for the drag, but the anchor needs the identical
+            # quantity.
+            target = None
+            if row["cog_row"] is not None:
+                target = (np.array([row["cog_row"], row["cog_col"]], dtype=float) - centre) * zoom
+
             seed = state is None or chain_breaks(state["prev"], row) is not None
             if seed:
                 offset = np.zeros(2)
@@ -208,6 +216,12 @@ class RegisterStage(Stage):
                 prev_centre = np.array(
                     [prev["center_row"], prev["center_col"]], dtype=float
                 ) + state["offset"] / max(prev_zoom, 1e-6)
+                # The candidate shift that would land the new offset exactly on
+                # `target`: offset_new = state["offset"] - (dr, dc), so setting
+                # offset_new = target gives (dr, dc) = state["offset"] - target.
+                anchor = None
+                if target is not None:
+                    anchor = tuple(state["offset"] - target)
                 res = register.measure_chain_step(
                     image(prev["product_id"]),
                     image(row["product_id"]),
@@ -218,6 +232,7 @@ class RegisterStage(Stage):
                         centre[0] + state["offset"][0] / max(zoom, 1e-6),
                         centre[1] + state["offset"][1] / max(zoom, 1e-6),
                     ),
+                    anchor=anchor,
                 )
                 agree, rank = res.agreement, res.rank
                 if res.ok:
@@ -239,9 +254,18 @@ class RegisterStage(Stage):
             # gravity, slowly. It runs on every frame including unmatched ones,
             # so an offset that is being carried rather than measured is still
             # being pulled and cannot run away.
-            if row["cog_row"] is not None:
-                target = (np.array([row["cog_row"], row["cog_col"]], dtype=float) - centre) * zoom
+            if target is not None:
                 offset = offset + alpha * (target - offset)
+
+            # The clamp (KI-32/KI-35): a hard, radial ceiling on the offset's
+            # magnitude, applied after the chain step and the drag both ran, so
+            # it backstops a bad CoG jump as well as a bad correlation. Runs
+            # unconditionally -- seeded and unmatched frames included -- same
+            # as the drag above. Safety net only: it does not fix a loss of
+            # lock, only bounds how far off-canvas one can push Saturn.
+            mag = float(np.hypot(offset[0], offset[1]))
+            if mag > config.REGISTER_MAX_OFFSET_PX:
+                offset = offset * (config.REGISTER_MAX_OFFSET_PX / mag)
 
             counts[status] = counts.get(status, 0) + 1
             conn.execute(

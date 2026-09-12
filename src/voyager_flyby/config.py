@@ -7,6 +7,7 @@ stage; the operator dirties explicitly (e.g. `inv mark-dirty normalize` after
 editing NORMALIZE_PERCENTILES).
 """
 
+import math
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -147,7 +148,30 @@ SPICE_RING_RADII_KM = (74500.0, 117580.0, 136775.0)
 CLOSEST_APPROACH = datetime(1980, 11, 12, 23, 46, tzinfo=UTC)
 
 # Export
-CAMERA_SWITCH_START = datetime(1980, 11, 1, tzinfo=UTC)
+#
+# CAMERA_SWITCH_START only controls the NA->WA switch where it is the binding
+# rule -- `DEGRADED_POINTING_WINDOWS` (below) starts 1980-10-29 and pre-empts it
+# for everything from there to CAMERA_SWITCH_END's neighbourhood, so moving this
+# earlier than that window only pulls in *more* WA before it, never later than
+# Oct 29. Originally 1980-11-01 00:00 (a plain regime boundary with no camera
+# effect of its own, since the degraded window already forced WA earlier);
+# moved to 1980-10-25 21:29:22 in turn 21, by request, to bring the NA->WA
+# cutover 450 rendered frames -- 15.0s of finished video at
+# `EXPORT_FRAMERATE` -- earlier than it fell before. Chosen by simulating
+# `export.select_frames` at candidate values and picking the one landing the
+# camera switch exactly 450 frames earlier (verified, not estimated).
+#
+# Two side effects, both accepted: (1) this reclaimed stretch has sparser WA
+# than NA coverage, so the render is ~360 frames (12s) shorter overall, not
+# just re-labelled; (2) `SCALE_REGIME_B_START` is *derived* from this constant
+# (turn 5's design -- one dial keeps the scale schedule continuous at wherever
+# the switch actually is), so it moved with it automatically and needs no
+# separate edit. The switch no longer coincides with the degraded-pointing
+# window's edge (it used to, when this constant did nothing and the window
+# alone set the boundary), so `register`'s `centering`-change break rule may no
+# longer fire at the camera switch itself -- unverified until `register` is
+# re-run over the new frame list.
+CAMERA_SWITCH_START = datetime(1980, 10, 25, 21, 29, 22, tzinfo=UTC)
 CAMERA_SWITCH_END = datetime(1980, 12, 1, 21, tzinfo=UTC)  # WA->NA; lands at video 04:07
 
 # Filters excluded from every export recipe (turn 10). Wide-angle-only
@@ -298,17 +322,57 @@ REGISTER_DROPOUT_SIGMA = 8.0
 # about what the eye sees rather than about frame counts.
 REGISTER_DRAG_HALFLIFE_S = 1.0
 
+# Hard ceiling on the chain's cumulative offset from SPICE, in canvas px
+# (turn 21, KI-32/KI-35). A legitimate correction should never approach this --
+# SPICE's own error is tens of px (KI-5), the largest confirmed-real per-step
+# motion measured is 230-260px (turn 19) -- so anything reaching it is a
+# correlator/anchor failure, not a real correction. Radial clamp (on
+# magnitude, not per-axis), applied after the chain step and the drag both
+# run, so it also backstops a bad CoG jump, not just a bad correlation. Safety
+# net only: it does not fix a loss of lock, only bounds how far off-canvas one
+# can push Saturn.
+REGISTER_MAX_OFFSET_PX = 1000.0
+
+# CoG-proximity prior for candidate selection (turn 21, KI-35): a soft nudge
+# toward whichever peak lands closer to the CoG-based drag target, added to
+# (not replacing) the real-pixel agreement score used to RANK candidates only
+# -- the *reported* agreement (the KI-32/`REGISTER_MIN_AGREEMENT` column) stays
+# the pure, unbiased real-pixel correlation, never mixed with this term.
+#
+#   candidate_score = agreement + REGISTER_ANCHOR_PRIOR_WEIGHT
+#                                  * exp(-(distance_to_anchor / REGISTER_ANCHOR_PRIOR_SIGMA) ** 2)
+#
+# SIGMA solves exp(-(1000/sigma)**2) = 0.1 exactly: gentle at ordinary
+# distances (0.977x bonus retained at 100px away) and fades hard past a few
+# hundred px (0.10x at 1,000px, ~0x at the canvas span) -- discourages a candidate
+# that flings Saturn far from its own brightness without disqualifying anything
+# outright, the same "soft, not hard" lesson turn 19 learned about a bounded
+# search. WEIGHT is 0.25x the correlation coefficient's true range ([-1, 1] ->
+# range 2). Both are a first, deliberately mild try specified by the user, not
+# re-derived from a validation set -- see KI-35. weight=0.0 recovers
+# pre-turn-21 behaviour exactly.
+REGISTER_ANCHOR_PRIOR_SIGMA = 1000.0 / math.sqrt(math.log(10))  # ~= 659.01
+REGISTER_ANCHOR_PRIOR_WEIGHT = 0.5
+
 # Spectral whitening exponent for `register.correlation_surface` (KI-34).
 # R_gamma = R * |R|^(gamma - 1): 0.0 is full whitening -- classic phase
 # correlation / PHAT, every frequency counted equally regardless of how much
 # real signal it carried -- and 1.0 is ordinary, unwhitened cross-correlation.
-# 0.0 is the validated default (turns 17-19's measurements are all at this
-# setting) and is not wired to any CLI flag or stage parameter; changing it
-# means editing this constant or setting it at runtime before calling the
-# stage directly, deliberately, until KI-34's fix is actually built and
-# re-validated against a labeled pair set rather than the single pair that
-# motivated it.
-REGISTER_WHITENING_GAMMA = 0.0
+#
+# 0.25 adopted as the default in turn 21, on a full-archive register
+# comparison (not just the one pair that found the idea) plus a full rendered
+# video, both reviewed by the user: it recovers the motivating pair (0.00 ->
+# 0.92 agreement) and the archive-wide median/agreement are essentially
+# unchanged. It is NOT a strict improvement -- the tail is worse, not better:
+# unmatched frames rose 59 -> 144 (0.6% -> 1.6%) and the worst applied offset
+# rose from 2,023 to 2,941 canvas px. In particular it makes the "closing WA"
+# segment's already-known tail problem (KI-32) measurably worse, confirmed by
+# name in turn 21's frames-05143-05419 investigation. Accepted anyway as
+# a net improvement for now; KI-34 carries the full trade-off writeup. Still
+# not wired to any CLI flag or stage parameter -- changing it at all means
+# editing this constant or setting it at runtime before calling the stage
+# directly.
+REGISTER_WHITENING_GAMMA = 0.25
 # The blind-frame counter, the reseed and the cadence-gap rule are gone (turn
 # 19). A frame is never refused a measurement for being far from its predecessor
 # in time; if the two frames match, the gap did not matter, and if they do not,
@@ -319,4 +383,8 @@ REGISTER_WHITENING_GAMMA = 0.0
 # where the schedule switches between placing a frame on SPICE's prediction and
 # placing it on the frame centre. Frames either side of that are positioned by
 # different rules, so their content does not correspond by construction. Ten
-# such pairs in the rendered sequence, one of which is the October camera cut.
+# such pairs measured in turn 19, one of which was the October camera cut --
+# true when CAMERA_SWITCH_START did nothing and the degraded-pointing window
+# alone set that boundary. Moving CAMERA_SWITCH_START earlier (see its own
+# comment) separated the two, so this count is unverified until `register` is
+# re-run over the new frame list.
