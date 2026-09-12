@@ -770,12 +770,36 @@ Verified from the stored geometry: the pole lands on its target to machine
 precision, and inbound frame-to-frame rotation change falls from a p99 of 10.5°
 to 0.00°.
 
-Rotation is **zero whenever the pointing is refused** — inside a degraded-pointing
-window and on a contradicted frame alike: if the pointing is untrusted enough to
-stop centring on it, it is untrusted enough not to rotate by it, and rotating by
-a broken record would turn a slow drift into noise. The test is `centering !=
-"saturn"`, so this holds for any future reason to distrust the prediction
-without the rule being edited.
+`rotation_for` itself still computes exactly **0.0 whenever the pointing is
+refused** — inside a degraded-pointing window and on a contradicted frame
+alike: if the pointing is untrusted enough to stop centring on it, it is
+untrusted enough not to rotate by it, and rotating by a broken record would
+turn a slow drift into noise. The test is `centering != "saturn"`, so this
+holds for any future reason to distrust the prediction without the rule being
+edited.
+
+**But the stage no longer stores that zero** (turn 23, `KI-36`,
+`config.SCALE_ROTATION_CARRY_FORWARD`, on by default). Applying it directly
+made refused frames visibly *snap* from the held target angle down to 0° and
+back — reported as "tilted", and as a continuous "wobble" across the
+three-day degraded window. The stage now carries the **last trusted
+rotation forward** across refused frames instead of resetting it, the same
+"don't reset what was already trusted" pattern `register` uses for
+`unmatched` frames — computed over *every* `is_used` image in time order
+(both cameras, whether or not the export selects them), since Saturn's true
+tilt does not depend on which camera happened to observe it. `rotation_for`
+is unchanged and still returns 0.0 for these rows; the override lives in the
+stage's own loop, seeded from the database on a resumed run so it never
+starts blind.
+
+This fully resolves the short `KI-16` contradicted clusters — no visible tilt
+left. It only partially resolves the three-day degraded window itself: the
+held level is now roughly right instead of snapping to 0°, but real residual
+wobble remains, because position is *also* badly wrong there (`register`
+applies 300–430 canvas px corrections at 0.97–0.99 agreement inside this
+window) and the raw predicted twist is itself off by ~9° from the trusted
+boundary values — there is no trustworthy rotation record to track, held or
+applied. See `KI-36`.
 
 **Pointing the pixels contradict.** Some C-kernel records are *fresh* — a record
 at the image's own shutter close, so `KI-7`'s staleness measure does not catch

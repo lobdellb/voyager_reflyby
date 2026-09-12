@@ -242,6 +242,35 @@ DEGRADED_POINTING_CAMERA = INSTRUMENT_WA
 TILT_INBOUND_TARGET_PA_DEG = 47.5  # pole angle held before closest approach
 TILT_OUTBOUND_TARGET_PA_DEG = 248.5  # ... and after (Saturn is near-inverted)
 TILT_SEGMENT_BOUNDARY = CLOSEST_APPROACH
+
+# Rotation during untrusted pointing -- turn 7's original decision, replaced
+# turn 23 (KI-36). `scale_schedule.rotation_for` still returns exactly 0.0
+# whenever `centering != "saturn"` (a degraded-pointing window or a KI-16
+# pixel-contradicted frame) -- turn 7's own reasoning was "if a record is
+# untrusted enough to stop centring on it, it is untrusted enough not to
+# rotate by it." True, but the visible result was a snap from the held target
+# angle down to raw 0 deg and back -- reported (turn 22) as "tilted", and as a
+# continuous "wobble" across the three-day degraded window.
+#
+# This flag makes the STAGE -- not `rotation_for`, which stays pure and is
+# still tested at 0.0 -- carry the last trusted rotation forward instead of
+# resetting it: the same "don't reset what was already trusted" pattern
+# `register` already uses for `unmatched` frames. It changes only the tilt
+# (rotation about the camera-Saturn axis); centring/position logic is
+# completely unaffected.
+#
+# On (turn 23, `KI-36`), after a labeled-frame-range comparison render: fully
+# fixes the short KI-16 `contradicted` clusters (no user-visible tilt left),
+# but only partially fixes the three-day degraded window itself (1980-10-29..
+# 31) -- the held level is now roughly right instead of snapping to 0, but a
+# real residual wobble remains, because position is *also* badly wrong there
+# (register applies 300-430 canvas px corrections with 0.97-0.99 agreement in
+# that window) and the raw predicted twist itself is off by ~9 deg from the
+# trusted boundary values, so there is no trustworthy rotation record to
+# track, held or applied. See `KI-36` for the full writeup and why fixing the
+# remainder is parked on turn 22's limb-fit rather than built standalone.
+SCALE_ROTATION_CARRY_FORWARD = True
+
 EXPORT_SOURCE_SIZE = 1000
 EXPORT_CANVAS_SIZE = 2000
 EXPORT_FRAMERATE = 30

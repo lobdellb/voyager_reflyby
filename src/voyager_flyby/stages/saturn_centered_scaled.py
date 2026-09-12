@@ -230,6 +230,25 @@ class SaturnCenteredScaledStage(Stage):
         pending = [r for r in rows if r["product_id"] not in done]
         print(f"[scaled] {len(pending)} pending of {len(rows)} is_used images")
 
+        # Rotation carry-forward (turn 22, config.SCALE_ROTATION_CARRY_FORWARD):
+        # the last trusted rotation, held across untrusted rows instead of
+        # resetting to 0. `rotation_for` itself stays pure (tested at 0.0 for
+        # any non-"saturn" centering); this is a stage-level override, so
+        # resuming mid-archive must seed it from whatever was last trusted
+        # *before* the pending range, not start blind.
+        last_good_rotation = 0.0
+        if config.SCALE_ROTATION_CARRY_FORWARD and len(pending) < len(rows):
+            seed = conn.execute(
+                """
+                SELECT s.rotation_deg FROM saturn_centered_scaled s
+                JOIN image_metadata m USING (product_id)
+                WHERE s.centering = 'saturn'
+                ORDER BY m.image_time DESC LIMIT 1
+                """
+            ).fetchone()
+            if seed is not None:
+                last_good_rotation = seed["rotation_deg"]
+
         fallbacks = 0
         contradicted = 0
         for i, row in enumerate(pending):
@@ -243,6 +262,10 @@ class SaturnCenteredScaledStage(Stage):
                 # verdict fired on: inside a degraded-pointing window the frame
                 # is already source-centred and the verdict changes nothing.
                 contradicted += fields["centering"] == "contradicted"
+            if fields["centering"] == "saturn":
+                last_good_rotation = fields["rotation_deg"]
+            elif config.SCALE_ROTATION_CARRY_FORWARD:
+                fields["rotation_deg"] = last_good_rotation
             names = COLUMNS.split(", ")
             conn.execute(
                 f"INSERT OR REPLACE INTO saturn_centered_scaled ({COLUMNS}) "

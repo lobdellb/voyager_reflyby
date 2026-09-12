@@ -54,6 +54,7 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-33 | `notebook-centering`'s correlation-surface panel assumes its `df` ordering matches `register`'s chain, unverified per-frame | Compromise | Open (deliberate) |
 | KI-34 | Registration whitening is now γ=0.25 (was full PHAT); a real improvement on one pair, a real regression on the closing-WA tail | Compromise | Open — adopted, not validated |
 | KI-35 | Closing-WA loss of lock (KI-32): an offset clamp and a CoG-proximity prior, measured — unmatched 43%→2.5% on the bad segment, but not a cure | Compromise | Open — improved, not closed |
+| KI-36 | Rotation zeroed during untrusted pointing (turn 7) read as a visible tilt snap/wobble; now carries the last trusted value forward instead | Compromise | Fixed in turn 23 for KI-16 clusters; degraded window improved, not closed |
 
 ---
 
@@ -321,8 +322,10 @@ frames) — the platform genuinely was slewing, so interpolation invents a motio
 that did not happen.
 
 **Closes when** an image-based refinement stage can recover pointing for the
-stale frames directly — still the real fix, still deferred. See
-`turns/6/options_for_fixing_missing_centering_data.md`.
+stale frames directly — still the real fix, still deferred. Turn 22's
+limb-fit design is the current candidate for that; see `KI-36` for what turn
+23 found still wrong in this exact window (rotation, not just position) while
+investigating a related but separate defect.
 
 Related: `KI-5` is about pointing being inaccurate *even when fresh*; this entry
 is about not having a fresh record at all.
@@ -1942,9 +1945,123 @@ sustained real motion is still there, contained rather than fixed. Rendered
 into `output/export_saturn_stabilized_20260912_155048/video.mp4` (9,258
 frames, annotated by default per turn 21 §0).
 
+**Pushing the prior harder makes it worse, not better — measured, not
+assumed.** Tried weight×1.33, sigma×0.67 (0.665, 441.5) on a DB copy, same
+archive rebuild method as above. Regressed on every measure, both
+archive-wide and on the closing-WA segment specifically:
+
+| | weight=0.5, σ=659 (adopted) | weight=0.665, σ=441.5 |
+|---|---|---|
+| archive unmatched | 7 | 9 |
+| archive p99 offset | 571.0px | 797.2px |
+| archive frames >1,000px | 2 | 4 |
+| segment median offset | 419.7px | 573.7px |
+| segment frames >300px | 188 (67.9%) | 216 (78.0%) |
+| segment longest run >300px | 42 | 58 |
+
+So leaning harder on the same lever backfires — and not just observed, the
+mechanism is checkable directly. The two Gaussians (weight=0.5/σ=659 vs.
+weight=0.665/σ=441.5) cross at **318 canvas px**: below that distance the
+stronger/narrower prior gives *more* credit than before to a candidate near
+the anchor; beyond it, it gives *less* credit than before to a candidate far
+from the anchor — narrowing is not "stronger everywhere," it is a trade that
+depends on where the true answer actually sits relative to the anchor.
+Reconstructed directly from stored columns (no correlation recompute needed:
+`anchor = previous_offset - target`, compared against the stored winning
+`shift_drow/dcol`) for the 268 chained frames in the closing-WA segment: the
+**winning candidate sits a median 360px from the anchor**, and **57% of the
+time it is beyond the 318px crossover** — only 8% sit under 100px, where a
+tighter prior would actually have helped. Near closest approach, real Saturn
+motion routinely puts the true answer several hundred canvas px from wherever
+the raw per-frame CoG happens to be at that instant, so a prior that trusts
+the anchor *more* and penalizes distance *harder* is backwards for the
+majority of frames in exactly this regime. This is the concrete evidence that
+motivated turn 22 to pursue a fundamentally more accurate anchor (a geometric
+limb fit, replacing or supplementing CoG) rather than continuing to tune
+`WEIGHT`/`SIGMA` — the anchor's *per-frame precision* is the limiting factor,
+not how hard the prior leans on it — see `turns/22/brief.md`. Not adopted; the
+DB copy (`scratch/voyager_cache_strong_prior.sqlite`) was not promoted to the
+main cache, and no video was rendered from it.
+
 **What closing this properly needs.** The `WEIGHT` range ambiguity (§ above)
 is still open — resolving it wants a labeled pair set, not another
 single-segment read. `KI-32`'s own list (a velocity-aware prediction, a faster
 drag, an outright reset after sustained low agreement) is still the deeper
 fix; the clamp and the prior are measured, working damage control around the
 same unaddressed mechanism, not a replacement for it.
+
+
+## KI-36 — Rotation zeroed during untrusted pointing read as a tilt snap/wobble; now carries the last trusted value forward
+
+**Category:** Compromise **Status:** Fixed in turn 23 for `KI-16` clusters; the
+degraded window is improved, not closed **Found:** turn 7 (as a disliked
+side effect, never formalized); revisited turn 22, fixed turn 23
+
+Turn 7's `rotation_for` returns exactly `0.0` whenever `centering != "saturn"`
+(a `KI-16` pixel-contradicted frame, or a `KI-7` degraded-pointing window),
+reasoning that a record too untrusted to centre on is too untrusted to rotate
+by — sound, but the visible result is a snap from the held target angle down
+to 0° and back. Turn 7's own commit message already said "I don't like the 0
+angle tilt, we need to fix that"; it was never formalized as an issue or
+revisited until a user-provided list of specific frame ranges in turn 22
+("tilted to the right", "wobbles") gave something concrete to check against.
+
+**The fix (turn 23): carry the last trusted rotation forward instead of
+resetting it** — `config.SCALE_ROTATION_CARRY_FORWARD`, on by default.
+`rotation_for` itself is untouched (still pure, still tested at exactly
+`0.0` for any non-`"saturn"` centering); the override lives in
+`SaturnCenteredScaledStage`'s own sequential loop, the same "don't reset what
+was already trusted" pattern `register` already uses for `unmatched` frames.
+It runs over *every* `is_used` image in true time order, both cameras,
+whether or not the export selects them — Saturn's true tilt does not depend
+on which camera happened to observe it — and seeds correctly from the
+database on a resumed run rather than starting blind.
+
+**Verified against the user's own list, four frame ranges, one render each
+side of the change:**
+
+- Three short `KI-16` `contradicted` clusters (5–10 frames each, ordinary
+  dates) — **fully fixed**, confirmed by the user, no further remediation
+  needed.
+- The three-day degraded window (1980-10-29..31, ~90 rendered frames) —
+  **improved, not fixed**. The held level is now roughly right (matches the
+  ~17–20° trusted values at the window's edges) instead of snapping to 0°,
+  but a real, visible residual wobble remains within the window.
+
+**Why the residual wobble resists this fix, checked rather than assumed.**
+Two things are wrong in this window, not one:
+
+- Position is confirmed badly wrong, directly: `register`'s translation
+  correlator (which does not gate on `centering`) applies corrections of
+  **300–430 canvas px** between consecutive frames here, at **0.97–0.99
+  agreement** — high-confidence evidence that real image content is moving
+  by a huge amount, which "source-centered" placement does nothing about.
+- Rotation is *also* wrong, and not merely noisy: the raw (untrusted)
+  `pole_pos_angle_deg` sits at **~27–28°** throughout the window, while the
+  trusted values immediately either side of it are **~17–20°** — a ~9°
+  baseline offset. The borrowed C-matrix isn't a degraded version of the
+  right twist, it's tracking a different, wrong one, smoothly.
+
+So a single frozen value can hold the right *ballpark* but cannot track
+whatever the real physical tilt is doing frame to frame during the window,
+because nothing here measures it directly — the same shape of gap `KI-7`
+already describes for position, now confirmed for rotation too.
+
+**Not fixed further, on purpose — the fix is parked on `KI-7`/turn 22, not
+built standalone.** The natural analogue exists already: `register` doesn't
+trust SPICE's position here either, it measures the real frame-to-frame shift
+from image content. The same idea works for rotation (log-polar phase
+correlation is the standard technique — it turns rotation into a translation
+problem the existing FFT machinery already solves), and turn 22's limb-fit
+would need to locate the ring/limb edge per frame anyway for its own reasons;
+a full ellipse fit recovers orientation close to a free byproduct of that,
+rather than requiring a bespoke rotation-registration system. `register`'s
+0.97–0.99 agreement in this exact window is a good sign the underlying image
+content is fine and well-correlated — not a noise problem, just a missing
+measurement.
+
+Standalone, this is not worth building: the residual affects ~90 of 9,258
+frames (~1% of the film, ~3 seconds). Bundled into turn 22, the marginal cost
+is low. Decision: **wait and see whether turn 22's center-only limb fit works
+well; if so, extend it to report orientation and apply it here, rather than
+building a dedicated fix now.**
