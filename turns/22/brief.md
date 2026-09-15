@@ -266,3 +266,88 @@ a free byproduct) and applying it in `centering != "saturn"` windows is the
 natural next move — `register`'s 0.97–0.99 agreement in that exact window is
 a good sign the image content itself supports it. If the limb fit doesn't
 work well enough to be worth it, this residual stays as `KI-36` describes it.
+
+
+## 6. Built, run over the archive, results
+
+`turns/22/plan.md` was implemented in full: `voyager_flyby.limb_fit` (the
+maths), `stages/limb_fit.py` (the `image_limb` table), `limb_fit_diagnostic.py`
+(the PNG renderer), `inv limb-fit` / `inv limb-fit-diagnostic`. One bug was
+caught by the partial-arc test before this ever touched a real image — the
+robust centre iteration's median-vs-mean defect, `KI-37` — full suite green
+(393/393) before the archive run.
+
+**`inv limb-fit` over all 8,808 distinct source frames** (deduplicated per
+§2.1): `fit` 8,781, `insufficient_arc` 27, `no_spice` 0 (every frame had a
+usable `spice_geometry` row — the first hazard in §2 turned out not to bite).
+`correction_px` (fitted vs. SPICE-predicted centre): median 16.5, p90 38.1,
+max 56.9. `residual_px`: median 19.1, p90 24.3. `rotation_residual_deg`
+(diagnostic only): mean absolute 20.1°, min −86.7°, max 152.0° — noisy, as
+its own docstring warns; not a precision measurement.
+
+**A limitation found by running this over the whole archive, not caught by
+synthetic tests: the fit is systematically worse on small/distant Saturn than
+on large/near Saturn, and not by a little.** `correction_px` as a *fraction*
+of `saturn_eq_radius_px` runs backwards from what "a real correction" should
+look like:
+
+| `saturn_eq_radius_px` | n | mean `correction_px` | mean `correction_px / a` |
+|---|---|---|---|
+| < 50 px | 581 | 34.2 | **0.77** |
+| 50–100 px | 2,606 | 24.8 | 0.33 |
+| 100–150 px | 1,733 | 22.1 | 0.18 |
+| 150–250 px | 2,731 | 11.3 | 0.06 |
+| 250–500 px | 1,120 | 9.3 | 0.03 |
+| ≥ 500 px | 10 | 9.8 | 0.02 |
+
+Root cause, checked directly on the single worst frame (`C3254355_GEOMED`,
+`a` = 72.6 px, `correction_px` = 56.9 — 78% of its own radius) and confirmed
+by looking at its diagnostic image, not just its numbers: `detect_edge_
+points`'s search window (`search_px=40`, fixed) does not scale with `a`, and
+on this frame the SPICE-predicted position is off by enough that the "used"
+points visibly form a band *across* the disk rather than around its edge —
+the radial scans locked onto the **terminator** (day/night boundary, a real
+but wrong strong gradient) instead of the limb, and the fit converged
+confidently anyway (180/180 used, 0 rejected) because nothing in the design
+checks a detection against an independent scale or confirms it's the outer
+edge. `C3449423_GEOMED`, checked the same way, shows the design working as
+intended when the window *does* bracket the true edge: a near-perfect fit
+(`correction_px`=13.5, `residual_px`=0.5), with 7 real ring-edge points
+correctly found and rejected as outliers rather than confused for the limb.
+**This means the frames with the largest apparent "corrections" are
+disproportionately the ones least likely to be real** — the opposite of what
+a reader skimming `correction_px` sorted descending would assume. Recorded
+as `KI-38`, not fixed here (out of scope, §4) — a natural fix (`search_px`
+scaled to `a`) is straightforward but is a pipeline-integration decision, not
+a diagnostic-run one.
+
+The ring-plane-crossing hazard named in §2 was also confirmed exactly as
+anticipated, not just by the `insufficient_arc` count: `C3492632_GEOMED`'s
+image shows a near-total-frame-filling, ring-band-crossed close-up with
+Saturn's edge visible only in one corner — 7 real detections found there,
+correctly reported `insufficient_arc` (one point short of `MIN_POINTS_FOR_
+FIT=8`) rather than fabricating a centre from a sliver of arc.
+
+**One piece of evidence relevant to `KI-36`'s parked decision**, spot-checked
+rather than exhaustively analyzed (a full validation is the next turn's job,
+not this one's): several frames inside the degraded window (1980-10-29..31)
+have `observed_rotation_deg` landing close to the ~17–20° trusted range
+`KI-36` describes (e.g. 17.9°, 13.4°, 16.3°), noticeably closer than SPICE's
+own untrusted `pole_pos_angle_deg` there (~27–30°) — in the same direction
+`KI-36`'s ~9° baseline-offset finding predicted. Other frames in the same
+window are far off (one at 162.8°, a 133° residual) — consistent with
+`observed_rotation_deg` being a crude, per-frame PCA estimate rather than a
+robust one. Suggestive, not conclusive; the diagnostic images are what let
+this be checked by eye rather than by further statistics.
+
+**`insufficient_arc` frames worth a specific look**: two of the 27
+(`C3492632_GEOMED`, `C3492646_GEOMED`, both 1980-11-12 ~09:44–09:56) are
+inside the ring-plane-crossing window §2 named as the fit's weakest case
+ahead of time — `n_used` 7 and 5, below `MIN_POINTS_FOR_FIT`. The other 25
+cluster in late August/September, all with `arc_coverage_deg = 0.0` (zero
+detections at all) — worth checking in the diagnostic images for whether
+these are genuinely blank/uncorrelatable frames or an edge-detection miss.
+
+**Diagnostic images**: `inv limb-fit-diagnostic` rendered all 8,808 rows to
+`output/limb_fit_{timestamp}/images/image_{product_id}.png` (~4.1 GB, ~168
+ms/image). Not yet reviewed by the user — that review is what decides Q1.

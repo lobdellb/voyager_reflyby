@@ -115,10 +115,17 @@ Guiding principles:
 | `spice`     | `inv spice`     | `spice_geometry`, `spice_kernels`             | `ingest`, `qc`       |
 | `saturn_centered_scaled` | `inv saturn-centered-scaled` | `saturn_centered_scaled` | `ingest`, `qc`, `spice` |
 | `register`  | `inv register`  | `register`                                    | `ingest`, `qc`, `spice`, `saturn_centered_scaled` |
+| `limb_fit`  | `inv limb-fit`  | `image_limb`                                  | `ingest`, `qc`, `spice` |
 
 Every per-image table is keyed by `product_id` (from PVL `PRODUCT_ID`, e.g.
 `C1636936_GEOMED`). `product_id` is the join key across the whole database.
 `horizons_state` is the one exception — it is time-indexed, not per-product.
+
+`limb_fit` is registered like any other stage (dependency graph, `inv
+mark-dirty limb_fit`, resumable via `pipeline_state`) but is deliberately
+excluded from `inv run-all`'s sweep (`tasks.NOT_IN_RUN_ALL`) — it is an
+experiment (turn 22), and nothing downstream reads its table. Run it
+explicitly.
 
 ### Resumability mechanism
 
@@ -1132,6 +1139,69 @@ The maths lives in `voyager_flyby.register` (numpy and PIL only — no DB and no
 SPICE, so it unit-tests without fixtures).
 
 
+### Limb fit — diagnostic, not a pipeline input
+
+**`inv limb-fit`** (writes `image_limb`) and **`inv limb-fit-diagnostic`**
+(reads it, writes one annotated PNG per row to
+`output/limb_fit_{timestamp}/images/`). Turn 22 (`turns/22/brief.md`): an
+experiment in finding Saturn's centre **directly from the image**, independent
+of `register`'s frame-to-frame chain — which needs the whole subject inside
+its search window and fails exactly when it doesn't (`KI-32`/`KI-35`, the
+truncated near-closest-approach regime). Nothing downstream reads this table;
+`register` and `export` are unchanged.
+
+The maths lives in `voyager_flyby.limb_fit` (numpy only, same shape as
+`register`/`scale_schedule`). Fixing Saturn's shape and rotation from SPICE
+(`saturn_eq_radius_px`/`saturn_polar_radius_px`/`pole_pos_angle_deg`) and
+solving for the **centre only** turns the problem into a 2-parameter fit, not
+a 5-parameter one — a deliberate reaction to an earlier, unshipped attempt at
+a full ellipse fit that had too many free parameters and did not converge
+reliably. The key device is an affine change of coordinates: because the
+ellipse's major/minor-axis directions are orthonormal, any point's projection
+onto them, each divided by the corresponding semi-axis length, turns "is this
+point on the true ellipse" into "is this point on a unit circle" — so fitting
+an ellipse of known shape and rotation becomes fitting a circle of known
+radius, centred at the unknown point in that transformed space. The centre is
+then a simple, always-converging iteration: candidate centres are `mean(point
+- unit_direction_from_current_centre)` for each detected edge point, which is
+the exact calculus-derived stationary point of the least-squares circle fit
+(a median was tried first, hoping for outlier robustness "for free"; it agrees
+with the mean on a full arc but converges to a measurably biased centre on a
+partial one, so was dropped — outlier robustness comes instead from a
+separate residual-based rejection step that runs every iteration).
+
+Edge detection (`detect_edge_points`) samples one point per angle: for each of
+180 evenly-spaced angles around the SPICE-predicted ellipse, it scans a short
+segment straddling the predicted boundary point and takes the location of
+peak absolute gradient, confidence-scored against the segment's own robust
+noise floor. Truncation is handled for free — an angle whose scan window
+falls outside the 1000×1000 source array simply contributes nothing, so a
+Saturn overflowing three of four sides still leaves the fourth's angles fully
+usable, which is the whole reason this exists.
+
+`image_limb` columns: `status` (`fit` | `insufficient_arc` | `no_spice`),
+`fitted_row`/`fitted_col` (NULL unless `status = 'fit'`), `predicted_row`/
+`predicted_col` (SPICE's own prediction, copied so the row is self-contained),
+`correction_px` (distance between them), `n_used`/`n_rejected`,
+`arc_coverage_deg` (360 minus the largest angular gap between used points — a
+genuine partial arc reads as low coverage, not just as fewer points),
+`residual_px` (RMS fit residual), `observed_rotation_deg` (PCA on the used
+points' offsets from the fitted centre — diagnostic only, approximate,
+**never fed back into the fit**; see `KI-36`) and `rotation_residual_deg`
+(wrapped difference from `pole_pos_angle_deg`).
+
+The diagnostic images render the raw rescaled **source** frame, not the
+export canvas — canvas placement depends on `register`'s current, possibly
+wrong correction, which is exactly what this is meant to evaluate
+independently of. Per image: the SPICE-predicted ellipse (dashed), the fitted
+ellipse at the same shape/rotation (solid) when `status = 'fit'`, every edge
+detection (green = used, red = rejected), the fitted/predicted/CoG points, and
+a caption. Detections and the fit are recomputed at render time rather than
+read back from `image_limb` — the per-point classification was never worth a
+column of its own for a one-off diagnostic, and it is a pure function of the
+same stored inputs, so it reproduces exactly what the stage measured.
+
+
 ### Export & compilation
 
 **`inv export [--name RECIPE] [--no-annotate] [--triage] [--compare] [--limit N]
@@ -1587,6 +1657,18 @@ record.
   small. **Agreement must be evaluated at the shift it was given** (`KI-31`),
   using a 40 px shift, because a small one scores nearly the same either way and
   is what hid the bug for a whole turn.
+- **Limb fit.** `tests/test_limb_fit.py`, synthetic ellipses, no DB/fixtures
+  (mirrors `test_register.py`'s style). The claim the whole turn rests on is
+  the partial-arc case (a Saturn overflowing most of the frame still recovers
+  its true centre from whatever arc remains) — this is where the median-vs-
+  mean bug in the centre iteration was caught: a median converges correctly on
+  a full arc but to a measurably biased fixed point on a partial one, found by
+  checking the converged centre directly against the fit's own unit-circle
+  constraint rather than trusting apparent convergence. `tests/test_limb_fit_
+  stage.py` is an in-memory-DB-plus-real-pickled-images smoke test of the
+  stage itself, the `test_register.py::test_the_stage_runs_end_to_end`
+  pattern — a stage can pass every unit test on its pure functions and still
+  ship broken (`KI-10`) if nothing calls `run()`.
 - **Pointing check.** `tests/test_pointing_check.py`, synthetic frames. The
   cases that carry the weight are the ones where the guard must **not** fire: a
   disc overlapping the frame edge, the near-closest-approach centre thousands of
@@ -1607,9 +1689,11 @@ record.
 Each task declares and runs its dependencies.
 
 - `inv ingest`, `inv qc`, `inv opus`, `inv horizons`, `inv normalize`, `inv cog`,
-  `inv spice`, `inv saturn-centered-scaled`, `inv register`
+  `inv spice`, `inv saturn-centered-scaled`, `inv register`, `inv limb-fit`
+- `inv limb-fit-diagnostic` — render `image_limb` to annotated PNGs (§ Limb fit).
 - `inv run-all` — run every stage in dependency order, `ingest` through
-  `register`.
+  `register`. Excludes `limb_fit` (`tasks.NOT_IN_RUN_ALL`) — an experiment
+  nothing downstream reads; run it with `inv limb-fit` explicitly.
 - `inv reset-derived [--yes]` — drop every table derived from QC's verdicts
   (`histogram_norm`, `image_cog`, `spice_geometry`, `saturn_centered_scaled`,
   `register`) and

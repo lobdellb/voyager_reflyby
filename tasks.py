@@ -76,6 +76,27 @@ def register(c):
     _run_stage("register")
 
 
+@task
+def limb_fit(c):
+    """Run the correlator-independent limb-fit stage (turn 22, diagnostic only)."""
+    _run_stage("limb_fit")
+
+
+@task(name="limb-fit-diagnostic")
+def limb_fit_diagnostic(c):
+    """Render one annotated PNG per `image_limb` row (predicted vs. fitted limb)."""
+    from voyager_flyby import limb_fit_diagnostic
+
+    limb_fit_diagnostic.run(_connect())
+
+
+# Stages `inv run-all` does not sweep, with the reason -- excluded, not merely
+# forgotten, so a reader does not "fix" the omission by accident.
+NOT_IN_RUN_ALL = {
+    "limb_fit": "an experiment (turn 22); nothing downstream reads it -- run via `inv limb-fit`",
+}
+
+
 @task(name="run-all")
 def run_all(c):
     """Run every stage in dependency order (ingest through register).
@@ -92,8 +113,10 @@ def run_all(c):
     stages = pipeline.registry()
     order: list[str] = []
     for name in stages:
+        if name in NOT_IN_RUN_ALL:
+            continue
         for dep in pipeline.dependency_order(stages, name):
-            if dep not in order:
+            if dep not in order and dep not in NOT_IN_RUN_ALL:
                 order.append(dep)
     for name in order:
         print(f"[pipeline] running stage: {name}")

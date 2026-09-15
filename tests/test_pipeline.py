@@ -117,6 +117,7 @@ def test_real_registry_matches_spec():
         "spice",
         "saturn_centered_scaled",
         "register",
+        "limb_fit",
     ]
     assert stages["ingest"].depends_on == ()
     assert stages["qc"].depends_on == ("ingest",)
@@ -127,3 +128,4 @@ def test_real_registry_matches_spec():
     assert stages["spice"].depends_on == ("ingest", "qc")
     assert stages["saturn_centered_scaled"].depends_on == ("ingest", "qc", "spice")
     assert stages["register"].depends_on == ("ingest", "qc", "spice", "saturn_centered_scaled")
+    assert stages["limb_fit"].depends_on == ("ingest", "qc", "spice")

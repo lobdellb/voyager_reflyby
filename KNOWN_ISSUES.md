@@ -55,6 +55,8 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-34 | Registration whitening is now γ=0.25 (was full PHAT); a real improvement on one pair, a real regression on the closing-WA tail | Compromise | Open — adopted, not validated |
 | KI-35 | Closing-WA loss of lock (KI-32): an offset clamp and a CoG-proximity prior, measured — unmatched 43%→2.5% on the bad segment, but not a cure | Compromise | Open — improved, not closed |
 | KI-36 | Rotation zeroed during untrusted pointing (turn 7) read as a visible tilt snap/wobble; now carries the last trusted value forward instead | Compromise | Fixed in turn 23 for KI-16 clusters; degraded window improved, not closed |
+| KI-37 | Limb-fit's robust centre iteration converged to a biased answer on partial arcs until median was replaced with mean | Defect | **Fixed before ship** (turn 22, caught by its own test suite) |
+| KI-38 | Limb-fit's edge-search window is a fixed 40px, so its "corrections" are largest and least trustworthy on exactly the small/distant frames where they look most dramatic | Compromise | Open — found running turn 22 over the archive, not fixed (diagnostic-only turn) |
 
 ---
 
@@ -2065,3 +2067,100 @@ frames (~1% of the film, ~3 seconds). Bundled into turn 22, the marginal cost
 is low. Decision: **wait and see whether turn 22's center-only limb fit works
 well; if so, extend it to report orientation and apply it here, rather than
 building a dedicated fix now.**
+
+
+## KI-37 — Limb-fit's robust centre iteration converged to a biased answer on partial arcs until median was replaced with mean
+
+**Category:** Defect **Status:** Fixed before ship (turn 22, `turns/22/
+plan.md`), caught by its own test suite before the stage was ever run against
+the archive
+
+`limb_fit.fit_center`'s iterative centre update (`turns/22/plan.md` §1.2) fits
+a known-radius circle to a set of edge points by repeatedly computing, for
+every point, the centre that point would imply if it sat exactly on the
+circle, then combining those implied centres into a new estimate. The initial
+implementation combined them with `np.median`, on the reasoning that this
+would give outlier robustness "for free" without a separate RANSAC pass.
+
+**This is provably correct on a full arc and provably wrong on a partial
+one.** The exact stationary point of the fit's own least-squares objective
+(`minimize sum((dist_i - 1)**2)`; differentiate, set to zero) is the **mean**
+of the implied centres, not the median. On a full arc the implied centres are
+symmetric around the true centre, so the two agree and the bug is invisible.
+`tests/test_limb_fit.py::test_fit_center_recovers_the_true_center_from_a_
+partial_arc` — restricting the synthetic points to a 90° arc, exactly the
+truncated-Saturn case this turn exists for — is what caught it: the median
+version converged smoothly and stably (ruling out "just needs more
+iterations", the first suspicion) to a centre that was **measurably wrong**,
+confirmed by transforming that converged centre back into the fit's own
+unit-circle space and checking it against the actual constraint being solved
+— the true centre gives every point a distance of exactly 1.0 from it (to
+float precision); the median's converged centre gave distances ranging 0.966
+to 1.034, a real, nonzero residual, not sampling noise.
+
+**Fix:** the update rule is `np.mean`, not `np.median`. Outlier robustness
+(the reason median was tried) is unaffected — it was already handled by a
+separate step, run every iteration regardless of the update rule, that
+rejects points whose residual against the current centre exceeds a multiple
+of the *median* residual (the median is the right tool for identifying which
+points are outliers; it was simply the wrong tool for combining the
+non-outliers).
+
+Recorded because the failure mode is a specific hazard worth naming for any
+future iterative geometric fit in this codebase: **a robustness substitution
+that is exact on a symmetric/complete input and silently biased on a
+partial/asymmetric one will pass a test suite that only exercises the
+complete case.** `test_fit_center_recovers_the_true_center_from_a_full_arc`
+alone would have shipped this; it was the partial-arc test — the one
+motivating this entire turn — that caught it.
+
+
+## KI-38 — Limb-fit's edge-search window is a fixed 40px, so its "corrections" are largest and least trustworthy on exactly the small/distant frames where they look most dramatic
+
+**Category:** Compromise **Status:** Open — found running turn 22 over the
+full archive (`turns/22/brief.md` §6); not fixed, this being a
+diagnostic-only turn (§4)
+
+`limb_fit.detect_edge_points`'s per-angle scan samples a segment of fixed
+half-width `search_px=40` straddling the SPICE-predicted boundary point,
+regardless of the ellipse's own size (`saturn_eq_radius_px`, `a`). Run over
+all 8,808 distinct source frames, `correction_px` (the fitted centre's
+distance from SPICE's prediction) as a *fraction* of `a` runs backwards from
+what a real correction signal should look like:
+
+| `a` | n | mean `correction_px` | mean `correction_px / a` |
+|---|---|---|---|
+| < 50 px | 581 | 34.2 | **0.77** |
+| 50–100 px | 2,606 | 24.8 | 0.33 |
+| 100–150 px | 1,733 | 22.1 | 0.18 |
+| 150–250 px | 2,731 | 11.3 | 0.06 |
+| 250–500 px | 1,120 | 9.3 | 0.03 |
+| ≥ 500 px | 10 | 9.8 | 0.02 |
+
+Checked directly on the single worst frame (`C3254355_GEOMED`, `a` = 72.6 px,
+`correction_px` = 56.9 px — 78% of its own radius, larger than `search_px`
+itself), and confirmed visually in its diagnostic image: the fit used all 180
+of 180 candidate angles with zero rejections (reports high confidence), but
+the green "used" points sit in a band *across* the disk, not around its edge
+— because the SPICE-predicted position is far enough off that many of the
+radial scan segments never reach the true limb within their ±40 px window,
+and instead lock onto the **terminator** (the day/night illumination
+boundary): a real, comparably strong gradient, just the wrong one. The fit
+then converges confidently to a self-consistent but wrong answer, because
+nothing in the current design checks a detection against an independent
+scale or verifies it's the *outer* edge rather than an interior one. On a
+large, near frame ±40 px is a small fraction of the disk and comfortably
+brackets any real SPICE pointing error, which is why this specific failure
+mode is invisible on the frames like `C3449423_GEOMED` where it was also
+checked (a near-perfect fit, `correction_px`=13.5, `residual_px`=0.5, 7
+ring-edge points correctly identified and rejected as outliers).
+
+**Net effect: the frames with the largest apparent `correction_px` are
+disproportionately the ones least likely to be measuring something real** —
+exactly backwards from how a reader would naturally use that column (e.g.
+sorting by it to find "the frames where the fit found the most"). A
+straightforward fix is scaling `search_px` to `a` (e.g. a fixed fraction of
+the predicted radius, floored for very small disks); not built here because
+turn 22 is diagnostic-only and this is a tuning decision that belongs with
+whichever pipeline-integration option (`turns/22/brief.md` §2, Q1) gets
+chosen, not before it.

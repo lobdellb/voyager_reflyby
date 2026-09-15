@@ -30,6 +30,7 @@ def registry() -> dict[str, Stage]:
     from voyager_flyby.stages.cog import CogStage
     from voyager_flyby.stages.horizons import HorizonsStage
     from voyager_flyby.stages.ingest import IngestStage
+    from voyager_flyby.stages.limb_fit import LimbFitStage
     from voyager_flyby.stages.normalize import NormalizeStage
     from voyager_flyby.stages.opus import OpusStage
     from voyager_flyby.stages.qc import QcStage
@@ -47,6 +48,12 @@ def registry() -> dict[str, Stage]:
         SpiceStage(),
         SaturnCenteredScaledStage(),
         RegisterStage(),
+        # limb_fit (turn 22) is an experiment, not a pipeline input -- nothing
+        # downstream reads it. Registered here so dependency-order/mark-dirty
+        # tooling treats it like any other stage; deliberately left out of
+        # `inv run-all`'s sweep (tasks.py) so it never becomes a silent cost of
+        # an ordinary rebuild -- run it explicitly via `inv limb-fit`.
+        LimbFitStage(),
     ]
     return {s.name: s for s in stages}
 
