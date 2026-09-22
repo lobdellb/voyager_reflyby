@@ -383,6 +383,41 @@ def filter_compare(c, out=None, step_hours=None, pane_px=None, limit=None):
     )
 
 
+@task(name="synth-compare")
+def synth_compare(c, out=None, pane_px=None, limit=None, step=None):
+    """Real frame | synthetic SPICE-only render, side by side (turn 25).
+
+    Whole mission, the real film's own frame list and cadence
+    (export.select_frames()'s ordering/filtering, reused read-only). Both
+    panes are placed at SPICE's raw, uncorrected prediction (zoom 1, no
+    rotation) -- not saturn_centered_scaled/register's corrected placement.
+    Diagnostic only -- writes output/synth_compare/{images,video.mp4}, no
+    DB writes, no pipeline integration. --limit renders only the first N
+    frames; --step N renders every Nth frame instead of every one, as an
+    escape hatch if a --limit smoke test shows full cadence is too slow --
+    default is every frame, matching the real film.
+
+    Depends on spice (spice_geometry) and normalize (p01/p99 for the real
+    pane); both are forced to run. register is not used at all -- both
+    panes are deliberately placed at SPICE's raw prediction, not register's
+    corrected one.
+    """
+    from pathlib import Path
+
+    from voyager_flyby import config, synth_render
+
+    _run_stage("spice")
+    _run_stage("normalize")
+    out_dir = Path(out) if out else config.REPO_ROOT / "output/synth_compare"
+    synth_render.run(
+        _connect(),
+        out_dir,
+        pane_px=int(pane_px) if pane_px is not None else None,
+        limit=int(limit) if limit is not None else None,
+        step=int(step) if step is not None else None,
+    )
+
+
 @task
 def lint(c, fix=False):
     """Check formatting and lint (ruff). --fix applies safe fixes and formats.

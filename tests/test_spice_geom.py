@@ -120,3 +120,89 @@ def test_ring_plane_points_handle_a_pole_aligned_with_the_seed_axis():
     pts = sg.ring_plane_points([1.0, 0.0, 0.0], [0.0, 0.0, 0.0], 1000.0, n=13)
     assert np.allclose(np.linalg.norm(pts, axis=1), 1000.0)
     assert np.allclose(pts @ np.array([1.0, 0.0, 0.0]), 0.0, atol=1e-9)
+
+
+# --------------------------------------------------------------------------
+# unproject_pixel -- inverse of project_to_pixel (turn 25)
+# --------------------------------------------------------------------------
+
+
+def _rotation_matrix(axis, angle_deg):
+    axis = np.asarray(axis, dtype=float)
+    axis /= np.linalg.norm(axis)
+    a = np.radians(angle_deg)
+    c, s = np.cos(a), np.sin(a)
+    x, y, z = axis
+    # Rodrigues' rotation formula -- guaranteed orthonormal by construction,
+    # unlike a hand-picked/row-normalized matrix (which is not a rotation).
+    K = np.array([[0, -z, y], [z, 0, -x], [-y, x, 0]])
+    return np.eye(3) + s * K + (1 - c) * (K @ K)
+
+
+# A non-trivial, genuinely orthonormal rotation, so a round-trip test can't
+# pass by cmat happening to equal its own inverse (as IDENTITY would).
+_TILTED_CMAT = (
+    _rotation_matrix([0.0, 0.0, 1.0], 17.0)
+    @ _rotation_matrix([0.0, 1.0, 0.0], 11.0)
+    @ _rotation_matrix([1.0, 0.0, 0.0], 5.0)
+)
+
+
+@pytest.mark.parametrize(
+    "point",
+    [
+        [0.0, 0.0, 1.0],
+        [0.01, 0.0, 1.0],
+        [0.0, -0.02, 1.0],
+        [0.015, -0.008, 1.0],
+    ],
+)
+def test_unproject_pixel_round_trips_with_project_to_pixel(point):
+    """project then unproject must recover a ray parallel to the original
+    direction -- this is what actually settles unproject_pixel's matrix
+    orientation, not the derivation in its docstring."""
+    col, row = sg.project_to_pixel(_TILTED_CMAT, point, NA_SCALE, ORIGIN)
+    ray = sg.unproject_pixel(_TILTED_CMAT, col, row, NA_SCALE, ORIGIN)
+    expected = np.asarray(point) / np.linalg.norm(point)
+    assert np.dot(ray, expected) == pytest.approx(1.0, abs=1e-9)
+
+
+def test_unproject_pixel_is_a_unit_vector():
+    ray = sg.unproject_pixel(_TILTED_CMAT, 550.0, 470.0, NA_SCALE, ORIGIN)
+    assert np.linalg.norm(ray) == pytest.approx(1.0)
+
+
+def test_unproject_pixel_the_optical_axis_matches_boresight():
+    ray = sg.unproject_pixel(IDENTITY, ORIGIN[0], ORIGIN[1], NA_SCALE, ORIGIN)
+    assert ray == pytest.approx([0.0, 0.0, 1.0], abs=1e-9)
+
+
+# --------------------------------------------------------------------------
+# ring_plane_intersection_distance (turn 25)
+# --------------------------------------------------------------------------
+
+
+def test_ring_plane_intersection_distance_hand_computed_case():
+    """Ring plane = XY plane at Z=1000 (pole along +Z, one plane point at
+    (0,0,1000)); a ray straight down +Z from the origin must cross it at
+    distance exactly 1000."""
+    d = sg.ring_plane_intersection_distance([0.0, 0.0, 1.0], [0.0, 0.0, 1000.0], [0.0, 0.0, 1.0])
+    assert d == pytest.approx(1000.0)
+
+
+def test_ring_plane_intersection_distance_is_vectorized():
+    rays = np.array([[0.0, 0.0, 1.0], [0.0, 0.0, 2.0]]) / [[1.0], [2.0]]
+    d = sg.ring_plane_intersection_distance(rays, [0.0, 0.0, 500.0], [0.0, 0.0, 1.0])
+    assert d == pytest.approx([500.0, 500.0])
+
+
+def test_ring_plane_intersection_distance_parallel_ray_is_inf():
+    d = sg.ring_plane_intersection_distance([1.0, 0.0, 0.0], [0.0, 0.0, 1000.0], [0.0, 0.0, 1.0])
+    assert d == np.inf
+
+
+def test_ring_plane_intersection_distance_crossing_behind_is_inf():
+    """The plane is behind the ray's origin along its direction -- not a
+    crossing this ray can see."""
+    d = sg.ring_plane_intersection_distance([0.0, 0.0, 1.0], [0.0, 0.0, -1000.0], [0.0, 0.0, 1.0])
+    assert d == np.inf

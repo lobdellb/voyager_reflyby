@@ -57,6 +57,7 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-36 | Rotation zeroed during untrusted pointing (turn 7) read as a visible tilt snap/wobble; now carries the last trusted value forward instead | Compromise | Fixed in turn 23 for KI-16 clusters; degraded window improved, not closed |
 | KI-37 | The filter-comparison video (`inv filter-compare`) reuses per-image `histogram_norm` normalization, which can mask the absolute brightness differences it exists to show | Compromise | Open, by design (turn 24) |
 | KI-38 | CLEAR frames from 1980-08-23..11-08 (approach) are genuinely overexposed at source — ~4x the passband width of a color filter, shot at longer exposure, not shorter; median disk DN sits at the frame's own 99th percentile | Limitation | Open — measured, not fixed |
+| KI-39 | The synthetic Saturn renderer (`inv synth-compare`) has no ring shadow, no disk-on-ring shadow, decouples the terminator from true oblateness, and uses untuned photometry — stated simplifications, not oversights | Compromise | Open, by design (turn 25) |
 
 ---
 
@@ -2205,3 +2206,54 @@ population in any brightness-sensitive downstream use; or, if the
 renderer's photometric design needs it, a physically-motivated per-filter
 response curve (not just a scale factor) that accounts for near-saturation
 compression rather than assuming linearity end to end.
+
+
+## KI-39 — The synthetic Saturn renderer has stated simplifications, not silently-accepted gaps
+
+**Category:** Compromise **Status:** Open, by design (turn 25) **Found:** turn 25 build
+
+`inv synth-compare` (`voyager_flyby.synth_render`) renders a synthetic
+Saturn — disk, terminator, two ring bands — from `spice_geometry`'s raw
+columns, side by side with the real frame, across the whole mission. It is
+Phase 1 of the analysis-by-synthesis direction (this session's earlier
+discussion; see `SPEC.md`'s *Not built*, limb-fit entry): validate the model
+by eye before anything gets built to search or fit against it. Several
+simplifications were made deliberately to keep that phase buildable, and are
+recorded here rather than discovered later as unexplained gaps:
+
+- **Terminator and disk oblateness are computed independently.** The
+  terminator (`turns/25/plan.md` §2.3's derived, boundary-tested formula) is
+  built on a spherical proxy of radius `saturn_eq_radius_px`, then clipped
+  to the true oblate `disk_mask` — not one 3D-consistent model. A real, if
+  likely small, error at high sub-observer latitude.
+- **No ring shadow on the disk, no disk shadow on the rings.** Both are
+  real, visible features in actual Voyager imagery, especially near the
+  encounter; neither is modeled.
+- **Rings are two flat, infinitely-thin bands** from `SPICE_RING_RADII_KM`'s
+  three boundary radii — the same simplification `notebook-spice`'s
+  wireframe overlay already accepts, not a new one. No fine ring structure
+  (the actual C/B boundary, the F ring, etc).
+- **`SYNTH_LIMB_DARKENING`/`SYNTH_RING_ALBEDO` are untuned placeholders**,
+  not fit to any real photometry — deliberate, per this session's "don't
+  chase photometric realism yet" call (turn 25's brief), not an oversight.
+  `KI-37`/`KI-38` are exactly why: cross-filter brightness isn't reconciled
+  and at least one filter is genuinely overexposed for part of the mission,
+  so tuning synthetic photometry against any one filter now would be tuning
+  against a moving, partly-broken target.
+
+Occlusion itself (which parts of a ring are hidden behind the disk) is
+**not** on this list — it's resolved exactly, by intersecting each canvas
+pixel's line of sight with the ring plane
+(`spice_geom.unproject_pixel`/`ring_plane_intersection_distance`) and
+comparing distance to the disk, not a sampled or approximated test. Ring
+*shape* is likewise exact projected points, not a fitted ellipse (the
+turn's own Q1: rejected on the strength of `notebook-spice`'s existing
+`render_overlay` having already made that same choice for the same reason).
+
+**Closes when** — none of these block Phase 1's actual purpose (does the
+model's *geometry* track reality). They matter once Phase 2 (matching a
+synthetic render against a real frame, not attempted this turn) starts
+caring about photometric or shadow detail specifically, or if a future
+Phase 1 revisit decides the oblateness/terminator decoupling is visibly
+wrong at some sub-observer latitude actually reached in this dataset —
+unverified either way, not measured this turn.

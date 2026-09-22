@@ -1271,6 +1271,29 @@ frame's `histogram_norm` percentiles, the same as every other render in this
 project, which can mask some of the absolute brightness difference it exists
 to reveal.
 
+A third, separate diagnostic tool exists for the analysis-by-synthesis
+direction itself: `inv synth-compare` (turn 25, `voyager_flyby.synth_render`,
+also not part of `export`, also not a pipeline stage) renders a synthetic
+Saturn — disk, terminator, and two ring bands — from nothing but
+`spice_geometry`'s raw, uncorrected columns, side by side with the real
+frame at the same raw SPICE placement (`saturn_row`/`saturn_col`, zoom 1, no
+rotation — not `saturn_centered_scaled`/`register`'s corrected placement,
+not `rotation_deg`'s `KI-36` carry-forward). Both panes come from the real
+film's own frame list and cadence (`export.select_frames()`, reused
+read-only for its ordering/filtering only). It exists to validate the
+renderer by eye against real footage — Phase 1 of the analysis-by-synthesis
+direction, matching against reality before anything gets built to search or
+fit against it (Phase 2, not attempted). Disk projection reuses the same
+ellipse math `saturn_eq_radius_px`/`saturn_polar_radius_px`/
+`pole_pos_angle_deg` already provide; ring projection uses exact projected
+points (`spice_geom.ring_plane_points`/`project_to_pixel`, the same
+machinery `notebook-spice`'s wireframe overlay already exercises) rather
+than a fitted ellipse, with occlusion resolved by an exact ray/ring-plane
+intersection (`spice_geom.unproject_pixel`/`ring_plane_intersection_distance`)
+per canvas pixel, not a sampled approximation. See `KI-39` for what it
+deliberately does not model (ring shadow, disk-on-ring shadow, fine ring
+structure, tuned photometry) and why.
+
 The current frame list is **9,168 sources** which, with the dwell section's 450
 held frames spliced in, becomes **9,618 output frames — 5:20 at 30 fps**. (It
 was 9,186 / 9,636 until turn 15 excluded the 18 `KI-30` frames, all of which
@@ -1649,6 +1672,9 @@ Each task declares and runs its dependencies.
   classes for a hand sort.
 - `inv filter-compare [--step-hours H] [--pane-px N] [--limit N] [--out DIR]`
   — six-pane, time-aligned video comparing filter brightness (turn 24).
+- `inv synth-compare [--pane-px N] [--limit N] [--step N] [--out DIR]` —
+  real frame vs. a synthetic SPICE-only render, side by side, whole mission
+  (turn 25).
 - `inv notebook-ingest`, `inv notebook-qc`, `inv notebook-opus`,
   `inv notebook-horizons`, `inv notebook-normalize`, `inv notebook-cog`,
   `inv notebook-spice`
@@ -1678,7 +1704,9 @@ for the terms they were reversed on.
   instead is analysis-by-synthesis: render a model Saturn from
   `spice_geometry` and align it to the real frame with the same
   phase-correlation machinery `register` already uses, rather than deciding
-  point-by-point which edge pixels belong to the limb.
+  point-by-point which edge pixels belong to the limb. `inv synth-compare`
+  (turn 25) is that renderer's Phase 1 — build and look, not yet matched
+  against anything.
 - Colour / multi-filter stacking. The surviving filters are all processed
   identically and interleaved; nothing combines them.
 - Per-filter renders. One video per filter was built, judged not much use, and

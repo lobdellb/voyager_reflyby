@@ -441,3 +441,34 @@ FILTER_COMPARE_PANE_PX = 640
 # Slideshow rate, not EXPORT_FRAMERATE's 30 -- each frame is a distinct
 # instant hours apart, not a motion sequence, and needs to be readable.
 FILTER_COMPARE_FRAMERATE = 2
+
+# --------------------------------------------------------------------------
+# Synthetic Saturn renderer (turn 25) -- diagnostic only, no pipeline stage
+# --------------------------------------------------------------------------
+
+# Per-pane render size, px. Two panes side by side -> 2x this wide.
+SYNTH_PANE_PX = 640
+
+# Video framerate: matches the real film's own pacing, not filter_compare's
+# slower slideshow rate -- this turn's frame list IS the real film's own
+# cadence (export.select_frames()), so played back at the same rate it
+# tracks the same real-time motion the actual film would show.
+SYNTH_FRAMERATE = EXPORT_FRAMERATE
+
+# Rendered disk brightness at the sub-solar point (0-255), deliberately well
+# under the 255 ceiling -- KI-38 found CLEAR frames genuinely blown out
+# near-white; nothing here should look pinned to the display ceiling by
+# construction.
+SYNTH_DISK_BASE = 200.0
+
+# Limb-darkening strength: shading = SYNTH_DISK_BASE * (1 - k*(1 - mu)).
+# k=0 is a flat disk (no darkening). Untuned placeholder, not fit to any
+# real photometry -- deliberately, per this project's "don't chase
+# photometric realism yet" call for this turn. See KI-39.
+SYNTH_LIMB_DARKENING = 0.4
+
+# Ring band albedo, relative to SYNTH_DISK_BASE, one value per gap between
+# consecutive SPICE_RING_RADII_KM entries (2 bands from 3 radii: the inner
+# C/B-ish band, then the A-ring-ish band past the Cassini gap). Untuned
+# placeholders -- see KI-39.
+SYNTH_RING_ALBEDO = (0.55, 0.35)
