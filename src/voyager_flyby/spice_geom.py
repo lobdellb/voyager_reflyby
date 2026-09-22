@@ -149,29 +149,115 @@ def unproject_pixel(
 
 
 def ring_plane_intersection_distance(
-    ray_dir_ref: np.ndarray, saturn_pos_km, pole_j2000
+    ray_dir_ref: np.ndarray,
+    saturn_pos_km,
+    pole_j2000,
+    ray_origin_ref: np.ndarray | float = 0.0,
 ) -> np.ndarray:
-    """Distance from the spacecraft to where a ray crosses Saturn's ring plane.
+    """Distance from `ray_origin_ref` to where a ray crosses Saturn's ring plane.
 
     `ray_dir_ref` is a unit direction (or a `(..., 3)` array of them) in the
     reference frame, e.g. from `unproject_pixel`. The ring plane is Saturn's
-    equatorial plane: point `saturn_pos_km`, normal `pole_j2000`. The ray
-    origin is the spacecraft, i.e. (0, 0, 0) in this project's
-    spacecraft-relative convention (`state_json`'s vectors are already
-    spacecraft-relative -- `notebook_helpers.render_overlay` uses them
-    directly with `project_to_pixel` on that same assumption).
+    equatorial plane: point `saturn_pos_km`, normal `pole_j2000`.
+    `ray_origin_ref` defaults to the spacecraft, i.e. (0, 0, 0) in this
+    project's spacecraft-relative convention (`state_json`'s vectors are
+    already spacecraft-relative -- `notebook_helpers.render_overlay` uses
+    them directly with `project_to_pixel` on that same assumption) --
+    turn 25's original, unchanged behaviour. Turn 26 passes a per-pixel
+    array of disk surface points here instead, to cast a shadow ray from
+    each one toward the sun rather than from the spacecraft toward a canvas
+    pixel; the math is identical either way, only the starting point moves.
 
     A ray nearly parallel to the ring plane (near the ring-plane crossing,
     the hazard this project already flags elsewhere) has a near-zero
     denominator; returned as `inf` rather than a huge or sign-flipped
     garbage value, so a caller's distance comparison degrades to "occluded"
     (the conservative choice) instead of silently misbehaving. A crossing
-    behind the spacecraft (t <= 0) is also reported as `inf` -- not a ring
+    behind `ray_origin_ref` (t <= 0) is also reported as `inf` -- not a ring
     plane crossing this ray can see.
     """
     pole = np.asarray(pole_j2000, dtype=float)
     ray = np.asarray(ray_dir_ref, dtype=float)
+    origin = np.asarray(ray_origin_ref, dtype=float)
     denom = np.tensordot(ray, pole, axes=([-1], [0]))
     safe_denom = np.where(np.abs(denom) < 1e-9, np.nan, denom)
-    t = np.tensordot(np.asarray(saturn_pos_km, dtype=float), pole, axes=([-1], [0])) / safe_denom
+    plane_offset = np.asarray(saturn_pos_km, dtype=float) - origin
+    t = np.tensordot(plane_offset, pole, axes=([-1], [0])) / safe_denom
     return np.where(np.isfinite(t) & (t > 0), t, np.inf)
+
+
+def ray_ellipsoid_intersection(
+    ray_dir_ref: np.ndarray,
+    saturn_pos_km,
+    pole_j2000,
+    eq_radius_km: float,
+    polar_radius_km: float,
+    ray_origin_ref: np.ndarray | float = 0.0,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Where a ray hits Saturn's oblate spheroid, and the true outward
+    surface normal there.
+
+    Returns `(t, normal_ref)`: `t` is the distance to the near intersection
+    (`inf` where the ray misses or the intersection is behind
+    `ray_origin_ref`, matching `ring_plane_intersection_distance`'s
+    convention); `normal_ref` is the unit outward normal at the hit point,
+    in the reference frame (garbage, masked out by the caller via `t`,
+    where `t` is `inf`).
+
+    Body-aligned basis (e1, e2, pole) spans an arbitrary but orthonormal
+    frame -- the ellipsoid x^2/eq^2 + y^2/eq^2 + z^2/polar^2 = 1 is
+    rotationally symmetric about the pole, so unlike `ring_plane_points`
+    the exact choice of e1/e2 doesn't matter for correctness, only that
+    they're orthonormal and perpendicular to `pole`.
+
+    Algorithm: origin O = ray_origin_ref - saturn_pos_km (spacecraft-frame
+    point relative to Saturn's centre), direction D = ray_dir_ref, both
+    projected onto the body basis. The quadratic A t^2 + B t + C = 0 solves
+    for where the ray meets the ellipsoid; A is always > 0 (a sum of
+    squares), so the near root is always `(-B - sqrt(disc)) / (2A)`. The
+    hit point needs no basis conversion back (`ray_origin_ref + t *
+    ray_dir_ref` directly -- t is a coordinate-independent arc-length
+    parameter along a unit-speed ray, the same shortcut
+    `ring_plane_intersection_distance` already relies on); the normal does,
+    since its *direction* is physically meaningful and must end up in the
+    same frame as whatever it's dotted against (e.g. a sun direction).
+    """
+    pole = np.asarray(pole_j2000, dtype=float)
+    pole = pole / np.linalg.norm(pole)
+    seed = np.array([1.0, 0.0, 0.0])
+    if abs(np.dot(seed, pole)) > 0.9:
+        seed = np.array([0.0, 1.0, 0.0])
+    e1 = np.cross(pole, seed)
+    e1 /= np.linalg.norm(e1)
+    e2 = np.cross(pole, e1)
+
+    origin_ref = np.asarray(ray_origin_ref, dtype=float)
+    ray = np.asarray(ray_dir_ref, dtype=float)
+    o = origin_ref - np.asarray(saturn_pos_km, dtype=float)  # body-centre-relative
+
+    def _dot(v, axis):
+        return np.tensordot(v, axis, axes=([-1], [0]))
+
+    ox, oy, oz = _dot(o, e1), _dot(o, e2), _dot(o, pole)
+    dx, dy, dz = _dot(ray, e1), _dot(ray, e2), _dot(ray, pole)
+
+    a2, b2 = eq_radius_km**2, polar_radius_km**2
+    A = dx**2 / a2 + dy**2 / a2 + dz**2 / b2
+    B = 2.0 * (ox * dx / a2 + oy * dy / a2 + oz * dz / b2)
+    C = ox**2 / a2 + oy**2 / a2 + oz**2 / b2 - 1.0
+
+    disc = B**2 - 4.0 * A * C
+    safe_disc = np.where(disc < 0.0, np.nan, disc)
+    t = (-B - np.sqrt(safe_disc)) / (2.0 * A)
+    t = np.where(np.isfinite(t) & (t > 0.0), t, np.inf)
+    # A finite stand-in for the miss/behind cases, so the normal math below
+    # doesn't propagate inf*0 -> nan warnings for pixels the caller is going
+    # to mask out via t anyway (t itself still carries the real inf).
+    t_safe = np.where(np.isfinite(t), t, 0.0)
+
+    hit_body = np.stack([ox + t_safe * dx, oy + t_safe * dy, oz + t_safe * dz], axis=-1)
+    nx, ny, nz = hit_body[..., 0] / a2, hit_body[..., 1] / a2, hit_body[..., 2] / b2
+    normal_ref = nx[..., None] * e1 + ny[..., None] * e2 + nz[..., None] * pole
+    norm = np.linalg.norm(normal_ref, axis=-1, keepdims=True)
+    normal_ref = normal_ref / np.where(norm == 0.0, np.nan, norm)
+    return t, normal_ref

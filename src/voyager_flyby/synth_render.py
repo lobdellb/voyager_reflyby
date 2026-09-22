@@ -1,5 +1,6 @@
 """A synthetic Saturn renderer, driven only by spice_geometry's raw columns
-(turn 25) -- side by side with the real frame, across the whole mission.
+(turn 25, ray-traced turn 26) -- side by side with the real frame, across
+the whole mission.
 
 Not a pipeline stage: no new table, no `pipeline.py` wiring, nothing feeding
 back into `register`/`export`/`normalize`. Phase 1 of the analysis-by-
@@ -14,13 +15,24 @@ center or `rotation_deg`'s KI-36 carry-forward override. This is the exact
 regime the renderer will eventually need to search around, not something
 already corrected by a different method.
 
+The disk is genuinely ray-traced (turn 26): every canvas pixel's camera ray
+is intersected with Saturn's real oblate spheroid
+(`spice_geom.ray_ellipsoid_intersection`), giving a true 3D hit point and
+surface normal -- not a 2D ellipse-membership test. Shading is Lambertian
+against the real sun direction (`state_json.sun_from_saturn_km`), which also
+produces the terminator directly, with no separate approximation or
+sphere/oblateness decoupling. A second ray from each lit surface point
+toward the sun, tested against the ring plane, casts the rings' shadow on
+the disk; the symmetric ray from each visible ring point toward the sun,
+tested against the spheroid, casts the disk's shadow on the rings.
+
 Known, deliberate simplifications, not oversights (KI-39):
-  - The terminator is built on a spherical proxy of radius `saturn_eq_radius_px`,
-    then clipped to the true oblate disk mask -- not one 3D-consistent model.
-  - No ring shadow on the disk, no disk shadow on the rings.
-  - Rings are two flat, infinitely-thin bands from `SPICE_RING_RADII_KM`'s
-    three boundary radii -- not the ring system's fine structure.
-  - `SYNTH_LIMB_DARKENING`/`SYNTH_RING_ALBEDO` are untuned placeholders.
+  - Rings are two flat, infinitely-thin bands (`SYNTH_RING_BANDS`) with a
+    real gap at the Cassini division -- not the ring system's fine
+    structure (the actual C/B boundary, the F ring, etc).
+  - No latitude-dependent cloud-band texture on the disk.
+  - `SYNTH_DISK_BASE` and each band's albedo are untuned placeholders, not
+    fit to any real photometry.
 """
 
 from __future__ import annotations
@@ -36,11 +48,6 @@ from PIL import Image, ImageDraw
 from voyager_flyby import config, export, spice_geom
 
 GEOMETRY_COLUMNS = (
-    "saturn_eq_radius_px",
-    "saturn_polar_radius_px",
-    "pole_pos_angle_deg",
-    "phase_angle_deg",
-    "sun_pos_angle_deg",
     "distance_km",
     "plate_scale_deg_px",
     "cmatrix_json",
@@ -113,53 +120,92 @@ def render_real_pane(image: np.ndarray, row: dict, pane_px: int) -> Image.Image:
 
 
 # --------------------------------------------------------------------------
-# synthetic pane -- disk
+# shared: one camera-ray grid per frame, and the sun/pole/position it's
+# tested against
 # --------------------------------------------------------------------------
 
 
-def disk_mask_and_shading(row: dict, pane_px: int) -> tuple[np.ndarray, np.ndarray]:
-    """Boolean disk mask and its grayscale shading (limb darkening + terminator).
+def camera_rays(row: dict, pane_px: int) -> np.ndarray:
+    """Unit ray direction (reference frame) for every canvas pixel.
 
-    Canvas is centred on (saturn_row, saturn_col) -- the same zoom=1,
-    no-rotation placement `render_real_pane` uses, so a canvas pixel means
-    the same source-frame location in both panes.
+    Canvas is centred on (saturn_row, saturn_col) at zoom 1, no rotation --
+    the same placement `render_real_pane` uses, so a canvas pixel means the
+    same source-frame location in both panes. Computed once per frame and
+    shared by the disk and ring code below, instead of each recomputing its
+    own `unproject_pixel` grid.
     """
-    rr, cc = np.mgrid[0:pane_px, 0:pane_px].astype(np.float64)
-    drow, dcol = rr - pane_px / 2.0, cc - pane_px / 2.0
+    rr, cc = np.mgrid[0:pane_px, 0:pane_px]
+    src_col = cc - pane_px / 2.0 + row["saturn_col"]
+    src_row = rr - pane_px / 2.0 + row["saturn_row"]
+    cmat = np.array(json.loads(row["cmatrix_json"])).reshape(3, 3)
+    return spice_geom.unproject_pixel(cmat, src_col, src_row, row["plate_scale_deg_px"])
 
-    theta_p = np.radians(row["pole_pos_angle_deg"])
-    ux, uy = np.cos(theta_p), -np.sin(theta_p)  # "along the pole" -- same convention
-    a = row["saturn_eq_radius_px"]  # as analysis.notebook_helpers.limb_ellipse_points
-    b = row["saturn_polar_radius_px"]
-    # (ux, uy) rotated 90 degrees gives the major-axis direction; the inverse
-    # of limb_ellipse_points' forward map (col,row) = major*(-uy,ux) + minor*(ux,uy)
-    # is its own transpose (that 2x2 map is an involution -- M @ M == I),
-    # verified by test_disk_mask_matches_limb_ellipse_points_boundary.
-    along_major = -uy * dcol + ux * drow
-    along_minor = ux * dcol + uy * drow
-    disk_mask = (along_major / a) ** 2 + (along_minor / b) ** 2 <= 1.0
 
-    theta_s = np.radians(row["sun_pos_angle_deg"])
-    R = a  # oblateness and the terminator are deliberately decoupled for v1 (KI-39):
-    # the terminator is built on a spherical proxy of radius R, then clipped
-    # to the true oblate disk_mask -- not a fully 3D-consistent single model.
-    u = (dcol * np.cos(theta_s) - drow * np.sin(theta_s)) / R
-    v = (dcol * np.sin(theta_s) + drow * np.cos(theta_s)) / R
-    phase = np.radians(row["phase_angle_deg"])
-    w = np.sqrt(np.clip(1.0 - u**2 - v**2, 0.0, None))
-    lit = u * np.sin(phase) + w * np.cos(phase) >= 0.0
-
-    mu = np.sqrt(np.clip(1.0 - (along_major / a) ** 2 - (along_minor / b) ** 2, 0.0, None))
-    shading = np.where(
-        lit,
-        config.SYNTH_DISK_BASE * (1.0 - config.SYNTH_LIMB_DARKENING * (1.0 - mu)),
-        0.0,
-    )
-    return disk_mask, shading
+def _geometry(row: dict):
+    state = json.loads(row["state_json"])
+    pos = np.array(state["saturn_pos_km"])
+    pole = np.array(state["saturn_pole_j2000"])
+    pole = pole / np.linalg.norm(pole)
+    sun_dir = np.array(state["sun_from_saturn_km"])
+    sun_dir = sun_dir / np.linalg.norm(sun_dir)
+    return pos, pole, sun_dir
 
 
 # --------------------------------------------------------------------------
-# synthetic pane -- rings
+# synthetic pane -- disk (ray-traced, turn 26)
+# --------------------------------------------------------------------------
+
+
+def disk_hit(row: dict, rays: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Disk mask, 3D hit points (reference frame), and surface normals --
+    the near intersection of every camera ray with Saturn's oblate spheroid."""
+    pos, pole, _ = _geometry(row)
+    t, normal = spice_geom.ray_ellipsoid_intersection(
+        rays, pos, pole, config.SATURN_EQ_RADIUS_KM, config.SATURN_POLAR_RADIUS_KM
+    )
+    disk_mask = np.isfinite(t)
+    t_safe = np.where(disk_mask, t, 0.0)
+    hit_points = rays * t_safe[..., None]  # ray origin is the spacecraft (0,0,0)
+    return disk_mask, hit_points, normal
+
+
+def ring_crossing_mask(
+    origins: np.ndarray, ray_dir: np.ndarray, saturn_pos_km: np.ndarray, pole: np.ndarray
+) -> np.ndarray:
+    """Wherever a ray from `origins` toward `ray_dir` crosses the ring plane
+    inside a real ring band (any interval in `config.SYNTH_RING_BANDS`),
+    ignoring the Cassini-division gap between them -- shared by both shadow
+    directions (rings on disk, disk on rings)."""
+    pos = np.asarray(saturn_pos_km, dtype=float)
+    dist = spice_geom.ring_plane_intersection_distance(ray_dir, pos, pole, ray_origin_ref=origins)
+    dist_safe = np.where(np.isfinite(dist), dist, 0.0)
+    crossing = origins + dist_safe[..., None] * np.asarray(ray_dir, dtype=float)
+    radial = crossing - pos
+    along_pole = np.tensordot(radial, pole, axes=([-1], [0]))[..., None] * pole
+    radial_km = np.linalg.norm(radial - along_pole, axis=-1)
+    in_any_band = np.zeros(radial_km.shape, dtype=bool)
+    for inner, outer, _albedo in config.SYNTH_RING_BANDS:
+        in_any_band |= (radial_km >= inner) & (radial_km <= outer)
+    return np.isfinite(dist) & in_any_band
+
+
+def disk_shading(
+    row: dict, disk_mask: np.ndarray, hit_points: np.ndarray, normal: np.ndarray
+) -> np.ndarray:
+    """Lambertian shading against the real sun direction, darkened wherever
+    the rings cast a shadow on the disk."""
+    pos, pole, sun_dir = _geometry(row)
+    lit = np.clip(np.tensordot(normal, sun_dir, axes=([-1], [0])), 0.0, None)
+    shading = config.SYNTH_DISK_BASE * lit
+
+    in_ring_shadow = ring_crossing_mask(hit_points, sun_dir, pos, pole)
+    shading = np.where(in_ring_shadow, 0.0, shading)  # opaque shadow, v1 -- see KI-39
+    return np.where(disk_mask, shading, 0.0)
+
+
+# --------------------------------------------------------------------------
+# synthetic pane -- rings: real bands with a Cassini-division gap,
+# occlusion, and the disk's shadow
 # --------------------------------------------------------------------------
 
 
@@ -168,11 +214,12 @@ def _to_canvas(col, row, center_col: float, center_row: float, pane_px: int):
 
 
 def ring_band_masks(row: dict, pane_px: int) -> list[np.ndarray]:
-    """One boolean washer-mask per (inner, outer) pair of `SPICE_RING_RADII_KM`,
-    in canvas coordinates -- exact projected points, not a fitted ellipse."""
+    """One boolean washer-mask per `config.SYNTH_RING_BANDS` entry, in
+    canvas coordinates -- exact projected points, not a fitted ellipse.
+    Nothing is drawn for the Cassini-division gap between bands: that's the
+    whole fix, there's no separate "gap" mask to build."""
     cmat = np.array(json.loads(row["cmatrix_json"])).reshape(3, 3)
-    state = json.loads(row["state_json"])
-    pos, pole = np.array(state["saturn_pos_km"]), np.array(state["saturn_pole_j2000"])
+    pos, pole, _ = _geometry(row)
     scale = row["plate_scale_deg_px"]
 
     def contour_mask(radius_km):
@@ -190,41 +237,67 @@ def ring_band_masks(row: dict, pane_px: int) -> list[np.ndarray]:
             ImageDraw.Draw(m).polygon(canvas_pts, fill=1)
         return np.asarray(m, dtype=bool)
 
-    radii = config.SPICE_RING_RADII_KM
-    contours = [contour_mask(r) for r in radii]
-    return [outer & ~inner for inner, outer in zip(contours[:-1], contours[1:], strict=True)]
+    masks = []
+    for inner_km, outer_km, _albedo in config.SYNTH_RING_BANDS:
+        masks.append(contour_mask(outer_km) & ~contour_mask(inner_km))
+    return masks
+
+
+def ring_plane_hits(row: dict, rays: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Distance and 3D hit point (reference frame) where each camera ray
+    crosses the ring plane -- shared by occlusion (disk hides the far ring)
+    and the disk's shadow on the rings."""
+    pos, pole, _ = _geometry(row)
+    dist = spice_geom.ring_plane_intersection_distance(rays, pos, pole)
+    dist_safe = np.where(np.isfinite(dist), dist, 0.0)
+    hit_points = rays * dist_safe[..., None]
+    return dist, hit_points
 
 
 def ring_visible_mask(
-    row: dict, pane_px: int, washer_mask: np.ndarray, disk_mask: np.ndarray
+    row: dict, washer_mask: np.ndarray, disk_mask: np.ndarray, ring_dist: np.ndarray
 ) -> np.ndarray:
-    """`washer_mask`, minus the part hidden behind the disk -- resolved by an
-    exact ray/ring-plane intersection per canvas pixel, not a sampled
-    approximation."""
-    rr, cc = np.mgrid[0:pane_px, 0:pane_px]
-    src_col = cc - pane_px / 2.0 + row["saturn_col"]
-    src_row = rr - pane_px / 2.0 + row["saturn_row"]
-    cmat = np.array(json.loads(row["cmatrix_json"])).reshape(3, 3)
-    ray = spice_geom.unproject_pixel(cmat, src_col, src_row, row["plate_scale_deg_px"])
-    state = json.loads(row["state_json"])
-    dist = spice_geom.ring_plane_intersection_distance(
-        ray, np.array(state["saturn_pos_km"]), np.array(state["saturn_pole_j2000"])
-    )
-    in_front = dist < row["distance_km"]
+    """`washer_mask`, minus the part hidden behind the disk -- resolved by
+    the exact ray/ring-plane intersection distance already computed in
+    `ring_plane_hits`, not a sampled approximation."""
+    in_front = ring_dist < row["distance_km"]
     return washer_mask & (~disk_mask | in_front)
 
 
+def ring_shadow_mask(row: dict, ring_hit_points: np.ndarray) -> np.ndarray:
+    """Wherever the disk casts its shadow on the rings: a ray from each ring
+    point toward the sun that hits Saturn's spheroid first is in shadow."""
+    pos, pole, sun_dir = _geometry(row)
+    t, _ = spice_geom.ray_ellipsoid_intersection(
+        sun_dir,
+        pos,
+        pole,
+        config.SATURN_EQ_RADIUS_KM,
+        config.SATURN_POLAR_RADIUS_KM,
+        ray_origin_ref=ring_hit_points,
+    )
+    return np.isfinite(t)
+
+
 def render_synthetic_pane(row: dict, pane_px: int) -> Image.Image:
-    if row["saturn_row"] is None or row["saturn_eq_radius_px"] is None:
+    if row["saturn_row"] is None or row["state_json"] is None:
         return _blank_pane(pane_px, "no geometry")
-    disk_mask, shading = disk_mask_and_shading(row, pane_px)
-    canvas = np.zeros((pane_px, pane_px), dtype=np.float64)
-    canvas[disk_mask] = shading[disk_mask]
-    for band_mask, albedo in zip(
-        ring_band_masks(row, pane_px), config.SYNTH_RING_ALBEDO, strict=True
+
+    rays = camera_rays(row, pane_px)
+    disk_mask, hit_points, normal = disk_hit(row, rays)
+    canvas = disk_shading(row, disk_mask, hit_points, normal)
+
+    ring_dist, ring_hit_points = ring_plane_hits(row, rays)
+    shadowed = ring_shadow_mask(row, ring_hit_points)
+    for band_mask, (_inner, _outer, albedo) in zip(
+        ring_band_masks(row, pane_px), config.SYNTH_RING_BANDS, strict=True
     ):
-        visible = ring_visible_mask(row, pane_px, band_mask, disk_mask)
-        canvas[visible] = config.SYNTH_DISK_BASE * albedo
+        visible = ring_visible_mask(row, band_mask, disk_mask, ring_dist)
+        lit_value = config.SYNTH_DISK_BASE * albedo
+        # Both shadow directions are opaque/binary for v1, consistently --
+        # no partial attenuation, no penumbra. See KI-39.
+        canvas = np.where(visible & shadowed, 0.0, canvas)
+        canvas = np.where(visible & ~shadowed, lit_value, canvas)
     return Image.fromarray(np.clip(canvas, 0, 255).astype(np.uint8), "L").convert("RGB")
 
 

@@ -443,7 +443,8 @@ FILTER_COMPARE_PANE_PX = 640
 FILTER_COMPARE_FRAMERATE = 2
 
 # --------------------------------------------------------------------------
-# Synthetic Saturn renderer (turn 25) -- diagnostic only, no pipeline stage
+# Synthetic Saturn renderer (turn 25, ray-traced turn 26) -- diagnostic
+# only, no pipeline stage
 # --------------------------------------------------------------------------
 
 # Per-pane render size, px. Two panes side by side -> 2x this wide.
@@ -458,17 +459,27 @@ SYNTH_FRAMERATE = EXPORT_FRAMERATE
 # Rendered disk brightness at the sub-solar point (0-255), deliberately well
 # under the 255 ceiling -- KI-38 found CLEAR frames genuinely blown out
 # near-white; nothing here should look pinned to the display ceiling by
-# construction.
+# construction. Now the peak of a real Lambertian law (max(0, N.L)), not a
+# heuristic radial falloff -- see KI-39.
 SYNTH_DISK_BASE = 200.0
 
-# Limb-darkening strength: shading = SYNTH_DISK_BASE * (1 - k*(1 - mu)).
-# k=0 is a flat disk (no darkening). Untuned placeholder, not fit to any
-# real photometry -- deliberately, per this project's "don't chase
-# photometric realism yet" call for this turn. See KI-39.
-SYNTH_LIMB_DARKENING = 0.4
+# Saturn's physical radii, km (IAU-reported; the same values this project's
+# SPICE stage already fetches at runtime via sp.bodvrd("SATURN", "RADII", 3)
+# -- named here because the ray-traced renderer (turn 26) needs them
+# directly and has no kernel access, only spice_geometry's cached derived
+# columns).
+SATURN_EQ_RADIUS_KM = 60268.0
+SATURN_POLAR_RADIUS_KM = 54364.0
 
-# Ring band albedo, relative to SYNTH_DISK_BASE, one value per gap between
-# consecutive SPICE_RING_RADII_KM entries (2 bands from 3 radii: the inner
-# C/B-ish band, then the A-ring-ish band past the Cassini gap). Untuned
-# placeholders -- see KI-39.
-SYNTH_RING_ALBEDO = (0.55, 0.35)
+# Ring bands for the synthetic renderer: explicit (inner_km, outer_km,
+# albedo) triples (turn 26) -- replacing turn 25's implicit "consecutive
+# SPICE_RING_RADII_KM pairs", which touched directly at the Cassini
+# division with no gap. 117580/122170 is the division's real inner/outer
+# bound; the other two numbers are unchanged from SPICE_RING_RADII_KM.
+# Albedo values remain untuned placeholders (KI-39), now three instead of
+# two only because there are three bands, not because they're better
+# measured.
+SYNTH_RING_BANDS = (
+    (74500.0, 117580.0, 0.55),  # B/C-ish
+    (122170.0, 136775.0, 0.35),  # A-ish
+)

@@ -1272,9 +1272,9 @@ project, which can mask some of the absolute brightness difference it exists
 to reveal.
 
 A third, separate diagnostic tool exists for the analysis-by-synthesis
-direction itself: `inv synth-compare` (turn 25, `voyager_flyby.synth_render`,
-also not part of `export`, also not a pipeline stage) renders a synthetic
-Saturn — disk, terminator, and two ring bands — from nothing but
+direction itself: `inv synth-compare` (turn 25, ray-traced turn 26,
+`voyager_flyby.synth_render`, also not part of `export`, also not a
+pipeline stage) renders a synthetic Saturn from nothing but
 `spice_geometry`'s raw, uncorrected columns, side by side with the real
 frame at the same raw SPICE placement (`saturn_row`/`saturn_col`, zoom 1, no
 rotation — not `saturn_centered_scaled`/`register`'s corrected placement,
@@ -1283,16 +1283,30 @@ film's own frame list and cadence (`export.select_frames()`, reused
 read-only for its ordering/filtering only). It exists to validate the
 renderer by eye against real footage — Phase 1 of the analysis-by-synthesis
 direction, matching against reality before anything gets built to search or
-fit against it (Phase 2, not attempted). Disk projection reuses the same
-ellipse math `saturn_eq_radius_px`/`saturn_polar_radius_px`/
-`pole_pos_angle_deg` already provide; ring projection uses exact projected
-points (`spice_geom.ring_plane_points`/`project_to_pixel`, the same
-machinery `notebook-spice`'s wireframe overlay already exercises) rather
-than a fitted ellipse, with occlusion resolved by an exact ray/ring-plane
-intersection (`spice_geom.unproject_pixel`/`ring_plane_intersection_distance`)
-per canvas pixel, not a sampled approximation. See `KI-39` for what it
-deliberately does not model (ring shadow, disk-on-ring shadow, fine ring
-structure, tuned photometry) and why.
+fit against it (Phase 2, not attempted).
+
+The disk is genuinely ray-traced: every canvas pixel's camera ray
+(`spice_geom.unproject_pixel`) is intersected with Saturn's real oblate
+spheroid (`spice_geom.ray_ellipsoid_intersection`, real radii from
+`config.SATURN_EQ_RADIUS_KM`/`SATURN_POLAR_RADIUS_KM`), giving a true 3D hit
+point and surface normal — not a 2D ellipse-membership test. Shading is
+Lambertian against the real sun direction
+(`state_json.sun_from_saturn_km`), which produces the terminator directly,
+with no separate 2D approximation or sphere/oblateness decoupling (turn 25's
+stated gap, now closed). Ring projection uses exact projected points
+(`spice_geom.ring_plane_points`/`project_to_pixel`, the same machinery
+`notebook-spice`'s wireframe overlay already exercises) rather than a fitted
+ellipse, with occlusion resolved by an exact ray/ring-plane intersection
+(`spice_geom.ring_plane_intersection_distance`) per canvas pixel. Rings are
+drawn in two bands (`config.SYNTH_RING_BANDS`) with a real Cassini-division
+gap between them — nothing is rasterized for the gap interval, rather than
+two bands touching directly. Both shadow directions are modeled: a ray from
+each lit disk point toward the sun, tested against the ring plane, casts the
+rings' shadow on the disk; the symmetric ray from each visible ring point
+toward the sun, tested against the spheroid, casts the disk's shadow on the
+rings — both opaque/binary, no partial attenuation. See `KI-39` for what it
+still deliberately does not model (fine ring structure beyond the division,
+latitude/cloud-band texture, tuned photometry) and why.
 
 The current frame list is **9,168 sources** which, with the dwell section's 450
 held frames spliced in, becomes **9,618 output frames — 5:20 at 30 fps**. (It

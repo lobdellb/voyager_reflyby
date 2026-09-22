@@ -206,3 +206,87 @@ def test_ring_plane_intersection_distance_crossing_behind_is_inf():
     crossing this ray can see."""
     d = sg.ring_plane_intersection_distance([0.0, 0.0, 1.0], [0.0, 0.0, -1000.0], [0.0, 0.0, 1.0])
     assert d == np.inf
+
+
+def test_ring_plane_intersection_distance_with_nonzero_origin():
+    """turn 26: a ray starting away from the spacecraft (a disk surface
+    point, for a shadow ray) -- distance is measured from ray_origin_ref,
+    not from zero."""
+    d = sg.ring_plane_intersection_distance(
+        [0.0, 0.0, 1.0], [0.0, 0.0, 1000.0], [0.0, 0.0, 1.0], ray_origin_ref=[0.0, 0.0, 500.0]
+    )
+    assert d == pytest.approx(500.0)
+
+
+# --------------------------------------------------------------------------
+# ray_ellipsoid_intersection (turn 26)
+# --------------------------------------------------------------------------
+
+
+def test_ray_ellipsoid_intersection_sphere_case_on_axis():
+    """eq_radius == polar_radius -- a plain sphere. Camera at the origin,
+    body centred on +Z at distance D, ray straight down +Z: must hit the
+    near side at distance D - R, with the outward normal pointing straight
+    back at the camera."""
+    D, R = 1000.0, 60.0
+    t, normal = sg.ray_ellipsoid_intersection([0.0, 0.0, 1.0], [0.0, 0.0, D], [0.0, 0.0, 1.0], R, R)
+    assert t == pytest.approx(D - R)
+    assert normal == pytest.approx([0.0, 0.0, -1.0])
+
+
+def test_ray_ellipsoid_intersection_oblate_on_axis_hand_case():
+    """Oblate body, pole exactly along the ray: the near hit is at distance
+    D - polar_radius (the short axis), not D - eq_radius -- worked by hand
+    in plan.md before writing this test."""
+    D, EQ, POLAR = 1.0e6, 60268.0, 54364.0
+    t, normal = sg.ray_ellipsoid_intersection(
+        [0.0, 0.0, 1.0], [0.0, 0.0, D], [0.0, 0.0, 1.0], EQ, POLAR
+    )
+    assert t == pytest.approx(D - POLAR)
+    assert normal == pytest.approx([0.0, 0.0, -1.0])
+
+
+def test_ray_ellipsoid_intersection_miss():
+    D, R = 1000.0, 60.0
+    # a ray aimed well off to the side of a body of radius 60 at distance 1000
+    t, _ = sg.ray_ellipsoid_intersection([1.0, 0.0, 0.0], [0.0, 0.0, D], [0.0, 0.0, 1.0], R, R)
+    assert t == np.inf
+
+
+def test_ray_ellipsoid_intersection_behind_ray_origin_is_a_miss():
+    t, _ = sg.ray_ellipsoid_intersection(
+        [0.0, 0.0, -1.0], [0.0, 0.0, 1000.0], [0.0, 0.0, 1.0], 60.0, 60.0
+    )
+    assert t == np.inf
+
+
+@pytest.mark.parametrize(
+    "ray",
+    [
+        [0.0, 0.0, 1.0],
+        [0.02, 0.0, 1.0],
+        [0.0, -0.03, 1.0],
+        [0.015, 0.02, 1.0],
+    ],
+)
+def test_ray_ellipsoid_intersection_normal_points_outward(ray):
+    """dot(normal, hit_point - centre) > 0 -- the normal must point away
+    from the body, not into it, on an oblate (non-spherical) body."""
+    saturn_pos = np.array([0.0, 0.0, 1.0e6])
+    pole = np.array([0.1, 0.05, 0.99])
+    pole = pole / np.linalg.norm(pole)
+    t, normal = sg.ray_ellipsoid_intersection(ray, saturn_pos, pole, 60268.0, 54364.0)
+    assert np.isfinite(t)
+    hit_point = t * np.asarray(ray) / np.linalg.norm(ray)
+    assert np.dot(normal, hit_point - saturn_pos) > 0.0
+
+
+def test_ray_ellipsoid_intersection_is_vectorized():
+    saturn_pos = np.array([0.0, 0.0, 1.0e6])
+    pole = np.array([0.0, 0.0, 1.0])
+    rays = np.array([[0.0, 0.0, 1.0], [0.02, 0.0, 1.0]])
+    rays = rays / np.linalg.norm(rays, axis=-1, keepdims=True)
+    t, normal = sg.ray_ellipsoid_intersection(rays, saturn_pos, pole, 60268.0, 54364.0)
+    assert t.shape == (2,)
+    assert normal.shape == (2, 3)
+    assert np.all(np.isfinite(t))

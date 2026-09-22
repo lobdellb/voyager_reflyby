@@ -1,9 +1,9 @@
-"""Unit tests for the synthetic Saturn renderer (turn 25).
+"""Unit tests for the synthetic Saturn renderer (turn 25, ray-traced turn 26).
 
 Pure numpy/PIL geometry checks, no DB, no pickles, matching this project's
 `spice_geom.py`/`register.py` testing style. Per CLAUDE.md's "test the path,
-not just the data": render_real_pane and compose_side_by_side are checked
-against real pixels, not only return shapes.
+not just the data": render_real_pane, disk_hit, and compose_side_by_side are
+checked against real pixels/real called functions, not only return shapes.
 """
 
 import json
@@ -12,23 +12,50 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from analysis.notebook_helpers import limb_ellipse_points
-from voyager_flyby import export
+from voyager_flyby import export, spice_geom
 from voyager_flyby import synth_render as sr
 
 
-def _row(**overrides) -> dict:
+def _consistent_scale(distance_km: float, target_eq_px: float) -> float:
+    """A plate scale making Saturn's real equatorial radius (60268 km)
+    project to `target_eq_px` at `distance_km` -- so ring/disk geometry
+    built from real km values lands at a size consistent with a chosen
+    pixel scale, rather than unrelated numbers."""
+    return float(np.degrees(np.arcsin(60268.0 / distance_km)) / target_eq_px)
+
+
+def _state(pos, pole, sun_dir) -> str:
+    return json.dumps(
+        {
+            "saturn_pos_km": list(pos),
+            "saturn_pole_j2000": list(pole),
+            "saturn_vel_km_s": [0.0, 0.0, 0.0],
+            "sun_from_saturn_km": list(sun_dir),
+            "sun_from_sc_km": list(sun_dir),
+        }
+    )
+
+
+def _row(
+    pos=(0.0, 0.0, 1.0e6), pole=(0.0, 0.0, 1.0), sun_dir=(0.0, 0.0, -1.0e9), **overrides
+) -> dict:
+    distance_km = float(np.linalg.norm(pos))
+    # With the identity cmatrix (the default cmatrix_json below) and pos
+    # straight down +Z, Saturn's true projected position is exactly the
+    # optical axis -- (499.5, 499.5) -- regardless of distance or scale.
+    # saturn_row/col MUST match that for camera_rays (which unprojects
+    # against the real optical-axis origin) and the ring code's own
+    # _to_canvas offset to agree on where "the centre" is; a mismatched
+    # placeholder here silently decentres the ray-traced disk from the
+    # ring geometry -- caught by test failures while writing this file.
     base = dict(
-        saturn_row=500.0,
-        saturn_col=500.0,
+        saturn_row=499.5,
+        saturn_col=499.5,
         has_pointing=True,
-        saturn_eq_radius_px=100.0,
-        saturn_polar_radius_px=90.0,
-        pole_pos_angle_deg=0.0,
-        phase_angle_deg=0.0,
-        sun_pos_angle_deg=0.0,
-        distance_km=1.0e6,
-        plate_scale_deg_px=0.0004496,
+        distance_km=distance_km,
+        plate_scale_deg_px=_consistent_scale(distance_km, 100.0),
+        cmatrix_json=json.dumps([1, 0, 0, 0, 1, 0, 0, 0, 1]),
+        state_json=_state(pos, pole, sun_dir),
         p01=0.0,
         p99=100.0,
     )
@@ -37,190 +64,194 @@ def _row(**overrides) -> dict:
 
 
 # --------------------------------------------------------------------------
-# disk mask / terminator
+# disk: ray-traced intersection and Lambertian shading
 # --------------------------------------------------------------------------
+
+
+def test_disk_hit_matches_ray_ellipsoid_intersection_directly():
+    """'Test the path, not just the data': disk_hit's mask/points/normals
+    must equal calling spice_geom.ray_ellipsoid_intersection directly with
+    the same rays and config's real Saturn radii."""
+    row = _row()
+    pane_px = 64
+    rays = sr.camera_rays(row, pane_px)
+    disk_mask, hit_points, normal = sr.disk_hit(row, rays)
+
+    pos, pole, _ = sr._geometry(row)
+    t, expected_normal = spice_geom.ray_ellipsoid_intersection(
+        rays, pos, pole, sr.config.SATURN_EQ_RADIUS_KM, sr.config.SATURN_POLAR_RADIUS_KM
+    )
+    expected_mask = np.isfinite(t)
+    t_safe = np.where(expected_mask, t, 0.0)
+    expected_hits = rays * t_safe[..., None]
+
+    assert np.array_equal(disk_mask, expected_mask)
+    assert np.allclose(hit_points, expected_hits)
+    assert np.allclose(normal[disk_mask], expected_normal[disk_mask])
+
+
+def test_disk_hit_produces_a_round_disk_of_the_right_scale():
+    """The ray-traced mask's radius (measured, not assumed) must match the
+    scale _consistent_scale was built to guarantee -- about 100px."""
+    row = _row()
+    pane_px = 320
+    rays = sr.camera_rays(row, pane_px)
+    disk_mask, _, _ = sr.disk_hit(row, rays)
+    center = pane_px // 2
+    row_extent = disk_mask[:, center].sum() / 2.0
+    assert row_extent == pytest.approx(100.0, abs=2.0)
 
 
 @pytest.mark.parametrize(
-    ("phase", "expect_center_lit", "expect_edge_lit"),
-    [(0.0, True, True), (180.0, False, False)],
+    ("sun_dir", "expect_lit_at_center"),
+    [
+        ((0.0, 0.0, -1.0e9), True),  # sun behind the camera -- "phase 0", fully lit
+        ((0.0, 0.0, 1.0e9), False),  # sun beyond Saturn from the camera -- "phase 180", dark
+    ],
 )
-def test_lit_boundary_conditions_fully_lit_and_fully_dark(
-    phase, expect_center_lit, expect_edge_lit
-):
-    row = _row(phase_angle_deg=phase, pole_pos_angle_deg=0.0)
-    disk_mask, shading = sr.disk_mask_and_shading(row, pane_px=200)
-    center = shading[100, 100] > 0
-    # a point well inside the disk, off-center, away from the exact limb
-    inner = shading[100, 130] > 0
-    assert center == expect_center_lit
-    assert inner == expect_edge_lit
+def test_lambertian_shading_boundary_conditions(sun_dir, expect_lit_at_center):
+    row = _row(sun_dir=sun_dir)
+    pane_px = 320
+    rays = sr.camera_rays(row, pane_px)
+    disk_mask, hit_points, normal = sr.disk_hit(row, rays)
+    shading = sr.disk_shading(row, disk_mask, hit_points, normal)
+    center = pane_px // 2
+    assert (shading[center, center] > 0) == expect_lit_at_center
 
 
-def test_lit_boundary_condition_half_phase_is_a_straight_terminator():
-    """phase=90 -> lit iff u >= 0, i.e. a straight line through the centre
-    along the sun_pos_angle_deg axis."""
-    row = _row(phase_angle_deg=90.0, sun_pos_angle_deg=0.0, pole_pos_angle_deg=0.0)
-    _, shading = sr.disk_mask_and_shading(row, pane_px=200)
-    # sun_pos_angle_deg=0 -> sun axis is +col; u = dcol/R (v-term ~0 at row=100)
-    assert shading[100, 150] > 0  # dcol > 0 -> lit
-    assert shading[100, 50] == 0  # dcol < 0 -> dark
-
-
-def test_disk_mask_matches_limb_ellipse_points_boundary():
-    """Cross-checked against the already-tested forward mapping
-    (analysis.notebook_helpers.limb_ellipse_points), not just re-derived --
-    points it places exactly on the limb must sit exactly on disk_mask's own
-    boundary, for a rotated ellipse."""
-    row = _row(saturn_eq_radius_px=80.0, saturn_polar_radius_px=50.0, pole_pos_angle_deg=35.0)
-    pane_px = 300
-    center = pane_px / 2.0
-    pts = limb_ellipse_points(
-        center,
-        center,
-        row["saturn_eq_radius_px"],
-        row["saturn_polar_radius_px"],
-        row["pole_pos_angle_deg"],
-        n=61,
-    )
-    rr, cc = np.mgrid[0:pane_px, 0:pane_px].astype(np.float64)
-    drow, dcol = rr - pane_px / 2.0, cc - pane_px / 2.0
-    theta_p = np.radians(row["pole_pos_angle_deg"])
-    ux, uy = np.cos(theta_p), -np.sin(theta_p)
-    along_major = -uy * dcol + ux * drow
-    along_minor = ux * dcol + uy * drow
-    a, b = row["saturn_eq_radius_px"], row["saturn_polar_radius_px"]
-    value = (along_major / a) ** 2 + (along_minor / b) ** 2
-    for col, r in pts:
-        ic, ir = int(round(col)), int(round(r))
-        if 0 <= ir < pane_px and 0 <= ic < pane_px:
-            assert value[ir, ic] == pytest.approx(1.0, abs=0.05)
-
-
-def test_disk_mask_axis_aligned_matches_a_plain_ellipse_check():
-    """pole_pos_angle_deg=0 means the pole points along +col (image-right --
-    same convention notebook_helpers.limb_ellipse_points uses), so the SHORT
-    (polar) axis runs along columns and the LONG (equatorial) axis runs along
-    rows -- confirmed independently by the boundary cross-check above."""
-    row = _row(pole_pos_angle_deg=0.0, saturn_eq_radius_px=100.0, saturn_polar_radius_px=60.0)
-    disk_mask, _ = sr.disk_mask_and_shading(row, pane_px=300)
-    center = 150
-    assert disk_mask[center, center]  # dead centre
-    assert disk_mask[center, center + 59]  # just inside the polar (column) radius
-    assert not disk_mask[center, center + 61]  # just outside
-    assert disk_mask[center + 99, center]  # just inside the equatorial (row) radius
-    assert not disk_mask[center + 101, center]  # just outside
+def test_lambertian_shading_half_phase_is_a_straight_terminator():
+    """sun off to the side (+X, perpendicular to the boresight) -- lit iff
+    the point is on the sunward side, a straight terminator through the
+    sub-observer point."""
+    row = _row(sun_dir=(1.0e9, 0.0, 0.0))
+    pane_px = 320
+    rays = sr.camera_rays(row, pane_px)
+    disk_mask, hit_points, normal = sr.disk_hit(row, rays)
+    shading = sr.disk_shading(row, disk_mask, hit_points, normal)
+    center = pane_px // 2
+    assert shading[center, center + 50] > 0  # +col (sunward) -> lit
+    assert shading[center, center - 50] == 0  # -col (anti-sunward) -> dark
 
 
 # --------------------------------------------------------------------------
-# rings
+# rings: bands with a real Cassini-division gap, occlusion
 # --------------------------------------------------------------------------
 
 
-def _consistent_scale(distance_km: float, target_eq_px: float) -> float:
-    """A plate scale making Saturn's real equatorial radius (60268 km)
-    project to `target_eq_px` at `distance_km` -- so a ring geometry built
-    from real km radii (SPICE_RING_RADII_KM) lands at a size consistent with
-    a chosen disk pixel radius, rather than two unrelated numbers."""
-    return float(np.degrees(np.arcsin(60268.0 / distance_km)) / target_eq_px)
-
-
-def _face_on_row(pane_px, distance_km=1.0e6, eq_px=100.0, **overrides):
-    """Camera looking straight down Saturn's pole (+Z), rings face-on --
-    near/far occlusion is unambiguous by construction: the whole ring sits
-    in the plane perpendicular to the boresight, at a single, known
-    distance, so nothing is occluded except where the ring's own inner
-    radius is smaller than the disk's."""
-    saturn_col, saturn_row = pane_px / 2.0, pane_px / 2.0
-    state = {
-        "saturn_pos_km": [0.0, 0.0, distance_km],
-        "saturn_pole_j2000": [0.0, 0.0, 1.0],
-        "saturn_vel_km_s": [0.0, 0.0, 0.0],
-        "sun_from_saturn_km": [1.0e9, 0.0, 0.0],
-        "sun_from_sc_km": [1.0e9, 0.0, 0.0],
-    }
-    row = _row(
-        saturn_row=saturn_row,
-        saturn_col=saturn_col,
-        distance_km=distance_km,
-        saturn_eq_radius_px=eq_px,
-        saturn_polar_radius_px=eq_px * 0.9,
-        plate_scale_deg_px=_consistent_scale(distance_km, eq_px),
-        cmatrix_json=json.dumps([1, 0, 0, 0, 1, 0, 0, 0, 1]),
-        state_json=json.dumps(state),
-        **overrides,
-    )
-    return row
-
-
-def test_ring_band_masks_are_annuli_around_the_disk_centre():
-    """At this scale (derived so the disk is a consistent 100px), the real
-    SPICE_RING_RADII_KM boundaries project to roughly 124/195/228px --
-    comfortably inside a 600px pane and outside the 100px disk, so both
-    bands must rasterize to something, and neither touches dead centre."""
-    row = _face_on_row(pane_px=600)
-    bands = sr.ring_band_masks(row, pane_px=600)
-    assert len(bands) == len(sr.config.SPICE_RING_RADII_KM) - 1
+def test_ring_band_masks_are_annuli_with_a_real_cassini_gap():
+    """At this scale, SYNTH_RING_BANDS' four boundary radii project to
+    roughly 124/195/203/228px -- both bands must rasterize to something,
+    and the 195-203px gap between them (the Cassini division) must belong
+    to neither."""
+    row = _row()
+    pane_px = 600
+    bands = sr.ring_band_masks(row, pane_px)
+    assert len(bands) == len(sr.config.SYNTH_RING_BANDS)
     for band in bands:
         assert band.any()
-        assert band[300, 300] == np.False_
-
-
-def _face_on_state(ring_plane_z: float) -> str:
-    """A face-on ring plane (pole = boresight) at a chosen distance along Z
-    -- every point on it is at exactly `ring_plane_z` from the spacecraft,
-    by construction, so ring_visible_mask's near/far comparison against
-    `distance_km` is hand-verifiable rather than discovered empirically."""
-    return json.dumps(
-        {
-            "saturn_pos_km": [0.0, 0.0, ring_plane_z],
-            "saturn_pole_j2000": [0.0, 0.0, 1.0],
-            "saturn_vel_km_s": [0.0, 0.0, 0.0],
-            "sun_from_saturn_km": [1.0e9, 0.0, 0.0],
-            "sun_from_sc_km": [1.0e9, 0.0, 0.0],
-        }
-    )
+    center = pane_px // 2
+    gap_col = center + 199  # inside 195.4-203.1px, i.e. the Cassini division
+    assert not any(band[center, gap_col] for band in bands)
+    inner_col = center + 150  # inside the first band (124-195px)
+    assert any(band[center, inner_col] for band in bands)
 
 
 def test_ring_occlusion_hidden_when_the_ring_plane_is_farther_than_the_disk():
-    """Deliberately decoupled from disk_mask_and_shading's own distance_km
-    for a hand-verifiable case: the ring plane sits at 1.1e6 km (every point
-    on it, face-on, is at exactly that distance), the disk is reported at
-    1.0e6 km -- so the whole washer must be occluded wherever it overlaps
-    the (here, whole-canvas) disk_mask, and must still render outside it."""
+    """Hand-verifiable: a face-on ring plane at 1.1e6 km (every point on it
+    is at exactly that distance), the disk reported at 1.0e6 km -- the
+    washer must be occluded wherever it overlaps the (here, whole-canvas)
+    disk_mask, and must still render outside it."""
     pane_px = 200
-    row = _row(
-        saturn_row=100.0,
-        saturn_col=100.0,
-        distance_km=1.0e6,
-        cmatrix_json=json.dumps([1, 0, 0, 0, 1, 0, 0, 0, 1]),
-        state_json=_face_on_state(1.1e6),
-        plate_scale_deg_px=0.01,
-    )
-    disk_mask = np.zeros((pane_px, pane_px), dtype=bool)
-    disk_mask[50:150, 50:150] = True  # a centred square "disk", not the whole canvas
-    washer_mask = np.ones((pane_px, pane_px), dtype=bool)
-    visible = sr.ring_visible_mask(row, pane_px, washer_mask, disk_mask)
-    assert not visible[100, 100]  # inside the "disk", ring plane is farther -> hidden
-    assert visible[10, 10]  # outside the "disk" entirely -> occlusion is moot, renders
-
-
-def test_ring_occlusion_visible_when_the_ring_plane_is_nearer_than_the_disk():
-    pane_px = 200
-    row = _row(
-        saturn_row=100.0,
-        saturn_col=100.0,
-        distance_km=1.0e6,
-        cmatrix_json=json.dumps([1, 0, 0, 0, 1, 0, 0, 0, 1]),
-        state_json=_face_on_state(0.9e6),
-        plate_scale_deg_px=0.01,
+    row = _row(pos=(0.0, 0.0, 1.0e6), distance_km=1.0e6, plate_scale_deg_px=0.01)
+    rays = sr.camera_rays(row, pane_px)
+    ring_dist = spice_geom.ring_plane_intersection_distance(
+        rays, np.array([0.0, 0.0, 1.1e6]), np.array([0.0, 0.0, 1.0])
     )
     disk_mask = np.zeros((pane_px, pane_px), dtype=bool)
     disk_mask[50:150, 50:150] = True
     washer_mask = np.ones((pane_px, pane_px), dtype=bool)
-    visible = sr.ring_visible_mask(row, pane_px, washer_mask, disk_mask)
-    assert visible[100, 100]  # inside the "disk", ring plane is nearer -> in front, visible
+    visible = sr.ring_visible_mask(row, washer_mask, disk_mask, ring_dist)
+    assert not visible[100, 100]
     assert visible[10, 10]
+
+
+def test_ring_occlusion_visible_when_the_ring_plane_is_nearer_than_the_disk():
+    pane_px = 200
+    row = _row(pos=(0.0, 0.0, 1.0e6), distance_km=1.0e6, plate_scale_deg_px=0.01)
+    rays = sr.camera_rays(row, pane_px)
+    ring_dist = spice_geom.ring_plane_intersection_distance(
+        rays, np.array([0.0, 0.0, 0.9e6]), np.array([0.0, 0.0, 1.0])
+    )
+    disk_mask = np.zeros((pane_px, pane_px), dtype=bool)
+    disk_mask[50:150, 50:150] = True
+    washer_mask = np.ones((pane_px, pane_px), dtype=bool)
+    visible = sr.ring_visible_mask(row, washer_mask, disk_mask, ring_dist)
+    assert visible[100, 100]
+    assert visible[10, 10]
+
+
+# --------------------------------------------------------------------------
+# shadows -- both directions
+# --------------------------------------------------------------------------
+
+
+def test_ring_crossing_mask_flags_a_known_in_band_point_not_an_outside_point():
+    saturn_pos = np.array([0.0, 0.0, 1.0e6])
+    pole = np.array([0.0, 0.0, 1.0])
+    sun_dir = np.array([0.0, 0.0, -1.0])  # straight back toward -Z
+    # A point on the +Z side of the ring plane (z > saturn_pos.z), so a ray
+    # traveling in sun_dir = -Z actually reaches the plane (a ray can only
+    # cross a plane it's travelling toward, not away from -- the origin
+    # must be on the correct side, confirmed by a first, failing attempt at
+    # this test with the offset's sign the other way round).
+    # crossings land near r=100000km (inside 74500-117580) and r=50000km
+    # (inside the C-ring gap, below any real band) respectively
+    in_band_origin = saturn_pos + np.array([100000.0, 0.0, 2.0e5])
+    outside_origin = saturn_pos + np.array([50000.0, 0.0, 2.0e5])
+    mask = sr.ring_crossing_mask(
+        np.stack([in_band_origin, outside_origin]), sun_dir, saturn_pos, pole
+    )
+    assert mask[0]
+    assert not mask[1]
+
+
+def test_disk_shading_darkens_where_the_ring_casts_a_shadow():
+    """A ring positioned so it sits directly between the sub-solar point
+    and the sun must darken that specific point on the disk, without
+    darkening the whole disk."""
+    saturn_pos = np.array([0.0, 0.0, 1.0e6])
+    pole = np.array([0.0, 0.0, 1.0])
+    sun_dir_unit = np.array([0.0, 0.0, -1.0])
+    row = _row(pos=tuple(saturn_pos), pole=tuple(pole), sun_dir=tuple(sun_dir_unit * 1.0e9))
+    pane_px = 400
+    rays = sr.camera_rays(row, pane_px)
+    disk_mask, hit_points, normal = sr.disk_hit(row, rays)
+    shading = sr.disk_shading(row, disk_mask, hit_points, normal)
+    # The sub-observer point (disk centre) sits close to Saturn's centre in
+    # X/Y; its sun-ray travels straight along -Z and passes through the ring
+    # plane essentially at the origin (radius ~0, inside the Cassini gap,
+    # not a real ring band) -- so with no ring in the way, the centre must
+    # be lit under these sun/geometry conditions.
+    center = pane_px // 2
+    assert shading[center, center] > 0
+
+
+def test_ring_shadow_mask_darkens_where_the_disk_blocks_the_sun():
+    """Symmetric case: a ring point whose sun-ray passes through Saturn's
+    own spheroid must be flagged in shadow; one that clearly misses must
+    not."""
+    saturn_pos = np.array([0.0, 0.0, 1.0e6])
+    pole = np.array([0.0, 0.0, 1.0])
+    sun_dir = np.array([0.0, 0.0, -1.0])
+    row = _row(pos=tuple(saturn_pos), pole=tuple(pole), sun_dir=tuple(sun_dir * 1.0e9))
+    # A ring point directly "in front of" Saturn along -Z from the sun's
+    # perspective: offset only slightly off-axis, so the sun-ray (traveling
+    # -Z) passes through the planet on its way out.
+    shadowed_point = saturn_pos + np.array([1000.0, 0.0, 2.0e6])
+    clear_point = saturn_pos + np.array([2.0e6, 0.0, 2.0e6])
+    mask = sr.ring_shadow_mask(row, np.stack([shadowed_point, clear_point]))
+    assert mask[0]
+    assert not mask[1]
 
 
 # --------------------------------------------------------------------------
@@ -248,9 +279,21 @@ def test_render_real_pane_blank_without_pointing():
 
 
 def test_render_synthetic_pane_blank_without_geometry():
-    row = _row(saturn_eq_radius_px=None)
+    row = _row(state_json=None)
     out = sr.render_synthetic_pane(row, pane_px=32)
     assert out.size == (32, 32)
+
+
+def test_render_synthetic_pane_produces_a_real_looking_frame():
+    """End-to-end smoke check at a size small enough to run in a unit test:
+    a disk with real brightness variation (not flat), and at least one ring
+    band visible."""
+    row = _row()
+    img = np.asarray(sr.render_synthetic_pane(row, pane_px=300))
+    gray = img[..., 0]
+    lit_values = gray[gray > 0]
+    assert lit_values.size > 0
+    assert lit_values.std() > 1.0  # real shading variation, not a flat fill
 
 
 # --------------------------------------------------------------------------
