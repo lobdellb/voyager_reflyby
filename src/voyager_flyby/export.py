@@ -263,7 +263,7 @@ def _source_center() -> float:
     return (config.EXPORT_SOURCE_SIZE - 1) / 2.0
 
 
-def _place_basic(row) -> Placement:
+def place_basic(row) -> Placement:
     c = _source_center()
     return Placement(1.0, 0.0, c, c)
 
@@ -294,7 +294,7 @@ def _place_saturn_stabilized(row) -> Placement | None:
 
 
 RECIPES = {
-    "basic": _place_basic,
+    "basic": place_basic,
     "saturn_centered": _place_saturn_centered,
     "saturn_centered_scaled": _place_saturn_centered_scaled,
     "saturn_stabilized": _place_saturn_stabilized,
@@ -818,7 +818,7 @@ def run_export(
             placement = RECIPES[recipe](row)
             is_fallback = placement is None
             if placement is None:
-                placement = _place_basic(row)
+                placement = place_basic(row)
                 fallbacks[recipe] += 1
 
             half = config.EXPORT_CANVAS_SIZE / 2.0

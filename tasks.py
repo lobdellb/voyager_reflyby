@@ -349,6 +349,40 @@ def excluded(c, out=None):
         print(f"  {k:<12} {n:>4}   {triage.CLASS_NOTES[k]}")
 
 
+@task(name="filter-compare")
+def filter_compare(c, out=None, step_hours=None, pane_px=None, limit=None):
+    """Six-pane, time-aligned video comparing filter brightness (turn 24).
+
+    One grid frame per mission instant (coarse, whole-mission spread by
+    default), each pane the nearest is_used frame of that filter, placed and
+    stretched exactly as saturn_stabilized renders today. Diagnostic only --
+    writes output/filter_compare/{images,video.mp4}, no DB writes, no
+    pipeline integration. --limit renders only the first N instants, for a
+    quick look before committing to a full run.
+
+    Depends on normalize (histogram_norm) and saturn_centered_scaled
+    (placement); both are forced to run. register is used opportunistically
+    if its table already exists, but is not forced -- most candidate frames
+    for this tool fall outside export.select_frames's set, which is the only
+    set register covers (DRIFT.md finding 2).
+    """
+    from pathlib import Path
+
+    from voyager_flyby import config
+    from voyager_flyby import filter_compare as fc
+
+    _run_stage("normalize")
+    _run_stage("saturn_centered_scaled")
+    out_dir = Path(out) if out else config.REPO_ROOT / "output/filter_compare"
+    fc.run(
+        _connect(),
+        out_dir,
+        step_hours=float(step_hours) if step_hours is not None else None,
+        pane_px=int(pane_px) if pane_px is not None else None,
+        limit=int(limit) if limit is not None else None,
+    )
+
+
 @task
 def lint(c, fix=False):
     """Check formatting and lint (ruff). --fix applies safe fixes and formats.

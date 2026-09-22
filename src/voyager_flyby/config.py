@@ -417,3 +417,27 @@ REGISTER_WHITENING_GAMMA = 0.25
 # alone set that boundary. Moving CAMERA_SWITCH_START earlier (see its own
 # comment) separated the two, so this count is unverified until `register` is
 # re-run over the new frame list.
+
+# --------------------------------------------------------------------------
+# Filter comparison (turn 24) -- diagnostic only, no pipeline stage, no table
+# --------------------------------------------------------------------------
+
+# The six filters export actually renders (SODIUM/CH4_U/CH4_JS excluded, same
+# set as EXPORT_EXCLUDED_FILTERS' complement) -- brief.md Q5.
+FILTER_COMPARE_FILTERS = ("BLUE", "VIOLET", "GREEN", "CLEAR", "ORANGE", "UV")
+
+# Spacing between grid instants across the whole mission. A coarse spread
+# (brief.md Q2), not the timelapse's own cadence -- this is for eyeballing
+# per-filter brightness behaviour across the mission, not for watching motion.
+# ~114-day span / 8h -> ~340 grid frames -> ~170s of video at
+# FILTER_COMPARE_FRAMERATE below. Tune from either end (coarser for a quick
+# look, finer to study one regime) via `inv filter-compare --step-hours`.
+FILTER_COMPARE_STEP_HOURS = 8.0
+
+# Per-pane render size, px. 3 panes wide x FILTER_COMPARE_PANE_PX gives a
+# 1920px-wide frame at the default.
+FILTER_COMPARE_PANE_PX = 640
+
+# Slideshow rate, not EXPORT_FRAMERATE's 30 -- each frame is a distinct
+# instant hours apart, not a motion sequence, and needs to be readable.
+FILTER_COMPARE_FRAMERATE = 2

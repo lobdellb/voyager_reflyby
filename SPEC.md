@@ -1257,6 +1257,20 @@ There is no per-filter render flag. One video per filter was built and judged
 not much use — each is too sparse in time to read as motion, and none of them is
 a step toward colour.
 
+A different, separate tool exists for a different purpose: `inv filter-compare`
+(turn 24, `voyager_flyby.filter_compare`, not part of `export` and not a
+pipeline stage) renders a six-pane grid video — BLUE/VIOLET/GREEN/CLEAR/
+ORANGE/UV fixed to the same position every frame — at a coarse, whole-mission
+spread of instants, each pane the nearest `is_used` frame of that filter, no
+staleness cutoff. It exists to look at cross-filter brightness behaviour (in
+support of future-work item 6, "Reconcile the spectral filters", and the
+analysis-by-synthesis renderer discussed there and in *Not built* below), not
+to watch motion, so it doesn't inherit turn 10's problem. See `KI-37` for a
+real limitation of the tool as built: it stretches every pane by its own
+frame's `histogram_norm` percentiles, the same as every other render in this
+project, which can mask some of the absolute brightness difference it exists
+to reveal.
+
 The current frame list is **9,168 sources** which, with the dwell section's 450
 held frames spliced in, becomes **9,618 output frames — 5:20 at 30 fps**. (It
 was 9,186 / 9,636 until turn 15 excluded the 18 `KI-30` frames, all of which
@@ -1633,6 +1647,8 @@ Each task declares and runs its dependencies.
 - `inv band-review [--out DIR] [--product PID] [--no-band-limit N] [--all-frames]`
   — classify every `is_used` frame for telemetry dropout bands and render both
   classes for a hand sort.
+- `inv filter-compare [--step-hours H] [--pane-px N] [--limit N] [--out DIR]`
+  — six-pane, time-aligned video comparing filter brightness (turn 24).
 - `inv notebook-ingest`, `inv notebook-qc`, `inv notebook-opus`,
   `inv notebook-horizons`, `inv notebook-normalize`, `inv notebook-cog`,
   `inv notebook-spice`
@@ -1646,6 +1662,23 @@ registration, both now shipped; see *Scope reversals* at the end of *Future work
 for the terms they were reversed on.
 
 - Hough circle detection for Saturn's disc.
+- Direct limb/ellipse fitting for Saturn's centre — predict the disc+ring
+  ellipse from `spice_geometry`, detect edge points in an annulus around it,
+  and robustly fit for centre (turn 22). Tried twice, on two separate
+  occasions, and rejected both times: on real frames the candidate edge
+  points are dominated by rings, the terminator, and noise rather than the
+  disc limb, especially on the truncated near-closest-approach frames the
+  fit was meant to help most — median fit residual around 22 px on those
+  frames, against a limb that should be sharp to ~1 px. The implementation
+  (`stages/limb_fit.py` and friends) never merged to this branch; it lives on
+  `build2_claude_dumb_limb_idea` (and `origin/build2_claude`) only.
+  `KNOWN_ISSUES.md` (`KI-7`, `KI-36`) still narrates it as a pending
+  direction for pointing/rotation recovery in degraded windows — read that
+  as historical, not a live plan. The direction judged more promising
+  instead is analysis-by-synthesis: render a model Saturn from
+  `spice_geometry` and align it to the real frame with the same
+  phase-correlation machinery `register` already uses, rather than deciding
+  point-by-point which edge pixels belong to the limb.
 - Colour / multi-filter stacking. The surviving filters are all processed
   identically and interleaved; nothing combines them.
 - Per-filter renders. One video per filter was built, judged not much use, and

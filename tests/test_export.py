@@ -8,7 +8,6 @@ from PIL import Image
 
 from voyager_flyby import config
 from voyager_flyby.export import (
-    _place_basic,
     _place_saturn_centered,
     _place_saturn_centered_scaled,
     _place_saturn_stabilized,
@@ -16,6 +15,7 @@ from voyager_flyby.export import (
     dwell_insertion_point,
     is_clipped,
     paste_on_canvas,
+    place_basic,
     place_on_canvas,
     rescale,
     run_export,
@@ -327,7 +327,7 @@ class _Row(dict):
 def test_saturn_centered_agrees_with_basic_when_saturn_is_already_centred():
     """The invariant that says the recipes differ only by a correction."""
     row = _Row(saturn_col=499.5, saturn_row=499.5, has_pointing=1)
-    assert _place_saturn_centered(row) == _place_basic(row)
+    assert _place_saturn_centered(row) == place_basic(row)
 
 
 @pytest.mark.parametrize(
@@ -482,7 +482,7 @@ def test_crop_resize_far_offframe_returns_empty():
 
 def test_placement_contract_returns_zoom_rotation_and_centre():
     c = (config.EXPORT_SOURCE_SIZE - 1) / 2.0
-    assert _place_basic(_Row()) == (1.0, 0.0, c, c)
+    assert place_basic(_Row()) == (1.0, 0.0, c, c)
     row = _Row(saturn_col=499.5, saturn_row=499.5, has_pointing=1)
     assert _place_saturn_centered(row) == (1.0, 0.0, 499.5, 499.5)
     scaled = _Row(zoom=2.0, center_row=123.0, center_col=456.0)
@@ -566,7 +566,7 @@ def test_offframe_center_gives_a_black_canvas_not_an_exception():
 
 
 def test_placement_contract_carries_rotation():
-    assert _place_basic(_Row()).rotation_deg == 0.0
+    assert place_basic(_Row()).rotation_deg == 0.0
     scaled = _Row(zoom=2.0, center_row=10.0, center_col=20.0, paste_row=0, paste_col=0)
     assert _place_saturn_centered_scaled(scaled).rotation_deg == 0.0
     stab = _Row(zoom=2.0, center_row=10.0, center_col=20.0, rotation_deg=37.0)

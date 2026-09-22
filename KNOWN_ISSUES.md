@@ -55,6 +55,8 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-34 | Registration whitening is now γ=0.25 (was full PHAT); a real improvement on one pair, a real regression on the closing-WA tail | Compromise | Open — adopted, not validated |
 | KI-35 | Closing-WA loss of lock (KI-32): an offset clamp and a CoG-proximity prior, measured — unmatched 43%→2.5% on the bad segment, but not a cure | Compromise | Open — improved, not closed |
 | KI-36 | Rotation zeroed during untrusted pointing (turn 7) read as a visible tilt snap/wobble; now carries the last trusted value forward instead | Compromise | Fixed in turn 23 for KI-16 clusters; degraded window improved, not closed |
+| KI-37 | The filter-comparison video (`inv filter-compare`) reuses per-image `histogram_norm` normalization, which can mask the absolute brightness differences it exists to show | Compromise | Open, by design (turn 24) |
+| KI-38 | CLEAR frames from 1980-08-23..11-08 (approach) are genuinely overexposed at source — ~4x the passband width of a color filter, shot at longer exposure, not shorter; median disk DN sits at the frame's own 99th percentile | Limitation | Open — measured, not fixed |
 
 ---
 
@@ -2065,3 +2067,141 @@ frames (~1% of the film, ~3 seconds). Bundled into turn 22, the marginal cost
 is low. Decision: **wait and see whether turn 22's center-only limb fit works
 well; if so, extend it to report orientation and apply it here, rather than
 building a dedicated fix now.**
+
+
+## KI-37 — The filter-comparison video reuses per-image normalization, which can mask the brightness differences it exists to show
+
+**Category:** Compromise **Status:** Open, by design (turn 24) **Found:** turn 24 build
+
+`inv filter-compare` (`voyager_flyby.filter_compare`) renders a six-pane grid
+video comparing how BLUE/VIOLET/GREEN/CLEAR/ORANGE/UV actually look, to
+inform the photometric design of the analysis-by-synthesis renderer discussed
+in `SPEC.md` *Not built* (limb-fit entry) and future-work item 6 ("Reconcile
+the spectral filters"). Each pane is stretched by its own frame's `(p01,
+p99)` from `histogram_norm` — the same per-image percentile stretch every
+other render in this project uses.
+
+That consistency was a deliberate, explicit call (`turns/24/brief.md` Q4: the
+user chose it over a global or raw-DN alternative). Its cost: a per-image
+percentile stretch normalizes away much of the *absolute* brightness
+difference between filters — exactly the signal item 6 wants measured. What
+survives the stretch is still informative (contrast, relative disk/ring/sky
+balance, artifacts visible per filter), just not an absolute-DN comparison.
+
+There is also no staleness cutoff on the nearest-frame match per filter
+(`turns/24/brief.md` Q3, also deliberate) — a pane can be drawn from a frame
+hours, or in a sparse stretch of the mission, more than a day away from the
+nominal instant. Acceptable for this tool's purpose (comparing filters to
+each other, not reconstructing one moment), but worth remembering when
+reading a specific grid frame: the six panes are not necessarily simultaneous.
+
+**Closes when** item 6's actual measurement/reconciliation work happens and
+needs raw or globally-stretched panes instead of this tool's default. No
+measurement or ROI extraction was built this turn (`turns/24/brief.md` Q6,
+explicitly deferred) — this entry covers the video only.
+
+
+## KI-38 — CLEAR frames from the approach phase are genuinely overexposed at source, not a normalization bug
+
+**Category:** Limitation **Status:** Open — measured, not fixed **Found:** turn 24, via `inv filter-compare`
+
+Watching the turn-24 filter-comparison video, the user spotted CLEAR panes
+that render washed out — Saturn's disk flat white with the banding other
+filters show gone — and asked whether it's real saturation or an
+under-scaled stretch. Measured, not guessed: it is real, it is source-side,
+and this pipeline's normalizer cannot fix it because there is very little
+contrast left in the calibrated data by the time it arrives.
+
+**Measured on one instant** (six filters, images minutes apart,
+1980-08-23 ~21:00): the fraction of *disk* pixels (inner 80% of the
+SPICE-predicted disk radius, so rings/limb/background are excluded) sitting
+within 10% of that frame's own `histogram_norm` ceiling —
+
+| filter | frac. of disk within 90–100% of its own ceiling |
+|---|---:|
+| CLEAR  | 93.5% |
+| GREEN  | 47.1% |
+| ORANGE | 46.6% |
+| VIOLET | 39.1% |
+| UV     | 12.7% |
+
+CLEAR's disk median DN (3233) sits almost exactly at its own frame's 99th
+percentile (3250, from `histogram_norm`) — there is essentially no headroom
+for any percentile stretch, subject-aware or otherwise, to recover.
+
+**Root cause, traced to the exposure/scan-mode table, not to filter
+throughput alone.** Grouping every `is_used` CLEAR frame by
+`(exposure_duration, scan_mode_id)` splits the mission cleanly in two:
+
+- **1980-08-23 → 1980-11-08** (approach, 141 frames): `exposure=5.76s,
+  scan=5:1`, consistently.
+- **1980-11-19 → 1980-12-15** (departure, 3,073 of 3,589 CLEAR frames — most
+  of the archive): `exposure=2.88s/3.84s, scan=3:1` — shorter and faster.
+
+The washed-out frame the user flagged (frame 2 of the comparison video,
+1980-08-23) is from the first population. Frame 7, which the user correctly
+judged to look fine, is not evidence the problem was already fixed — its
+source is a one-off `exposure=1.44s, scan=1:1` frame (2 of 3,589 CLEAR
+frames use that setting at all), not representative of either population.
+Sampling 15 frames from the 141-frame approach population directly: **11 of
+15 show 70–99% of the disk within 90% of ceiling**; a few don't (0.24–0.41)
+— matching the user's own "often, not always."
+
+**Why CLEAR specifically, and why the approach-phase table makes it worse
+rather than better.** The CLEAR filter's passband is 0.28–0.64 µm — roughly
+**4x the bandwidth of any single color filter** (each ~0.08–0.11 µm), per
+the Voyager 1 Narrow Angle Camera instrument catalog
+(<https://pds-rings.seti.org/voyager/iss/inst_cat_na1.html>, PDS Ring-Moon
+Systems Node, citing Danielson et al., *Radiometric Performance of the
+Voyager Cameras*, JGR 1981). For a broadly-reflecting sunlit target like
+Saturn, CLEAR collects roughly 4x the photons per second any one color
+filter does. The approach-phase table gives CLEAR *more* exposure than
+VIOLET/GREEN (5.76s vs 1.92s) in the same repeating sequence, not less —
+compounding the throughput difference instead of compensating for it. The
+departure-phase table's shorter, faster-scan setting does not show the same
+washout in a 40-frame random sample of that population (max measured
+fraction 0.543, most well under that).
+
+**Documented outside this project, not just inferred here.** Vidicon tubes
+(Voyager's sensor, not a CCD) are documented to compress/bloom near
+saturation rather than clip cleanly, and NASA's own photojournal caption for
+a Voyager 1 Clear-filter image of Iapetus taken **1980-11-15** — days after
+this dataset's closest approach, same mission, same filter — states plainly:
+*"Even with the bright side overexposed, the dark surface is still not
+visible."* (<https://science.nasa.gov/photojournal/iapetus-2/>)
+
+**What was not found.** No literal digital-clip marker: `GEOMED` products are
+already radiometrically calibrated floats (with a negative dark-current
+pedestal), not raw 0–255 telemetry, and the PVL label carries no
+`SATURATED`/`OVERFLOW`/`CLIP` field for the checked product. So this entry
+can show the calibrated signal is compressed almost to nothing near the top
+of its range, consistent with documented vidicon saturation behaviour — it
+cannot point to a bit-for-bit "this pixel was clipped" flag, because the
+data this project has access to doesn't carry one.
+
+**Not this pipeline's normalizer's fault**, and not the same issue as
+`KI-37`: `KI-37` is about a uniform *method* (per-image percentile stretch)
+applied identically across filters, which can mask a real difference that
+still has dynamic range to show. This entry is about there being very little
+real dynamic range left in the source data itself for a large, identifiable
+subset of CLEAR frames — no stretch, subject-aware or otherwise, recovers
+detail that the vidicon's response already compressed away at acquisition.
+
+**Relevant to the analysis-by-synthesis renderer** (the direction from this
+session's earlier discussion, ahead of its own brief/turn): CLEAR is not a
+uniformly-scaled version of the signal the other five filters carry. For
+roughly two-thirds of the mission's calendar span (though a minority of
+frame *count*, since imaging cadence sped up approaching closest approach)
+it is a genuinely compressed, near-ceiling signal on the disk. If CLEAR is
+used for training or matching at all, it likely needs separate photometric
+treatment — a different response model, or exclusion during the
+approach-phase window — rather than one shared brightness parameter across
+all six filters.
+
+**Closes when** — not attempted this turn (measurement only, per the
+conversation that produced it). Candidates for a real fix, none built:
+excluding or specially modeling the 141-frame approach-phase CLEAR
+population in any brightness-sensitive downstream use; or, if the
+renderer's photometric design needs it, a physically-motivated per-filter
+response curve (not just a scale factor) that accounts for near-saturation
+compression rather than assuming linearity end to end.
