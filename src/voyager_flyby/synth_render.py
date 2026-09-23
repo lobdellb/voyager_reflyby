@@ -279,6 +279,31 @@ def ring_shadow_mask(row: dict, ring_hit_points: np.ndarray) -> np.ndarray:
     return np.isfinite(t)
 
 
+def ring_illumination_and_face(row: dict) -> tuple[float, float]:
+    """(illumination, face): two frame-level brightness scalars for the
+    rings (turn 28) -- neither varies per-pixel, since a flat ring's own
+    normal doesn't vary across its face the way a sphere's does (there is
+    no spatial gradient to compute), but overall brightness still should
+    depend on illumination geometry, and currently didn't at all.
+
+    illumination = |dot(pole, sun_dir)| = |sin(sun elevation above the ring
+    plane)| -- a ring lit edge-on gets ~0 light per unit area, lit face-on
+    gets the full amount, exactly the Lambertian physics the disk already
+    uses, just without a spatial gradient.
+
+    face = 1.0 if the camera is on the same side of the ring plane as the
+    sun (the lit face), else SYNTH_RING_BACKLIT_FRACTION (the dark, backlit
+    face) -- about half of turn 27's sweep is actually in this second case
+    and was, before this turn, rendered identically to the first.
+    """
+    pos, pole, sun_dir = _geometry(row)
+    camera_dir = -pos / np.linalg.norm(pos)
+    illumination = abs(float(np.dot(pole, sun_dir)))
+    same_side = np.sign(np.dot(pole, camera_dir)) == np.sign(np.dot(pole, sun_dir))
+    face = 1.0 if same_side else config.SYNTH_RING_BACKLIT_FRACTION
+    return illumination, face
+
+
 def render_synthetic_pane(row: dict, pane_px: int) -> Image.Image:
     if row["saturn_row"] is None or row["state_json"] is None:
         return _blank_pane(pane_px, "no geometry")
@@ -289,13 +314,17 @@ def render_synthetic_pane(row: dict, pane_px: int) -> Image.Image:
 
     ring_dist, ring_hit_points = ring_plane_hits(row, rays)
     shadowed = ring_shadow_mask(row, ring_hit_points)
+    illumination, face = ring_illumination_and_face(row)
     for band_mask, (_inner, _outer, albedo) in zip(
         ring_band_masks(row, pane_px), config.SYNTH_RING_BANDS, strict=True
     ):
         visible = ring_visible_mask(row, band_mask, disk_mask, ring_dist)
-        lit_value = config.SYNTH_DISK_BASE * albedo
-        # Both shadow directions are opaque/binary for v1, consistently --
-        # no partial attenuation, no penumbra. See KI-39.
+        lit_value = config.SYNTH_DISK_BASE * albedo * illumination * face
+        # Shadow (blocked from the sun entirely) and face/illumination (how
+        # bright the unblocked light is) are independent and compose in
+        # this order -- shadow always wins. Shadow itself is still
+        # opaque/binary for v1: no partial attenuation, no penumbra. See
+        # KI-39.
         canvas = np.where(visible & shadowed, 0.0, canvas)
         canvas = np.where(visible & ~shadowed, lit_value, canvas)
     return Image.fromarray(np.clip(canvas, 0, 255).astype(np.uint8), "L").convert("RGB")

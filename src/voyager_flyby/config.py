@@ -508,3 +508,11 @@ SYNTH_SWEEP_SLIVER_PX = 10.0
 # Plate scale reuses the real narrow-angle camera's own value (PLATE_SCALE_NA)
 # rather than inventing a new one, so "distance" means the same thing here
 # as it would in a real frame.
+
+# How much dimmer the ring's backlit (dark) face renders relative to its lit
+# face, at the same illumination angle -- turn 28. A real ring is a thin,
+# mostly-but-not-fully opaque sheet, not a solid; some light comes through
+# to the far side, just far less. Untuned placeholder, like every other
+# photometric constant here (KI-39) -- not fit to any real ring
+# translucency measurement.
+SYNTH_RING_BACKLIT_FRACTION = 0.2

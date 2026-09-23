@@ -57,7 +57,7 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-36 | Rotation zeroed during untrusted pointing (turn 7) read as a visible tilt snap/wobble; now carries the last trusted value forward instead | Compromise | Fixed in turn 23 for KI-16 clusters; degraded window improved, not closed |
 | KI-37 | The filter-comparison video (`inv filter-compare`) reuses per-image `histogram_norm` normalization, which can mask the absolute brightness differences it exists to show | Compromise | Open, by design (turn 24) |
 | KI-38 | CLEAR frames from 1980-08-23..11-08 (approach) are genuinely overexposed at source — ~4x the passband width of a color filter, shot at longer exposure, not shorter; median disk DN sits at the frame's own 99th percentile | Limitation | Open — measured, not fixed |
-| KI-39 | The synthetic Saturn renderer (`inv synth-compare`) has no fine ring structure beyond the Cassini division, no cloud-band texture, and uses untuned photometry — stated simplifications, not oversights | Compromise | Partially fixed in turn 26 (ray-traced shading, both shadow directions, Cassini gap); rest open by design |
+| KI-39 | The synthetic Saturn renderer (`inv synth-compare`) has no fine ring structure beyond the Cassini division, no cloud-band texture, and uses untuned photometry — stated simplifications, not oversights | Compromise | Partially fixed in turns 26/28 (ray-traced shading, both shadow directions, Cassini gap, ring illumination-angle scaling, lit/dark ring face); rest open by design |
 
 ---
 
@@ -2210,8 +2210,8 @@ compression rather than assuming linearity end to end.
 
 ## KI-39 — The synthetic Saturn renderer has stated simplifications, not silently-accepted gaps
 
-**Category:** Compromise **Status:** Partially fixed in turn 26; rest open by design
-**Found:** turn 25 build; revisited turn 26
+**Category:** Compromise **Status:** Partially fixed in turns 26/28; rest open by design
+**Found:** turn 25 build; revisited turns 26, 28
 
 `inv synth-compare` (`voyager_flyby.synth_render`) renders a synthetic
 Saturn from `spice_geometry`'s raw columns, side by side with the real
@@ -2245,9 +2245,39 @@ checked concretely before building anything, not assumed:
   now carries the division's real inner/outer radii (117580/122170 km) as
   its own interval, and nothing is rasterized there.
 
-**Still open, unchanged from turn 25, by design:**
+**Closed in turn 28**, after the user asked directly whether the rings were
+shaded and, correctly, whether shading would even be visible on something
+flat — checked before answering: the rings were rendered as one flat
+constant per band, always, regardless of illumination geometry. The
+"no spatial gradient on a flat surface" intuition was right; it was hiding
+two effects that don't need a gradient to be visible:
 
-- **Rings are two flat, infinitely-thin bands**, now with a real gap at the
+- ~~Ring brightness didn't scale with illumination angle~~ — closed.
+  `synth_render.ring_illumination_and_face` computes
+  `|dot(pole, sun_dir)|` (`= |sin(sun elevation above the ring plane)|`), a
+  single frame-level scalar — a ring lit edge-on now renders far dimmer
+  than one lit face-on, same Lambertian physics the disk already used, just
+  without a spatial gradient since a flat ring's normal doesn't vary across
+  its face.
+- ~~Which face of the ring the camera sees was ignored entirely~~ — closed.
+  If the camera and the sun are on the same side of the ring plane
+  (`sign(dot(pole, camera_dir)) == sign(dot(pole, sun_dir))`), the rendered
+  ring uses its lit-face brightness; otherwise it's scaled by
+  `SYNTH_RING_BACKLIT_FRACTION` (0.2, untuned). About half of turn 27's
+  5,184-image sweep (any `inclination`/`sun_elevation` combination with
+  opposite sign) was actually in this backlit regime and had been rendered
+  identically to the lit case.
+
+**Still open, by design — the user's own explicit call in turn 28, not an
+oversight:**
+
+- **Real ring photometry.** `SYNTH_RING_BACKLIT_FRACTION` is a flat,
+  untuned constant, not a measured translucency; there is no opposition
+  surge (particles brightening sharply near zero phase angle from mutual
+  shadow-hiding) and no genuine forward/backward scattering asymmetry.
+  Turn 28's two fixes make the rings *qualitatively* more correct, not
+  photometrically accurate.
+- **Rings are two flat, infinitely-thin bands**, with a real gap at the
   Cassini division but still not the ring system's fine structure (the
   actual C/B boundary, the F ring, etc) — the same simplification
   `notebook-spice`'s wireframe overlay already accepts.
@@ -2261,15 +2291,21 @@ checked concretely before building anything, not assumed:
   `KI-37`/`KI-38` are exactly why: cross-filter brightness isn't reconciled
   and at least one filter is genuinely overexposed for part of the mission,
   so tuning synthetic photometry against any one filter now would be tuning
-  against a moving, partly-broken target. A real Lambertian law (turn 26) is
-  a better *shape* for the shading, not a calibrated *brightness*.
+  against a moving, partly-broken target.
 
-Occlusion and ring shape were never actually on this list, in either turn —
+Occlusion and ring shape were never actually on this list, in any turn —
 occlusion is resolved exactly (ray/ring-plane intersection, not sampled),
 and ring shape is exact projected points, not a fitted ellipse (turn 25's
-own Q1, reaffirmed by measurement rather than revisited in turn 26).
+own Q1, reaffirmed by measurement rather than revisited later).
 
-**Closes when** — the remaining three items matter once Phase 2 (matching a
+**Turn 28 regenerated turn 27's 5,184-image sweep** with the fix, into a
+new sibling directory (`output/synthetic_configurations_ring_shading/`) —
+the pre-fix directory was left in place for comparison rather than
+overwritten. It did **not** re-render `synth-compare`'s mission video,
+which shares the same renderer and is affected by the same fix; that's
+flagged as an open follow-up, not assumed.
+
+**Closes when** — the remaining items matter once Phase 2 (matching a
 synthetic render against a real frame, still not attempted) starts caring
 about fine ring detail, disk texture, or calibrated brightness specifically,
 or if cloud-band texture turns out to be what "no shading" meant and gets

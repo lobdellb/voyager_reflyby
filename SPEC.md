@@ -1304,9 +1304,17 @@ two bands touching directly. Both shadow directions are modeled: a ray from
 each lit disk point toward the sun, tested against the ring plane, casts the
 rings' shadow on the disk; the symmetric ray from each visible ring point
 toward the sun, tested against the spheroid, casts the disk's shadow on the
-rings — both opaque/binary, no partial attenuation. See `KI-39` for what it
-still deliberately does not model (fine ring structure beyond the division,
-latitude/cloud-band texture, tuned photometry) and why.
+rings — both opaque/binary, no partial attenuation. Ring brightness also
+scales with illumination angle (`|dot(pole, sun_dir)|`, the same Lambertian
+physics as the disk without a spatial gradient, since a flat ring's normal
+doesn't vary across its face) and flips to a dimmer, untuned
+`SYNTH_RING_BACKLIT_FRACTION` when the camera views the ring's dark,
+backlit face rather than its sunlit one (turn 28,
+`synth_render.ring_illumination_and_face`) — about half of any
+inclination/sun-elevation sweep is in that backlit regime. See `KI-39` for
+what it still deliberately does not model (real ring photometry, fine ring
+structure beyond the division, latitude/cloud-band texture, tuned
+photometry) and why.
 
 A fourth tool, `inv synth-sweep` (turn 27, `voyager_flyby.synth_sweep`),
 detaches the same renderer from the mission entirely: given seven

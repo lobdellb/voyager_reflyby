@@ -236,6 +236,87 @@ def test_disk_shading_darkens_where_the_ring_casts_a_shadow():
     assert shading[center, center] > 0
 
 
+def _ring_pixel_brightness(row: dict, pane_px: int = 400) -> float:
+    """The rendered brightness at a canvas point comfortably inside the
+    outer ring band, for a row built with a centred, on-axis geometry
+    (pole/pos/sun all sharing the Z axis, as `_row`'s defaults and the
+    turn-28 test rows below all do) -- the ring sits along a horizontal
+    band through the canvas centre in that geometry."""
+    img = np.asarray(sr.render_synthetic_pane(row, pane_px))
+    center = pane_px // 2
+    # far enough out to clear the disk (a few tens of px at this scale) but
+    # inside the rendered ring extent -- located empirically while writing
+    # this test, then asserted nonzero below so a future geometry change
+    # can't silently point this at empty canvas.
+    col = center + int(pane_px * 0.35)
+    value = float(img[center, col, 0])
+    assert value > 0.0, "test point missed the ring -- pick a different column"
+    return value
+
+
+def test_ring_illumination_factor_scales_with_sun_elevation():
+    """Same lit face (sun and camera on the same side of the ring plane),
+    two different sun elevations above the ring plane -- brightness ratio
+    must match sin(e1)/sin(e2) exactly, not just 'dimmer at grazing sun'."""
+    pole = (0.0, 0.0, 1.0)
+    pos = (0.0, 0.0, 1.0e6)
+
+    def sun_at(elevation_deg):
+        e = np.radians(elevation_deg)
+        # z negative -> same side as the camera (camera_dir = (0,0,-1) for
+        # this pos), so face stays 1.0 in both cases -- isolates illumination.
+        return (np.cos(e) * 1.0e9, 0.0, -np.sin(e) * 1.0e9)
+
+    b_steep = _ring_pixel_brightness(_row(pos=pos, pole=pole, sun_dir=sun_at(75.0)))
+    b_grazing = _ring_pixel_brightness(_row(pos=pos, pole=pole, sun_dir=sun_at(15.0)))
+    assert b_grazing < b_steep
+    assert b_steep / b_grazing == pytest.approx(
+        np.sin(np.radians(75.0)) / np.sin(np.radians(15.0)), rel=0.02
+    )
+
+
+def test_ring_face_factor_dims_the_backlit_side():
+    """Same illumination magnitude, sun mirrored to the opposite side of the
+    ring plane from the camera -- brightness ratio must match
+    SYNTH_RING_BACKLIT_FRACTION exactly."""
+    pole = (0.0, 0.0, 1.0)
+    pos = (0.0, 0.0, 1.0e6)
+    e = np.radians(50.0)
+
+    lit_row = _row(pos=pos, pole=pole, sun_dir=(np.cos(e) * 1.0e9, 0.0, -np.sin(e) * 1.0e9))
+    dark_row = _row(pos=pos, pole=pole, sun_dir=(np.cos(e) * 1.0e9, 0.0, np.sin(e) * 1.0e9))
+
+    b_lit = _ring_pixel_brightness(lit_row)
+    b_dark = _ring_pixel_brightness(dark_row)
+    assert b_dark < b_lit
+    # rel=0.1, not 0.02: both values are read back through the rendered
+    # image's 8-bit quantization (render_synthetic_pane returns a uint8
+    # image, not the raw float canvas), and b_dark is a small integer here
+    # -- a one-count rounding difference is a few percent at this magnitude,
+    # not a sign the math is wrong.
+    assert b_dark / b_lit == pytest.approx(sr.config.SYNTH_RING_BACKLIT_FRACTION, rel=0.1)
+
+
+def test_ring_shadow_still_wins_over_face_and_illumination():
+    """The shadow/face-and-illumination composition is mutually exclusive by
+    construction (visible & shadowed vs. visible & ~shadowed) -- confirm the
+    row used by the existing shadow test (below) has genuinely nonzero
+    illumination and face factors, so its shadowed result being exactly 0
+    demonstrates shadow overriding a real brightness, not a coincidental
+    zero from elsewhere."""
+    saturn_pos = np.array([0.0, 0.0, 1.0e6])
+    pole = np.array([0.0, 0.0, 1.0])
+    sun_dir = np.array([0.0, 0.0, -1.0])
+    row = _row(pos=tuple(saturn_pos), pole=tuple(pole), sun_dir=tuple(sun_dir * 1.0e9))
+    illumination, face = sr.ring_illumination_and_face(row)
+    assert illumination > 0.5  # sun nearly face-on to the ring plane here
+    assert face == 1.0  # same side as the camera -- the lit face
+
+    shadowed_point = saturn_pos + np.array([1000.0, 0.0, 2.0e6])
+    mask = sr.ring_shadow_mask(row, np.stack([shadowed_point]))
+    assert mask[0]  # confirmed shadowed despite illumination*face > 0 above
+
+
 def test_ring_shadow_mask_darkens_where_the_disk_blocks_the_sun():
     """Symmetric case: a ring point whose sun-ray passes through Saturn's
     own spheroid must be flagged in shadow; one that clearly misses must
