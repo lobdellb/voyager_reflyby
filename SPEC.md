@@ -1308,6 +1308,34 @@ rings — both opaque/binary, no partial attenuation. See `KI-39` for what it
 still deliberately does not model (fine ring structure beyond the division,
 latitude/cloud-band texture, tuned photometry) and why.
 
+A fourth tool, `inv synth-sweep` (turn 27, `voyager_flyby.synth_sweep`),
+detaches the same renderer from the mission entirely: given seven
+camera/sun pose parameters (distance, inclination, azimuth, roll, pointing
+offset row/col, sun elevation), each swept over its own hand-chosen values
+(`config.SYNTH_SWEEP_*`), it renders every combination — 5,184 images — with
+no real frame, no database, no `spice_geometry`, no pipeline dependency at
+all. It exists to look at configurations the real 114-day flyby never
+actually visited (heavy truncation, a near-edge-on ring, a large predicted-
+vs-true pointing mismatch), in support of eventually understanding how a
+correlation surface behaves away from the cases the mission happened to
+produce. The only new geometry this needed: building a camera pose from
+spherical coordinates around a *fixed* pole+sun pair
+(`spice_geom.rotation_between_vectors`, `synth_sweep.camera_pose`) — pinned
+down by tests that rebuild `ring_opening_deg`/`solar_ring_opening_deg` from
+the constructed pose via the exact formulas `stages/spice.py` uses, not
+trusted on the derivation alone. Camera azimuth is measured from the sun's
+own direction (azimuth 0° means the camera and the sun share the same
+azimuthal direction around Saturn) rather than an arbitrary reference —
+deliberate, since Saturn's disk has no surface texture and is otherwise
+rotationally symmetric about its pole, so an azimuth reference independent
+of the sun would sweep nothing visible. Phase angle and the sun's apparent
+clock angle in the rendered image are consequences of that convention, not
+free parameters. Output is stills only (no video): one PNG per
+configuration in `output/synthetic_configurations/images/`, filename and an
+on-image caption both encoding all seven parameter values, plus
+`output/synthetic_configurations/manifest.csv` (one row per image) for
+filtering without parsing filenames.
+
 The current frame list is **9,168 sources** which, with the dwell section's 450
 held frames spliced in, becomes **9,618 output frames — 5:20 at 30 fps**. (It
 was 9,186 / 9,636 until turn 15 excluded the 18 `KI-30` frames, all of which
@@ -1689,6 +1717,8 @@ Each task declares and runs its dependencies.
 - `inv synth-compare [--pane-px N] [--limit N] [--step N] [--out DIR]` —
   real frame vs. a synthetic SPICE-only render, side by side, whole mission
   (turn 25).
+- `inv synth-sweep [--pane-px N] [--out DIR]` — 5,184-image synthetic
+  camera/sun pose sweep, detached from the mission entirely (turn 27).
 - `inv notebook-ingest`, `inv notebook-qc`, `inv notebook-opus`,
   `inv notebook-horizons`, `inv notebook-normalize`, `inv notebook-cog`,
   `inv notebook-spice`

@@ -290,3 +290,47 @@ def test_ray_ellipsoid_intersection_is_vectorized():
     assert t.shape == (2,)
     assert normal.shape == (2, 3)
     assert np.all(np.isfinite(t))
+
+
+# --------------------------------------------------------------------------
+# rotation_between_vectors (turn 27)
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("u", "v"),
+    [
+        ([1.0, 0.0, 0.0], [0.0, 0.0, -1.0]),
+        ([0.6, 0.8, 0.0], [0.0, 0.0, 1.0]),
+        ([0.3, -0.5, 0.812], [0.1, 0.2, -0.975]),
+    ],
+)
+def test_rotation_between_vectors_maps_u_to_v(u, v):
+    u, v = np.asarray(u), np.asarray(v)
+    u, v = u / np.linalg.norm(u), v / np.linalg.norm(v)
+    R = sg.rotation_between_vectors(u, v)
+    assert R @ u == pytest.approx(v, abs=1e-9)
+    assert R @ R.T == pytest.approx(np.eye(3), abs=1e-9)  # orthonormal
+
+
+def test_rotation_between_vectors_identity_when_equal():
+    u = np.array([0.3, -0.6, 0.7])
+    u = u / np.linalg.norm(u)
+    R = sg.rotation_between_vectors(u, u)
+    assert R == pytest.approx(np.eye(3))
+
+
+def test_rotation_between_vectors_handles_antiparallel():
+    u = np.array([0.0, 0.0, 1.0])
+    v = -u
+    R = sg.rotation_between_vectors(u, v)
+    assert R @ u == pytest.approx(v, abs=1e-9)
+    assert R @ R.T == pytest.approx(np.eye(3), abs=1e-9)
+
+
+def test_rotation_between_vectors_handles_antiparallel_off_axis():
+    u = np.array([0.3, 0.4, 0.86602540])
+    u = u / np.linalg.norm(u)
+    v = -u
+    R = sg.rotation_between_vectors(u, v)
+    assert R @ u == pytest.approx(v, abs=1e-9)

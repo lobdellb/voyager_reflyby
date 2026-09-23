@@ -418,6 +418,24 @@ def synth_compare(c, out=None, pane_px=None, limit=None, step=None):
     )
 
 
+@task(name="synth-sweep")
+def synth_sweep(c, out=None, pane_px=None):
+    """A parameter-space family of synthetic Saturn images (turn 27).
+
+    5,184 images across seven camera/sun pose parameters (distance,
+    inclination, azimuth, roll, pointing offset row/col, sun elevation) --
+    no real mission frame, no database, no pipeline dependency at all.
+    Writes output/synthetic_configurations/{images,manifest.csv}.
+    """
+    from pathlib import Path
+
+    from voyager_flyby import config
+    from voyager_flyby import synth_sweep as sweep
+
+    out_dir = Path(out) if out else config.REPO_ROOT / "output/synthetic_configurations"
+    sweep.run(out_dir, pane_px=int(pane_px) if pane_px is not None else None)
+
+
 @task
 def lint(c, fix=False):
     """Check formatting and lint (ruff). --fix applies safe fixes and formats.

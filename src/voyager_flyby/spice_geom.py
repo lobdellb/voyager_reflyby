@@ -261,3 +261,43 @@ def ray_ellipsoid_intersection(
     norm = np.linalg.norm(normal_ref, axis=-1, keepdims=True)
     normal_ref = normal_ref / np.where(norm == 0.0, np.nan, norm)
     return t, normal_ref
+
+
+def rotation_between_vectors(u, v) -> np.ndarray:
+    """The rotation matrix R with R @ u == v, for unit vectors u, v.
+
+    Standard axis/angle (Rodrigues) construction: rotate by the angle
+    between u and v about their cross product. Used by the pose sweep
+    (turn 27) to build a camera-relative frame from spherical coordinates
+    around a fixed pole+sun pair.
+
+    Degenerate at u ~= v (returns the identity) and u ~= -v (the rotation
+    is genuinely underdetermined there -- any 180-degree rotation about a
+    vector perpendicular to u satisfies R @ u == v; one such vector is
+    picked arbitrarily rather than left to a near-zero-magnitude cross
+    product).
+    """
+    u = np.asarray(u, dtype=float)
+    u = u / np.linalg.norm(u)
+    v = np.asarray(v, dtype=float)
+    v = v / np.linalg.norm(v)
+
+    axis = np.cross(u, v)
+    s = np.linalg.norm(axis)
+    c = float(np.dot(u, v))
+
+    if s < 1e-9:
+        if c > 0.0:
+            return np.eye(3)
+        # u ~= -v: any unit vector perpendicular to u, rotated 180 degrees.
+        seed = np.array([1.0, 0.0, 0.0])
+        if abs(np.dot(seed, u)) > 0.9:
+            seed = np.array([0.0, 1.0, 0.0])
+        perp = np.cross(u, seed)
+        perp = perp / np.linalg.norm(perp)
+        K = np.array([[0, -perp[2], perp[1]], [perp[2], 0, -perp[0]], [-perp[1], perp[0], 0]])
+        return np.eye(3) + 2.0 * (K @ K)  # Rodrigues at angle=180: I + 0 + 2*K@K
+
+    axis = axis / s
+    K = np.array([[0, -axis[2], axis[1]], [axis[2], 0, -axis[0]], [-axis[1], axis[0], 0]])
+    return np.eye(3) + s * K + (1.0 - c) * (K @ K)

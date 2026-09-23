@@ -483,3 +483,28 @@ SYNTH_RING_BANDS = (
     (74500.0, 117580.0, 0.55),  # B/C-ish
     (122170.0, 136775.0, 0.35),  # A-ish
 )
+
+# --------------------------------------------------------------------------
+# Synthetic pose sweep (turn 27) -- no pipeline, no database, standalone
+# --------------------------------------------------------------------------
+
+# The seven swept axes, finalized after several rounds of range/budget
+# negotiation (turns/27/brief.md SS1). 4*2*3*3*2*6*6 = 5,184 images.
+SYNTH_SWEEP_DISTANCE_FRAC = (0.1, 0.33, 1.367, 2.0)  # Saturn's diameter / canvas width
+SYNTH_SWEEP_SUN_ELEVATION_DEG = (15.0, 60.0)
+# Shared by row and col; one-sided, deliberately (brief.md SS1 -- diagonal
+# combinations already reach into the other quadrants' effect).
+SYNTH_SWEEP_OFFSET_FRAC = (0.0, 0.5, 0.75)
+SYNTH_SWEEP_ROLL_DEG = (0.0, 45.0)
+SYNTH_SWEEP_INCLINATION_DEG = (-60.0, -20.0, 0.0, 15.0, 40.0, 80.0)
+# 7th point of a uniform 7-way split (308.57 deg) dropped by request; the
+# resulting gap between 257.14 and 360/0 is deliberate, not an oversight.
+SYNTH_SWEEP_AZIMUTH_DEG = tuple(360.0 * k / 7 for k in range(6))
+
+# How far off-canvas counts as "just a sliver left" -- px of Saturn (disk or
+# ring, whichever reaches further) still on the canvas at the offset extreme.
+SYNTH_SWEEP_SLIVER_PX = 10.0
+
+# Plate scale reuses the real narrow-angle camera's own value (PLATE_SCALE_NA)
+# rather than inventing a new one, so "distance" means the same thing here
+# as it would in a real frame.
