@@ -58,6 +58,8 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-37 | The filter-comparison video (`inv filter-compare`) reuses per-image `histogram_norm` normalization, which can mask the absolute brightness differences it exists to show | Compromise | Open, by design (turn 24) |
 | KI-38 | CLEAR frames from 1980-08-23..11-08 (approach) are genuinely overexposed at source — ~4x the passband width of a color filter, shot at longer exposure, not shorter; median disk DN sits at the frame's own 99th percentile | Limitation | Open — measured, not fixed |
 | KI-39 | The synthetic Saturn renderer (`inv synth-compare`) has no fine ring structure beyond the Cassini division, no cloud-band texture, and uses untuned photometry — stated simplifications, not oversights | Compromise | Partially fixed in turns 26/28 (ray-traced shading, both shadow directions, Cassini gap, ring illumination-angle scaling, lit/dark ring face); rest open by design |
+| KI-40 | `register.prepare_working`'s robust scale estimate is exactly 0 (reporting "no usable pixels") on a synthetic render whose background is >50% exactly-flat black — real frames never trigger this, since sensor noise means "empty" sky always has some variance | Limitation | Found and mitigated in turn 29 (`add_noise_floor`, outside `register.py`); `register.py` itself unchanged |
+| KI-41 | `register.select_shift`'s `ok`/`agreement` gate isn't a reliable confidence signal on low-texture synthetic frames: 8.2% of `ok=True` results in the full turn 29 run have >20px recovery error, some as bad as 486px, concentrated at large `distance_frac` and large offsets where the frame is mostly flat ring edge/limb with little texture | Limitation | Found in turn 29's full 5,184-configuration run; not fixed |
 
 ---
 
@@ -2310,3 +2312,97 @@ synthetic render against a real frame, still not attempted) starts caring
 about fine ring detail, disk texture, or calibrated brightness specifically,
 or if cloud-band texture turns out to be what "no shading" meant and gets
 its own turn.
+
+
+## KI-40 — `register`'s degenerate-patch guard fires on a synthetic render's too-clean background
+
+**Category:** Limitation **Status:** Found and mitigated in turn 29; `register.py` itself unchanged
+**Found:** turn 29 build
+
+`inv synth-translation-detect` (turn 29) is the first thing to actually feed
+`register.prepare_working`/`select_shift` a synthetic render rather than a
+real frame — and every well-framed, generously-sized configuration in the
+turn 27 grid initially came back `ok=False, reason="no usable pixels"`,
+regardless of how much real Saturn content was in the frame (checked
+directly: one such failing case had 44.7% of its canvas covered by real,
+bright disk content and still failed).
+
+**Root cause, checked, not guessed:** `prepare_working`'s robust scale
+estimate is a median absolute deviation:
+`scale = median(|patch - median(patch)|)`. Whenever more than half a
+patch's pixels equal the median exactly, that median-of-deviations is
+itself exactly 0, and `prepare_working` treats a zero scale as a degenerate
+patch, returning an all-zero array unconditionally — regardless of how much
+real signal the *other* half of the frame carries. A synthetic render's
+background is *exactly* 0.0 everywhere outside the disk/rings (no sensor
+noise, no texture — genuinely, bit-for-bit, zero variance), so any
+well-framed configuration with more sky than Saturn (the common case) hits
+this exactly. A real Voyager frame never does: sensor read noise means even
+"empty" sky has some pixel-to-pixel variance, so its MAD is essentially
+never exactly 0.
+
+**Mitigated, not fixed at the source:** `synth_translation_detect.add_noise_floor`
+adds `NOISE_STD_DN = 1.0` of Gaussian noise to each rendered image before
+handing it to `register` — the smallest amount found to reliably break the
+degeneracy (`tests/test_synth_translation_detect.py`'s
+`test_noise_floor_fixes_the_flat_background_degeneracy` reproduces the bug
+and confirms the fix flips it). This is explicitly *not* a calibrated
+sensor-noise model — just enough noise for `prepare_working`'s existing math
+to see a nonzero scale, nothing more. `register.py` itself is untouched, by
+this turn's own scope (`turns/29/brief.md`).
+
+**Consequence, checked against the actual run:** before this fix, essentially
+every generously-framed synthetic configuration failed trivially. After it,
+a 30-configuration spot check (before the full run) showed 53% `ok=True`
+with a **median recovery error under half a pixel** among those, and the
+remaining failures were genuine `"no shift matches"` (agreement below
+`REGISTER_MIN_AGREEMENT`) rather than the degenerate-background artifact —
+a real, informative result instead of a uniformly trivial one.
+
+**Closes when** — this is a real interaction between `register.py`'s
+existing code and an idealized synthetic image, not specific to this one
+experiment. Any future use of `register`'s correlator against a synthetic
+render (e.g. a Phase 2 matcher, per this session's strategic discussion)
+will hit the same thing and needs the same or a better mitigation.
+Fixing it at the source (e.g. a small epsilon floor on the MAD scale
+estimate, or a different robust-scale estimator) would be a `register.py`
+change affecting the real pipeline, not attempted here.
+
+
+## KI-41 — `select_shift`'s confidence gate lets through some large, confidently-wrong matches on low-texture frames
+
+**Category:** Limitation **Status:** Found in turn 29's full run; not fixed
+**Found:** turn 29 build, in the full 5,184-configuration `synth-translation-detect` run (not visible in the earlier 30-config smoke test)
+
+Across the full run, 65.2% of configurations came back `ok=True`, and among
+those the *typical* result is excellent (median error 0.27px, 76.9% under
+1px). But 276 of the 3,379 `ok=True` rows (8.2%) have recovery error over
+20px, up to 486px — `select_shift` reported a confident match
+(`agreement` as low as 0.16-0.53, still above whatever gate `ok` uses) that
+was simply the wrong peak.
+
+**Pattern, checked against the annotated images, not just the numbers:**
+these concentrate heavily at `distance_frac=2.0` (124/276) and
+`distance_frac=1.367` (98/276), and are spread across both zero and
+large offsets. Spot-checking the worst case
+(`d2.00_i-60_az000_r45_or50_oc00_e15.png`, error 486px, agreement 0.41)
+by eye: both predicted and true panes are almost entirely a shallow,
+nearly-textureless brightness gradient (a ring edge sliding across most of
+the frame at a large distance) with no sharp, unambiguous feature for phase
+correlation to lock onto — a different failure mode than KI-40's exact-zero
+background degeneracy. The genuine `ok=False` cases inspected the same way
+look correctly identified: little to no true overlap between predicted and
+true content (e.g. a bare limb sliver in one corner), and `select_shift`
+correctly refuses rather than guessing.
+
+**Not fixed:** turn 29's scope was validating the matcher against ground
+truth, not improving it. This is exactly the kind of finding that scoping
+was meant to surface before spending effort elsewhere.
+
+**Closes when** — a future turn tightens the confidence gate (e.g. a
+higher `agreement` threshold, or a secondary check using the geometry
+`register` is also handed) or adds a texture/entropy pre-check that
+declines to trust a match in a near-flat region regardless of `agreement`.
+Until then, any consumer of `select_shift`'s `ok=True` output on a
+low-texture frame (large `distance_frac`, ring-edge-dominated framing)
+should not treat `ok=True` alone as sufficient confidence.

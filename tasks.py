@@ -436,6 +436,41 @@ def synth_sweep(c, out=None, pane_px=None):
     sweep.run(out_dir, pane_px=int(pane_px) if pane_px is not None else None)
 
 
+@task(name="synth-translation-detect")
+def synth_translation_detect(c, out=None, pane_px=None):
+    """Validate register.select_shift's translation recovery against known
+    ground truth, across turn 27's whole 5,184-configuration grid (turn 29).
+
+    No real frame, no database. Writes
+    output/synth_translation_detect/{images,results.csv,summary.txt}.
+    """
+    from pathlib import Path
+
+    from voyager_flyby import config
+    from voyager_flyby import synth_translation_detect as detect
+
+    out_dir = Path(out) if out else config.REPO_ROOT / "output/synth_translation_detect"
+    detect.run(out_dir, pane_px=int(pane_px) if pane_px is not None else None)
+
+
+@task(name="synth-translation-detect-reroll")
+def synth_translation_detect_reroll(c, out=None, pane_px=None):
+    """Re-render synth-translation-detect's annotated images from an
+    existing run's results.csv, without re-running detection (turn 29
+    follow-up): left pane is the original render, right pane is the true
+    frame corrected by the *detected* shift, so a correct detection makes
+    the two panes line up and any visible offset is the residual error.
+    Writes output/synth_translation_detect/images_corrected/.
+    """
+    from pathlib import Path
+
+    from voyager_flyby import config
+    from voyager_flyby import synth_translation_detect as detect
+
+    out_dir = Path(out) if out else config.REPO_ROOT / "output/synth_translation_detect"
+    detect.reroll_corrected(out_dir, pane_px=int(pane_px) if pane_px is not None else None)
+
+
 @task
 def lint(c, fix=False):
     """Check formatting and lint (ruff). --fix applies safe fixes and formats.

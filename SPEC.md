@@ -1344,6 +1344,30 @@ on-image caption both encoding all seven parameter values, plus
 `output/synthetic_configurations/manifest.csv` (one row per image) for
 filtering without parsing filenames.
 
+A fifth tool, `inv synth-translation-detect` (turn 29,
+`voyager_flyby.synth_translation_detect`), is the first real test of this
+session's strategic direction: for every one of turn 27's 5,184
+configurations, render a *predicted* image, draw a known random pixel
+translation, render a *true* image at the shifted center, and run
+`register.select_shift` — completely unmodified, no `anchor` — to recover
+the translation without being told what it was. Synthetic-vs-synthetic
+only, by design (no real frame, no image realism) — it validates the
+matching machinery itself across the whole geometric diversity already
+characterized, before spending effort on real-image mess. Building it
+surfaced a real interaction, not anticipated going in: `register`'s robust
+scale estimate is exactly 0 whenever a patch is more than half flat
+background, which a synthetic render's perfectly noiseless sky triggers and
+a real frame's sensor noise never does — see `KI-40`. Mitigated with a
+small noise floor (`synth_translation_detect.add_noise_floor`,
+`NOISE_STD_DN = 1.0`) applied only to this experiment's inputs, not to
+`register.py` itself. Output: one annotated PNG per configuration
+(predicted | true, captioned with the true/detected/error numbers) in
+`output/synth_translation_detect/images/`, one row per configuration in
+`output/synth_translation_detect/results.csv` (every one of the seven pose
+parameters alongside the injected/detected/error values and `register`'s
+own `agreement`/`ok`/`reason`/`rank`), and an aggregate
+`output/synth_translation_detect/summary.txt`.
+
 The current frame list is **9,168 sources** which, with the dwell section's 450
 held frames spliced in, becomes **9,618 output frames — 5:20 at 30 fps**. (It
 was 9,186 / 9,636 until turn 15 excluded the 18 `KI-30` frames, all of which
@@ -1727,6 +1751,9 @@ Each task declares and runs its dependencies.
   (turn 25).
 - `inv synth-sweep [--pane-px N] [--out DIR]` — 5,184-image synthetic
   camera/sun pose sweep, detached from the mission entirely (turn 27).
+- `inv synth-translation-detect [--pane-px N] [--out DIR]` — validates
+  `register`'s translation recovery against known synthetic ground truth
+  across the same 5,184-configuration grid (turn 29).
 - `inv notebook-ingest`, `inv notebook-qc`, `inv notebook-opus`,
   `inv notebook-horizons`, `inv notebook-normalize`, `inv notebook-cog`,
   `inv notebook-spice`

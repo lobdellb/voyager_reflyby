@@ -516,3 +516,15 @@ SYNTH_SWEEP_SLIVER_PX = 10.0
 # photometric constant here (KI-39) -- not fit to any real ring
 # translucency measurement.
 SYNTH_RING_BACKLIT_FRACTION = 0.2
+
+# --------------------------------------------------------------------------
+# Synthetic translation-recovery validation (turn 29) -- no pipeline
+# --------------------------------------------------------------------------
+
+# Injected translation range, px, uniform and independent per axis --
+# "significant" relative to SYNTH_PANE_PX (640): about 31% of the frame per
+# axis, without guaranteeing every case pushes Saturn fully off-canvas.
+SYNTH_TRANSLATION_MAX_PX = 200.0
+
+# Fixed seed so a re-run reproduces the same injected translations exactly.
+SYNTH_TRANSLATION_SEED = 20260923
