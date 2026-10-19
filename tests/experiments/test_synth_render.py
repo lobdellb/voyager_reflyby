@@ -13,7 +13,7 @@ import pytest
 from PIL import Image
 
 from voyager_flyby import export, spice_geom
-from voyager_flyby import synth_render as sr
+from voyager_flyby.experiments import synth_render as sr
 
 
 def _consistent_scale(distance_km: float, target_eq_px: float) -> float:

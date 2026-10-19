@@ -383,6 +383,18 @@ def filter_compare(c, out=None, step_hours=None, pane_px=None, limit=None):
     )
 
 
+# --------------------------------------------------------------------------
+# Experiments -- the analysis-by-synthesis direction (turns 25-29): a
+# synthetic Saturn renderer, a parameter sweep over it, and a validation of
+# register's translation recovery against it. Parked as of turn 29's build
+# ("I don't think we're going to go down this road") -- not part of the
+# pipeline (nothing here writes to the DB or feeds export/register/
+# normalize), not under active development, but still runnable as-is. Code
+# lives in voyager_flyby.experiments; see SPEC.md/KNOWN_ISSUES.md for what
+# was found before this was set aside.
+# --------------------------------------------------------------------------
+
+
 @task(name="synth-compare")
 def synth_compare(c, out=None, pane_px=None, limit=None, step=None):
     """Real frame | synthetic SPICE-only render, side by side (turn 25).
@@ -404,7 +416,8 @@ def synth_compare(c, out=None, pane_px=None, limit=None, step=None):
     """
     from pathlib import Path
 
-    from voyager_flyby import config, synth_render
+    from voyager_flyby import config
+    from voyager_flyby.experiments import synth_render
 
     _run_stage("spice")
     _run_stage("normalize")
@@ -430,7 +443,7 @@ def synth_sweep(c, out=None, pane_px=None):
     from pathlib import Path
 
     from voyager_flyby import config
-    from voyager_flyby import synth_sweep as sweep
+    from voyager_flyby.experiments import synth_sweep as sweep
 
     out_dir = Path(out) if out else config.REPO_ROOT / "output/synthetic_configurations"
     sweep.run(out_dir, pane_px=int(pane_px) if pane_px is not None else None)
@@ -447,7 +460,7 @@ def synth_translation_detect(c, out=None, pane_px=None):
     from pathlib import Path
 
     from voyager_flyby import config
-    from voyager_flyby import synth_translation_detect as detect
+    from voyager_flyby.experiments import synth_translation_detect as detect
 
     out_dir = Path(out) if out else config.REPO_ROOT / "output/synth_translation_detect"
     detect.run(out_dir, pane_px=int(pane_px) if pane_px is not None else None)
@@ -465,7 +478,7 @@ def synth_translation_detect_reroll(c, out=None, pane_px=None):
     from pathlib import Path
 
     from voyager_flyby import config
-    from voyager_flyby import synth_translation_detect as detect
+    from voyager_flyby.experiments import synth_translation_detect as detect
 
     out_dir = Path(out) if out else config.REPO_ROOT / "output/synth_translation_detect"
     detect.reroll_corrected(out_dir, pane_px=int(pane_px) if pane_px is not None else None)

@@ -1271,9 +1271,19 @@ frame's `histogram_norm` percentiles, the same as every other render in this
 project, which can mask some of the absolute brightness difference it exists
 to reveal.
 
+**The analysis-by-synthesis direction (the next three tools below) is parked
+as of turn 29's build** — the user's call, made after turn 29 validated
+`register`'s matching core against synthetic ground truth and found the
+result unconvincing as a path forward (`KI-40`/`KI-41`). The code
+(`voyager_flyby.experiments`) is unchanged and each `inv` command below still
+runs exactly as described; none of it was ever wired into the pipeline
+(nothing here writes to the DB or feeds `export`/`register`/`normalize`), so
+nothing elsewhere depends on it continuing to exist. Not under active
+development; kept for reference and in case it's revisited.
+
 A third, separate diagnostic tool exists for the analysis-by-synthesis
 direction itself: `inv synth-compare` (turn 25, ray-traced turn 26,
-`voyager_flyby.synth_render`, also not part of `export`, also not a
+`voyager_flyby.experiments.synth_render`, also not part of `export`, also not a
 pipeline stage) renders a synthetic Saturn from nothing but
 `spice_geometry`'s raw, uncorrected columns, side by side with the real
 frame at the same raw SPICE placement (`saturn_row`/`saturn_col`, zoom 1, no
@@ -1316,7 +1326,7 @@ what it still deliberately does not model (real ring photometry, fine ring
 structure beyond the division, latitude/cloud-band texture, tuned
 photometry) and why.
 
-A fourth tool, `inv synth-sweep` (turn 27, `voyager_flyby.synth_sweep`),
+A fourth tool, `inv synth-sweep` (turn 27, `voyager_flyby.experiments.synth_sweep`),
 detaches the same renderer from the mission entirely: given seven
 camera/sun pose parameters (distance, inclination, azimuth, roll, pointing
 offset row/col, sun elevation), each swept over its own hand-chosen values
@@ -1345,7 +1355,7 @@ on-image caption both encoding all seven parameter values, plus
 filtering without parsing filenames.
 
 A fifth tool, `inv synth-translation-detect` (turn 29,
-`voyager_flyby.synth_translation_detect`), is the first real test of this
+`voyager_flyby.experiments.synth_translation_detect`), is the first real test of this
 session's strategic direction: for every one of turn 27's 5,184
 configurations, render a *predicted* image, draw a known random pixel
 translation, render a *true* image at the shifted center, and run
@@ -1746,14 +1756,20 @@ Each task declares and runs its dependencies.
   classes for a hand sort.
 - `inv filter-compare [--step-hours H] [--pane-px N] [--limit N] [--out DIR]`
   — six-pane, time-aligned video comparing filter brightness (turn 24).
-- `inv synth-compare [--pane-px N] [--limit N] [--step N] [--out DIR]` —
-  real frame vs. a synthetic SPICE-only render, side by side, whole mission
-  (turn 25).
-- `inv synth-sweep [--pane-px N] [--out DIR]` — 5,184-image synthetic
-  camera/sun pose sweep, detached from the mission entirely (turn 27).
-- `inv synth-translation-detect [--pane-px N] [--out DIR]` — validates
-  `register`'s translation recovery against known synthetic ground truth
-  across the same 5,184-configuration grid (turn 29).
+- Analysis-by-synthesis direction — **parked as of turn 29** (see above),
+  code in `voyager_flyby.experiments`, still runnable:
+  - `inv synth-compare [--pane-px N] [--limit N] [--step N] [--out DIR]` —
+    real frame vs. a synthetic SPICE-only render, side by side, whole
+    mission (turn 25).
+  - `inv synth-sweep [--pane-px N] [--out DIR]` — 5,184-image synthetic
+    camera/sun pose sweep, detached from the mission entirely (turn 27).
+  - `inv synth-translation-detect [--pane-px N] [--out DIR]` — validates
+    `register`'s translation recovery against known synthetic ground truth
+    across the same 5,184-configuration grid (turn 29).
+  - `inv synth-translation-detect-reroll [--pane-px N] [--out DIR]` —
+    re-renders `synth-translation-detect`'s images with the *true* pane
+    corrected by the detected shift instead, so a good detection lines the
+    two panes back up (turn 29 follow-up).
 - `inv notebook-ingest`, `inv notebook-qc`, `inv notebook-opus`,
   `inv notebook-horizons`, `inv notebook-normalize`, `inv notebook-cog`,
   `inv notebook-spice`

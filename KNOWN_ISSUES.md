@@ -57,9 +57,9 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-36 | Rotation zeroed during untrusted pointing (turn 7) read as a visible tilt snap/wobble; now carries the last trusted value forward instead | Compromise | Fixed in turn 23 for KI-16 clusters; degraded window improved, not closed |
 | KI-37 | The filter-comparison video (`inv filter-compare`) reuses per-image `histogram_norm` normalization, which can mask the absolute brightness differences it exists to show | Compromise | Open, by design (turn 24) |
 | KI-38 | CLEAR frames from 1980-08-23..11-08 (approach) are genuinely overexposed at source — ~4x the passband width of a color filter, shot at longer exposure, not shorter; median disk DN sits at the frame's own 99th percentile | Limitation | Open — measured, not fixed |
-| KI-39 | The synthetic Saturn renderer (`inv synth-compare`) has no fine ring structure beyond the Cassini division, no cloud-band texture, and uses untuned photometry — stated simplifications, not oversights | Compromise | Partially fixed in turns 26/28 (ray-traced shading, both shadow directions, Cassini gap, ring illumination-angle scaling, lit/dark ring face); rest open by design |
-| KI-40 | `register.prepare_working`'s robust scale estimate is exactly 0 (reporting "no usable pixels") on a synthetic render whose background is >50% exactly-flat black — real frames never trigger this, since sensor noise means "empty" sky always has some variance | Limitation | Found and mitigated in turn 29 (`add_noise_floor`, outside `register.py`); `register.py` itself unchanged |
-| KI-41 | `register.select_shift`'s `ok`/`agreement` gate isn't a reliable confidence signal on low-texture synthetic frames: 8.2% of `ok=True` results in the full turn 29 run have >20px recovery error, some as bad as 486px, concentrated at large `distance_frac` and large offsets where the frame is mostly flat ring edge/limb with little texture | Limitation | Found in turn 29's full 5,184-configuration run; not fixed |
+| KI-39 | The synthetic Saturn renderer (`inv synth-compare`) has no fine ring structure beyond the Cassini division, no cloud-band texture, and uses untuned photometry — stated simplifications, not oversights | Compromise | Partially fixed in turns 26/28 (ray-traced shading, both shadow directions, Cassini gap, ring illumination-angle scaling, lit/dark ring face); rest open by design. The whole analysis-by-synthesis direction is parked as of turn 29 (not under active development; code still runs, now at `voyager_flyby.experiments`) |
+| KI-40 | `register.prepare_working`'s robust scale estimate is exactly 0 (reporting "no usable pixels") on a synthetic render whose background is >50% exactly-flat black — real frames never trigger this, since sensor noise means "empty" sky always has some variance | Limitation | Found and mitigated in turn 29 (`add_noise_floor`, outside `register.py`); `register.py` itself unchanged. Direction parked as of turn 29, not pursued further |
+| KI-41 | `register.select_shift`'s `ok`/`agreement` gate isn't a reliable confidence signal on low-texture synthetic frames: 8.2% of `ok=True` results in the full turn 29 run have >20px recovery error, some as bad as 486px, concentrated at large `distance_frac` and large offsets where the frame is mostly flat ring edge/limb with little texture | Limitation | Found in turn 29's full 5,184-configuration run; not fixed. Direction parked as of turn 29, not pursued further |
 
 ---
 
@@ -2215,7 +2215,7 @@ compression rather than assuming linearity end to end.
 **Category:** Compromise **Status:** Partially fixed in turns 26/28; rest open by design
 **Found:** turn 25 build; revisited turns 26, 28
 
-`inv synth-compare` (`voyager_flyby.synth_render`) renders a synthetic
+`inv synth-compare` (`voyager_flyby.experiments.synth_render`) renders a synthetic
 Saturn from `spice_geometry`'s raw columns, side by side with the real
 frame, across the whole mission. It is Phase 1 of the analysis-by-synthesis
 direction (this session's earlier discussion; see `SPEC.md`'s *Not built*,
@@ -2344,7 +2344,7 @@ never exactly 0.
 **Mitigated, not fixed at the source:** `synth_translation_detect.add_noise_floor`
 adds `NOISE_STD_DN = 1.0` of Gaussian noise to each rendered image before
 handing it to `register` — the smallest amount found to reliably break the
-degeneracy (`tests/test_synth_translation_detect.py`'s
+degeneracy (`tests/experiments/test_synth_translation_detect.py`'s
 `test_noise_floor_fixes_the_flat_background_degeneracy` reproduces the bug
 and confirms the fix flips it). This is explicitly *not* a calibrated
 sensor-noise model — just enough noise for `prepare_working`'s existing math

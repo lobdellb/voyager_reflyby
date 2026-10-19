@@ -33,7 +33,8 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 
-from voyager_flyby import config, register, synth_render, synth_sweep
+from voyager_flyby import config, register
+from voyager_flyby.experiments import synth_render, synth_sweep
 
 ERROR_LINE_PX = 16
 ERROR_COLOR = (255, 80, 80)

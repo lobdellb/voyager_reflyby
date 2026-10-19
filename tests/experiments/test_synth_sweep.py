@@ -10,8 +10,9 @@ plan's derivation on its own.
 import numpy as np
 import pytest
 
-from voyager_flyby import config, spice_geom, synth_render
-from voyager_flyby import synth_sweep as sweep
+from voyager_flyby import config, spice_geom
+from voyager_flyby.experiments import synth_render
+from voyager_flyby.experiments import synth_sweep as sweep
 
 
 def _ring_opening_from_pole(pole: np.ndarray) -> float:

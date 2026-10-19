@@ -30,7 +30,8 @@ from pathlib import Path
 import numpy as np
 from PIL import ImageDraw
 
-from voyager_flyby import config, spice_geom, synth_render
+from voyager_flyby import config, spice_geom
+from voyager_flyby.experiments import synth_render
 
 # Fixed order; used consistently for the grid, filenames, captions, and the
 # manifest's columns.

@@ -8,8 +8,9 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from voyager_flyby import register, synth_render, synth_sweep
-from voyager_flyby import synth_translation_detect as detect
+from voyager_flyby import register
+from voyager_flyby.experiments import synth_render, synth_sweep
+from voyager_flyby.experiments import synth_translation_detect as detect
 
 
 def _well_framed_row(pane_px: int = 640) -> dict:
