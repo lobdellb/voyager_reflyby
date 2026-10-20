@@ -60,6 +60,7 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-39 | The synthetic Saturn renderer (`inv synth-compare`) has no fine ring structure beyond the Cassini division, no cloud-band texture, and uses untuned photometry — stated simplifications, not oversights | Compromise | Partially fixed in turns 26/28 (ray-traced shading, both shadow directions, Cassini gap, ring illumination-angle scaling, lit/dark ring face); rest open by design. The whole analysis-by-synthesis direction is parked as of turn 29 (not under active development; code still runs, now at `voyager_flyby.experiments`) |
 | KI-40 | `register.prepare_working`'s robust scale estimate is exactly 0 (reporting "no usable pixels") on a synthetic render whose background is >50% exactly-flat black — real frames never trigger this, since sensor noise means "empty" sky always has some variance | Limitation | Found and mitigated in turn 29 (`add_noise_floor`, outside `register.py`); `register.py` itself unchanged. Direction parked as of turn 29, not pursued further |
 | KI-41 | `register.select_shift`'s `ok`/`agreement` gate isn't a reliable confidence signal on low-texture synthetic frames: 8.2% of `ok=True` results in the full turn 29 run have >20px recovery error, some as bad as 486px, concentrated at large `distance_frac` and large offsets where the frame is mostly flat ring edge/limb with little texture | Limitation | Found in turn 29's full 5,184-configuration run; not fixed. Direction parked as of turn 29, not pursued further |
+| KI-42 | `register_jump`'s correlator/anchor `attribution` is a heuristic ratio split, not an exact decomposition of the drag recurrence, and does not separately account for the offset clamp | Compromise | Open (by design, turn 30) |
 
 ---
 
@@ -2406,3 +2407,46 @@ declines to trust a match in a near-flat region regardless of `agreement`.
 Until then, any consumer of `select_shift`'s `ok=True` output on a
 low-texture frame (large `distance_frac`, ring-edge-dominated framing)
 should not treat `ok=True` alone as sufficient confidence.
+
+
+---
+
+## KI-42 — `register_jump`'s correlator/anchor attribution is a heuristic, not an exact decomposition
+
+**Category:** Compromise **Status:** Open (by design, turn 30)
+**Found:** turn 30 build **Where:** `src/voyager_flyby/stages/register_jump.py`
+
+Turn 20 (`turns/20/brief.md` §4.1) derived the drag's exact recurrence,
+`e(t) = (1 - alpha) * (e(t-1) - shift(t) - Δtarget(t))`, and noted the rise
+in `e` has two separable causes. `register_jump` classifies `attribution`
+by the **relative share** of `shift_px` vs `dtarget_px`
+(`shift_px / (shift_px + dtarget_px)` against
+`REGISTER_JUMP_CORRELATOR_RATIO`/`_ANCHOR_RATIO`, 2/3 and 1/3) rather than
+solving the recurrence exactly for each frame's true pre-drag contribution.
+Chosen deliberately — turn 20 found a *fixed, absolute* px threshold does
+not generalise across the 100–1,000+ canvas px range these events span, and
+a relative ratio was the fix — but a ratio of the two raw magnitudes is
+still an approximation to the recurrence's actual algebra, not a solution
+of it.
+
+**Also not accounted for separately: the offset clamp (`KI-32`/`KI-35`).**
+`e`/`delta_e` are computed from `register`'s **stored, already-clamped**
+`canvas_drow`/`canvas_dcol` — correct as a measurement of what the film
+actually shows, but when the clamp fires (only at offsets exceeding
+`REGISTER_MAX_OFFSET_PX` = 1,000 canvas px, rare in the post-`KI-35`
+archive) the clamp's own contribution to `delta_e` is folded into whichever
+of `shift_px`/`dtarget_px` the frame happens to classify under, not labelled
+separately.
+
+**Consequence.** `attribution` is a reasonable first cut for sorting
+`worst_10pct`/`next_10pct` by eye (turn 30's whole point), not a certified
+decomposition. A frame labelled `anchor` when the clamp actually did most of
+the work would not be visibly wrong to a reviewer — the clamp only ever
+*reduces* an already-large offset, so it cannot manufacture a jump that
+was not there, only mask which stored term explains one that was — but the
+label's reasoning should not be trusted past "which raw number was bigger."
+
+**Closes when** a later turn either re-derives attribution from the
+pre-clamp vector (recoverable, since the clamp is a simple radial scaling,
+but not currently stored) or decides the heuristic is good enough and this
+entry is marked accepted rather than open.

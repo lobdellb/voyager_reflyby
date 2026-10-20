@@ -419,6 +419,28 @@ REGISTER_WHITENING_GAMMA = 0.25
 # re-run over the new frame list.
 
 # --------------------------------------------------------------------------
+# Registration jump ranking (turn 30) -- `register_jump` stage + `jump_triage`
+# --------------------------------------------------------------------------
+
+# `attribution`'s correlator/anchor split (turn 20 brief.md §4.1): a *relative*
+# ratio of shift_px to (shift_px + dtarget_px), not an absolute px threshold --
+# turn 20 found a fixed cutoff does not generalise across the 100-1,000px range
+# these events span. 'correlator' above the high ratio, 'anchor' below the low
+# one, 'both' between.
+REGISTER_JUMP_CORRELATOR_RATIO = 2.0 / 3.0
+REGISTER_JUMP_ANCHOR_RATIO = 1.0 / 3.0
+
+# `jump_triage`'s three review bands, as a fraction of all frames with a
+# non-null delta_e, ranked descending: the worst decile, the next decile, and
+# the best half -- a sanity-check sample (does the worst decile actually look
+# like real jumps? does the best half actually look stable?), not an
+# exhaustive review. The middle band (WORST+NEXT .. 1-BEST) is deliberately
+# left unrendered.
+REGISTER_JUMP_WORST_FRAC = 0.10
+REGISTER_JUMP_NEXT_FRAC = 0.10
+REGISTER_JUMP_BEST_FRAC = 0.50
+
+# --------------------------------------------------------------------------
 # Filter comparison (turn 24) -- diagnostic only, no pipeline stage, no table
 # --------------------------------------------------------------------------
 

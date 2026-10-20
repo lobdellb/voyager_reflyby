@@ -76,6 +76,16 @@ def register(c):
     _run_stage("register")
 
 
+@task(name="register-jump")
+def register_jump(c):
+    """Run the register-jump stage (persists e/delta_e/attribution per frame).
+
+    Pure arithmetic over register/saturn_centered_scaled/image_cog -- no image
+    loads, seconds for the whole archive. Feeds `inv register-jump-triage`.
+    """
+    _run_stage("register_jump")
+
+
 @task(name="run-all")
 def run_all(c):
     """Run every stage in dependency order (ingest through register).
@@ -111,6 +121,7 @@ DERIVED = {
     "spice": "spice_geometry",
     "saturn_centered_scaled": "saturn_centered_scaled",
     "register": "register",
+    "register_jump": "register_jump",
 }
 
 
@@ -225,6 +236,34 @@ def bad_image_triage(c, out=None):
     print(f"\n[triage] {total} frames -> {out_dir}")
     for cls, n in sorted(counts.items(), key=lambda kv: -kv[1]):
         print(f"  {cls:<12} {n:>4}   {triage.CLASS_NOTES[cls]}")
+
+
+@task(name="register-jump-triage")
+def register_jump_triage(c, out=None):
+    """Render worst-10% / next-10% / best-50% registration-jump pairs for review.
+
+    Prior frame in red, the jump-side current frame in green, summed into one
+    composite -- aligned content reads yellow, misaligned content separates
+    into red/green fringing. Writes
+    output/register_jump_triage/{band}/{product_id}.png plus an index.csv.
+    Browse the three directories to find where a real jump starts looking
+    like a jump (`KI-32`) -- that's the whole point of the percentile split
+    rather than a fixed px cutoff.
+
+    Depends on `register_jump` (and, transitively, everything it depends on).
+    Writes nothing back to the database.
+    """
+    from pathlib import Path
+
+    from voyager_flyby import config, jump_triage
+
+    _run_stage("register_jump")
+    out_dir = Path(out) if out else config.REPO_ROOT / "output/register_jump_triage"
+    counts = jump_triage.run(_connect(), out_dir)
+    total = sum(counts.values())
+    print(f"\n[jump_triage] {total} frames -> {out_dir}")
+    for band, n in sorted(counts.items()):
+        print(f"  {band:<12} {n:>4}")
 
 
 @task(name="dwell-options")

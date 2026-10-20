@@ -1,0 +1,156 @@
+"""Tests for `jump_triage.py`: banding and the red/green overlay render."""
+
+import pickle
+import sqlite3
+
+import numpy as np
+
+from voyager_flyby import config, jump_triage
+from voyager_flyby.stages.ingest import pickle_path
+from voyager_flyby.stages.register import SCHEMA as REGISTER_SCHEMA
+from voyager_flyby.stages.register_jump import SCHEMA as REGISTER_JUMP_SCHEMA
+
+# --------------------------------------------------------------------------
+# band_for_rank(): pure, no DB
+# --------------------------------------------------------------------------
+
+
+def test_band_for_rank_matches_configured_fractions():
+    n = 1000
+    worst_n = round(n * config.REGISTER_JUMP_WORST_FRAC)
+    next_n = round(n * config.REGISTER_JUMP_NEXT_FRAC)
+    best_n = round(n * config.REGISTER_JUMP_BEST_FRAC)
+
+    bands = [jump_triage.band_for_rank(i, n) for i in range(n)]
+    assert bands.count("worst_10pct") == worst_n
+    assert bands.count("next_10pct") == next_n
+    assert bands.count("best_50pct") == best_n
+    assert bands.count(None) == n - worst_n - next_n - best_n
+
+    # Worst first, then next, then the unrendered middle, then best -- no
+    # frame appears in more than one band, no gap is skipped.
+    assert bands[0] == "worst_10pct"
+    assert bands[worst_n] == "next_10pct"
+    assert bands[-1] == "best_50pct"
+
+
+def test_band_for_rank_boundaries_are_exact(monkeypatch):
+    monkeypatch.setattr(config, "REGISTER_JUMP_WORST_FRAC", 0.25)
+    monkeypatch.setattr(config, "REGISTER_JUMP_NEXT_FRAC", 0.25)
+    monkeypatch.setattr(config, "REGISTER_JUMP_BEST_FRAC", 0.25)
+    n = 4
+    assert [jump_triage.band_for_rank(i, n) for i in range(n)] == [
+        "worst_10pct",
+        "next_10pct",
+        None,
+        "best_50pct",
+    ]
+
+
+# --------------------------------------------------------------------------
+# candidates(): the register_jump/register join, banded
+# --------------------------------------------------------------------------
+
+
+def test_candidates_joins_register_and_bands_by_rank(monkeypatch):
+    monkeypatch.setattr(config, "REGISTER_JUMP_WORST_FRAC", 0.25)
+    monkeypatch.setattr(config, "REGISTER_JUMP_NEXT_FRAC", 0.25)
+    monkeypatch.setattr(config, "REGISTER_JUMP_BEST_FRAC", 0.25)
+
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.executescript(REGISTER_SCHEMA)
+    conn.executescript(REGISTER_JUMP_SCHEMA)
+    for i, delta_e in enumerate([400.0, 300.0, 200.0, 100.0]):  # descending
+        pid = f"P{i}"
+        conn.execute(
+            "INSERT INTO register (product_id, status, agreement, candidate_rank) "
+            "VALUES (?, 'chained', 0.9, 0)",
+            (pid,),
+        )
+        conn.execute(
+            "INSERT INTO register_jump (product_id, e, delta_e, shift_px, dtarget_px, attribution) "
+            "VALUES (?, ?, ?, 10.0, 10.0, 'both')",
+            (pid, delta_e, delta_e),
+        )
+    conn.commit()
+
+    cands = jump_triage.candidates(conn)
+    assert [(c["product_id"], c["band"]) for c in cands] == [
+        ("P0", "worst_10pct"),
+        ("P1", "next_10pct"),
+        ("P3", "best_50pct"),
+    ]
+    # the join actually reached register's columns, not just register_jump's
+    assert cands[0]["agreement"] == 0.9
+
+
+def test_candidates_excludes_chain_seeds():
+    """A row with delta_e IS NULL (a chain seed) is never a candidate."""
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.executescript(REGISTER_SCHEMA)
+    conn.executescript(REGISTER_JUMP_SCHEMA)
+    conn.execute(
+        "INSERT INTO register (product_id, status, agreement, candidate_rank) "
+        "VALUES ('SEED', 'seeded', NULL, NULL)"
+    )
+    conn.execute(
+        "INSERT INTO register_jump (product_id, e, delta_e, shift_px, dtarget_px, attribution) "
+        "VALUES ('SEED', 0.0, NULL, NULL, NULL, 'n/a')"
+    )
+    conn.commit()
+    assert jump_triage.candidates(conn) == []
+
+
+# --------------------------------------------------------------------------
+# canvas_u8() / the red-green composite: pixel-level checks
+# --------------------------------------------------------------------------
+
+_ROW = {
+    "zoom": 1.0,
+    "rotation_deg": 0.0,
+    "center_row": 100.0,
+    "center_col": 100.0,
+    "p01": 0.0,
+    "p99": 255.0,
+}
+
+
+def test_canvas_u8_places_and_rescales_like_export():
+    image = np.full((200, 200), 50.0, dtype=np.float32)
+    out = jump_triage.canvas_u8(image, _ROW)
+    half = config.EXPORT_CANVAS_SIZE // 2
+    assert out.shape == (config.EXPORT_CANVAS_SIZE, config.EXPORT_CANVAS_SIZE)
+    assert out.dtype == np.uint8
+    assert out[half, half] == 50  # 50/255*255, exact
+    assert out[0, 0] == 0  # far outside the small source frame: fill (p01)
+
+
+def test_composite_puts_prior_in_red_and_current_in_green():
+    prior = np.full((200, 200), 50.0, dtype=np.float32)
+    current = np.full((200, 200), 220.0, dtype=np.float32)
+    r = jump_triage.canvas_u8(prior, _ROW)
+    g = jump_triage.canvas_u8(current, _ROW)
+    composite = np.stack([r, g, np.zeros_like(r)], axis=-1)
+    half = config.EXPORT_CANVAS_SIZE // 2
+    assert tuple(composite[half, half]) == (50, 220, 0)
+    assert tuple(composite[0, 0]) == (0, 0, 0)
+
+
+def test_render_pair_end_to_end(tmp_path):
+    images_dir = tmp_path / "images"
+    images_dir.mkdir()
+    with open(pickle_path(images_dir, "PRIOR"), "wb") as f:
+        pickle.dump(np.full((200, 200), 50.0, dtype=np.float32), f, protocol=5)
+    with open(pickle_path(images_dir, "CURRENT"), "wb") as f:
+        pickle.dump(np.full((200, 200), 220.0, dtype=np.float32), f, protocol=5)
+
+    prior_row = {"product_id": "PRIOR", **_ROW}
+    current_row = {"product_id": "CURRENT", **_ROW}
+
+    img = jump_triage.render_pair(prior_row, current_row, images_dir, ["a caption line"])
+    assert img.mode == "RGB"
+    assert img.size == (config.EXPORT_CANVAS_SIZE, config.EXPORT_CANVAS_SIZE)
+    half = config.EXPORT_CANVAS_SIZE // 2
+    assert img.getpixel((half, half)) == (50, 220, 0)

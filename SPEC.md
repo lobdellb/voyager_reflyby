@@ -1131,6 +1131,72 @@ order.
 The maths lives in `voyager_flyby.register` (numpy and PIL only — no DB and no
 SPICE, so it unit-tests without fixtures).
 
+The CoG drag target — `(cog - centre) * zoom`, the point the drag pulls
+toward and the correlator's anchor — is `register.drag_target`, shared by
+this stage and `register_jump` below so there is exactly one implementation
+of it (turn 30; previously inline here only).
+
+
+### Registration-jump ranking (`register_jump`)
+
+**Depends on:** `register`
+**Populates:** `register_jump` (one row per frame `register` chained —
+`seeded` frames included, with every derived column `NULL`)
+
+A read-only, diagnostic-feeding measurement of how visible each frame's jump
+actually is — `register` itself is unchanged by this stage; nothing here
+writes back to it or to `export`. Built (turn 30) to narrow the ~8,800
+rendered frames down to a short list worth a human looking at, since
+`KI-32` is not expected to close through further correlator work — the
+decision made instead was a hand-correction tool, which this stage's output
+feeds.
+
+The statistic is `e(t)`: the rendered distance between a frame's final
+canvas position (`canvas_drow`, `canvas_dcol`) and its CoG drag target. It
+follows the drag's own recurrence,
+
+```
+e(t) = (1 - alpha) * ( e(t-1) - shift(t) - Δtarget(t) )
+```
+
+so **the rise in `e`** (`delta_e`), not `|shift|` alone, is what predicts a
+visible on-screen lurch — a shift that closes the gap to the anchor is
+invisible even if large; one that opens it is a jump even if small. The rise
+splits into two separable causes, both already stored elsewhere and simply
+differenced here: the correlator's own `shift_drow`/`shift_dcol`, and the
+anchor itself moving (`dtarget_px`, the frame-to-frame change in the CoG
+target). `attribution` classifies which dominates by their **relative**
+share of the rise — `shift_px / (shift_px + dtarget_px)` against
+`REGISTER_JUMP_CORRELATOR_RATIO`/`_ANCHOR_RATIO` (2/3, 1/3) — not an
+absolute px cutoff, since the ranked events span 100 to 1,000+ canvas px and
+no single absolute threshold separates the two causes across that whole
+range.
+
+| column | meaning |
+|---|---|
+| `e` | distance from the frame's canvas position to its CoG target; `NULL` with no CoG |
+| `delta_e` | `e(t) - e(t-1)` within the same chain; `NULL` at a chain seed, or when either frame has no CoG |
+| `shift_px` | `hypot(shift_drow, shift_dcol)`; `NULL` unless `register.status = 'chained'` |
+| `dtarget_px` | `hypot` of the CoG target's frame-to-frame movement; `NULL` alongside `delta_e` |
+| `attribution` | `correlator` \| `anchor` \| `both` \| `n/a` (chain seed, or no CoG) |
+
+No image loads — everything is arithmetic over already-stored tables, so a
+full run is a fraction of a second over the whole archive. That makes
+true resume-from-the-middle (the reason `register` itself checkpoints its
+chain state) unnecessary: this instead walks every frame from the top on
+every run and skips only the DB write for rows already recorded, which is
+enough for `inv mark-dirty register_jump` to force a specific row to be
+redone without forcing a full recompute of anything upstream.
+
+Walks the identical frame list and order `register` itself chained over
+(`RegisterStage().frames(conn)`, not a fresh query), so it can never rank a
+frame `export` would never actually render, or pair the wrong predecessor —
+the same drift `KI-33` already named as a risk for a second piece of code
+reconstructing the stage's own ordering.
+
+See `inv register-jump-triage` (§ Diagnostic notebooks → Bad-image triage)
+for the rendered output this feeds.
+
 
 ### Export & compilation
 
@@ -1619,6 +1685,41 @@ verdict**; thresholds are calibrated against a 180-frame control sample of
 frames.
 
 
+### Registration-jump triage
+
+**`inv register-jump-triage [--out DIR]`** renders a red/green overlay for
+every frame `register_jump` (§ Frame-to-frame registration) ranks, into
+`output/register_jump_triage/{band}/{product_id}.png` plus an `index.csv`.
+Built (turn 30) so the ~8,800 rendered frames can be narrowed to a short list
+worth a human looking at, rather than reviewed one by one.
+
+Each overlay is the **prior frame in the red channel and the current
+(jump-side) frame in green**, summed into one composite — both placed
+exactly as `export` would place them (`export.place_on_canvas`, the same
+corrected centre/zoom/rotation `export.select_frames` carries), not a raw
+source crop. Aligned content reads yellow; misaligned content separates into
+red/green fringing, visible at a glance without comparing two separate
+panels. Captioned with the frame number, `delta_e`, `attribution`,
+`shift_px` and `agreement`.
+
+Frames are ranked by `delta_e` descending and split into three bands **by
+count**, not by a fixed px cutoff:
+
+| band | fraction | directory |
+|---|---|---|
+| worst | `REGISTER_JUMP_WORST_FRAC` (10%) | `worst_10pct` |
+| next | `REGISTER_JUMP_NEXT_FRAC` (10%) | `next_10pct` |
+| best | `REGISTER_JUMP_BEST_FRAC` (50%) | `best_50pct` |
+
+The middle band (today, the 20th–50th percentile) is deliberately left
+unrendered. The three bands are a **sorting sanity check** — does the worst
+decile actually look like real jumps, does the best half actually look
+stable — not an exhaustive review; finding the real cutoff for a hand
+correction is the point of browsing them, not a number this tool decides.
+
+Untracked, not a stage, and it writes nothing back to the database.
+
+
 ### Dropout-band review
 
 **`inv band-review [--out DIR]`** measures every `is_used` frame for telemetry
@@ -1728,12 +1829,12 @@ record.
 Each task declares and runs its dependencies.
 
 - `inv ingest`, `inv qc`, `inv opus`, `inv horizons`, `inv normalize`, `inv cog`,
-  `inv spice`, `inv saturn-centered-scaled`, `inv register`
+  `inv spice`, `inv saturn-centered-scaled`, `inv register`, `inv register-jump`
 - `inv run-all` — run every stage in dependency order, `ingest` through
-  `register`.
+  `register-jump`.
 - `inv reset-derived [--yes]` — drop every table derived from QC's verdicts
   (`histogram_norm`, `image_cog`, `spice_geometry`, `saturn_centered_scaled`,
-  `register`) and
+  `register`, `register_jump`) and
   clear their `pipeline_state` rows, so the next `run-all` rebuilds them from
   nothing. Without `--yes` it prints what it would drop and exits. It leaves
   `ingest` alone (expensive, and independent of the labels) along with
@@ -1748,6 +1849,8 @@ Each task declares and runs its dependencies.
 - `inv status` — per-stage counts of done vs pending, plus the SPICE pointing
   coverage breakdown once `spice_geometry` exists.
 - `inv bad-image-triage [--out DIR]` — render the hand-flagged frames for review.
+- `inv register-jump-triage [--out DIR]` — render worst-10%/next-10%/best-50%
+  registration-jump pairs as red/green overlays (`KI-32`).
 - `inv dwell-options [--out DIR]` — render every dwell-flagged frame, selected or not.
 - `inv excluded [--out DIR]` — render every frame the hand review rejected.
 - `inv dwell-window-review [--out DIR]` — render the frames the dwell section cuts out.

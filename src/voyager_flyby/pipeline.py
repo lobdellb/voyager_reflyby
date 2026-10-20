@@ -34,6 +34,7 @@ def registry() -> dict[str, Stage]:
     from voyager_flyby.stages.opus import OpusStage
     from voyager_flyby.stages.qc import QcStage
     from voyager_flyby.stages.register import RegisterStage
+    from voyager_flyby.stages.register_jump import RegisterJumpStage
     from voyager_flyby.stages.saturn_centered_scaled import SaturnCenteredScaledStage
     from voyager_flyby.stages.spice import SpiceStage
 
@@ -47,6 +48,7 @@ def registry() -> dict[str, Stage]:
         SpiceStage(),
         SaturnCenteredScaledStage(),
         RegisterStage(),
+        RegisterJumpStage(),
     ]
     return {s.name: s for s in stages}
 

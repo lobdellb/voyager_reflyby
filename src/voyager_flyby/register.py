@@ -395,6 +395,31 @@ def measure_chain_step(
     return res._replace(drow=res.drow * per, dcol=res.dcol * per)
 
 
+def drag_target(
+    cog_row: float | None,
+    cog_col: float | None,
+    center_row: float,
+    center_col: float,
+    zoom: float,
+) -> np.ndarray | None:
+    """The CoG drag target, in canvas px relative to the frame's predicted centre.
+
+    `(cog - centre) * zoom` -- how far the brightness centre of gravity sits
+    from the frame's predicted centre, scaled to canvas pixels. Used both as
+    the drag's pull target and the correlator's anchor (`stages/register.py`),
+    and as `register_jump`'s measure of how far off-centre a frame ends up;
+    extracted here so both callers compute the identical quantity rather than
+    two copies of the same formula that can quietly drift apart (`KI-33`).
+
+    `None` when there is no CoG for this frame (`cog_row is None`) -- nothing
+    to drag toward, and nothing to measure against.
+    """
+    if cog_row is None:
+        return None
+    centre = np.array([center_row, center_col], dtype=float)
+    return (np.array([cog_row, cog_col], dtype=float) - centre) * zoom
+
+
 def drag_alpha(halflife_seconds: float, framerate: float) -> float:
     """Per-frame pull toward the centre-of-gravity, from a half-life in seconds.
 

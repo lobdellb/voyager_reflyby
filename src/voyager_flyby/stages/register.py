@@ -200,9 +200,9 @@ class RegisterStage(Stage):
             # correlator's anchor (KI-35) and by the drag itself -- previously
             # computed only for the drag, but the anchor needs the identical
             # quantity.
-            target = None
-            if row["cog_row"] is not None:
-                target = (np.array([row["cog_row"], row["cog_col"]], dtype=float) - centre) * zoom
+            target = register.drag_target(
+                row["cog_row"], row["cog_col"], row["center_row"], row["center_col"], zoom
+            )
 
             seed = state is None or chain_breaks(state["prev"], row) is not None
             if seed:
