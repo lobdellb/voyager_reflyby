@@ -79,123 +79,114 @@ As described:
 Nothing above needs changing to build this turn; it's existing, validated
 pieces this tool assembles live instead of to disk.
 
-## 3. Open questions
+## 3. Resolved direction, from 2026-10-19 conversation
 
-### A. Does this need a live backend, and what kind?
+### A. Backend: live local Python server
 
-The auto-register step needs real phase correlation (numpy/FFT) against
-pickled image arrays, plus DB reads/writes — not reasonably reimplemented in
-client-side JS without a second copy of `register.py`'s correlator (exactly
-the duplicated-logic risk `KI-33` already names once on this project, and
-`register_jump` was explicitly built this turn to avoid repeating). That
-implies a small local Python server the browser page talks to over HTTP —
-started by something like `inv annotate-jumps`, serving the two rendered
-panels and a JSON API for navigate/auto-register/save. Is a local dev server
-the right shape, and is adding a lightweight framework (e.g. Flask) okay, or
-should it stay dependency-free (stdlib `http.server`)? Nothing in this repo
-runs a live server today, so this is a genuinely new category of tooling,
-worth agreeing on deliberately rather than defaulting.
+A Python backend, so it can import `voyager_flyby.register`/`jump_triage`
+directly rather than duplicating them in JS (the `KI-33` risk). It serves a
+thin JSON+image API; the browser page is close to presentation-only (draw
+the two panels, draw/drag the ellipse, call the API). Single machine, so
+network latency doesn't matter — all compute (correlation, rendering, DB
+I/O) stays server-side. Framework choice (Flask vs. stdlib `http.server`)
+still open — see §4.
 
-### B. The chain-propagation problem — the biggest open question
+### B. Chain propagation: model (a), `register.py` unchanged
 
-`register`'s chain is sequential: frame N+1 was measured **relative to frame
-N's corrected position**. If a human fixes frame N by hand, every frame
-after it that `register` already chained was measured against N's *old,
-wrong* position — and will now look newly discontinuous against the fixed
-N, until either:
+Fixes are applied by hand, frame by frame, walking forward through a bad
+run. `register.py` itself is not touched this turn — this turn is entirely
+the annotation tool plus the override table it writes (§C).
 
-- **(a)** those frames get fixed too, by hand, one at a time, walking
-  forward through the bad stretch — plausible, since `KI-32`'s "closing-WA
-  ... sustained loss of lock" finding suggests bad frames already cluster in
-  runs rather than appearing as isolated singletons; or
-- **(b)** `register` itself is taught to treat a saved manual correction as
-  a **trusted restart point** — like its existing `chain_breaks` seeds, but
-  triggered by a human verdict instead of a dwell/centering boundary — and
-  re-run so everything downstream re-chains from it automatically.
+### C. Save target: new table, for now
 
-(a) is buildable entirely within this turn's scope, as described. (b) means
-this turn also changes `register.py` and most likely needs a follow-up
-"re-run register with overrides" step outside the annotation tool itself.
-Which is this turn building? (If (a): does the tool actively encourage
-walking forward through a contiguous run after fixing one frame, e.g. by
-auto-advancing, or is that left to the user's judgement?)
+Lands in a new `register_override` table in `voyager_cache.sqlite`
+(gitignored, like every other derived table), not a checked-in file. The
+user intends to eventually commit these by hand once a bad stretch is fully
+annotated (it will represent hours of manual work, not reproducible by
+re-running anything) — that implies a **future** turn builds an
+export/import round-trip to a checked-in file under `data/inputs/` (e.g.
+JSON keyed by `product_id`); noted here, not built now. Per `KI-17`, a saved
+row carries more than the final numbers — see the schema sketch in §4.
 
-### C. Where does a save actually land?
+### D. Adjustments: translation, rotation, and scale
 
-A new table (e.g. `register_override`) that `export`/a re-run `register`
-reads preferentially — mirroring the existing one-way dependency where
-`export` adds `register`'s correction on top of `saturn_centered_scaled`
-without `register` ever reading `export` — or a direct write into
-`register` itself? Per `KI-17`'s lesson (a verdict with no reason and no
-way to re-examine it costs turns later), a saved row probably wants more
-than the final `(drow, dcol)`: at minimum, whether it's manual-only or
-manual-then-auto-refined, and the `register_jump` metrics at the time it was
-flagged, so it stays legible why a frame's position is what it is.
+Translation, rotation, and scale (size) of the ellipse are all
+user-adjustable, not just position. This means `register_override` needs
+columns for a rotation delta and a scale factor in addition to
+`(drow, dcol)`, and raises a question not in the original brief — see §4
+("rotation/scale correction model").
 
-### D. What can the user actually adjust — position only?
+### E. Prior-frame reference: always the most current known position
 
-The description moves the ellipse, never resizes or rotates it.
-`register`'s own correction is a pure 2D translation
-(`canvas_drow`/`canvas_dcol`); `zoom`/`rotation_deg` come from
-`saturn_centered_scaled`'s schedule and are assumed already correct.
-Confirm: arrow keys **translate** the ellipse only, and size/rotation are
-fixed from the predicted geometry and never user-adjustable — even on a
-frame where they're visibly wrong (e.g. inside a `KI-36` degraded-pointing
-rotation episode)? If so, such a frame is out of this tool's reach as
-scoped, worth naming rather than discovering later.
+The left overlay's "prior frame" always uses the most up-to-date position —
+the saved override for frame N−1 if one exists, else `register`'s original
+chained value. This is what keeps the overlay meaningful while fixing a run
+in order (comparing against a stale N−1 would compound the very
+discontinuity being removed), and it's the same override-if-present-else-
+register preference order a future `export` would use — no change to
+`register.py` needed (consistent with §B/§C).
 
-### E. Whose "prior frame" position does the left overlay use?
+### F. Auto-register: correlates against the prior frame, constrained by the manual placement
 
-If frame N−1 was manually corrected a minute ago in the same session, does
-frame N's red channel use N−1's just-saved position, or the stale value
-`register` originally computed? It has to be the former for the overlay to
-mean anything once a run of bad frames is being fixed in order — otherwise
-fixing frames in sequence compounds the very discontinuity being removed
-rather than closing it. (Same question as B, from the rendering side rather
-than the chain side.)
+Auto-register's match target is the prior frame's content — ordinary
+frame-to-frame phase correlation, same as `register.py`'s normal step — not
+an independent anchor/CoG target, so there's nothing else to weight toward.
+It still needs a **center to bound the search window**, even though the
+match target is content rather than a point: the few-pixel radius is
+centered on the human's manual placement. Actual radius value and whether
+it reuses the multi-candidate shortlist or just takes the nearest peak to
+the seed — see §4.
 
-### F. Auto-register's search radius, and what it's centered on
+### G. Working group: adjustable percentile range, in-app
 
-"No more than a few pixels" — what's the actual number (presumably a new
-config constant, consistent with every other tunable in this pipeline), and
-is the search centered on the manual placement alone, or does it also
-weight toward the prior frame's position / SPICE's prediction the way the
-existing chain's CoG-proximity prior does? And does it reuse
-`REGISTER_WHITENING_GAMMA`/the existing candidate-shortlist machinery
-as-is, or is a human-seeded, radius-bounded search simple enough to want its
-own, simpler scoring (e.g. just the single correlation peak nearest the
-seed, skipping the shortlist entirely)?
+A control in the tool sets a lower and upper percentile bound over the same
+`delta_e` ranking as turn 30 (not a fixed px threshold or rank count), live
+-adjustable rather than fixed to turn 30's three canned bands. Default
+bounds on first load — see §4.
 
-### G. How is "the working group" actually defined?
+### H. Navigation: within the working group only
 
-Turn 30's three bands were **percentile**-based specifically to defer
-picking an arbitrary px cutoff until someone had looked at actual frames.
-Now that there's something to look at (`output/register_jump_triage/`),
-does this tool's group control use a live `delta_e` **percentile**
-(consistent with turn 30), a raw **px threshold**, or a plain **rank**
-("work through the worst N")? And is the group ever allowed to include the
-unranked middle band or `best_50pct`, or is the working set always confined
-to frames actually flagged as jumps?
+Resolved — back-and-forth navigation is scoped to the current group, not
+all 8,808 frames.
 
-### H. "Move back and forth through all the images" — all of what?
+### I. No "done" marker
 
-All frames in the currently selected group, with the group control only
-changing where you start / what's highlighted — or literally all 8,808
-rendered frames, with the group control narrower than full navigation?
-If the latter, panels are presumably rendered on demand as you navigate
-(8,808 × two full-canvas placements is a lot to precompute up front) rather
-than pre-rendered like turn 30's batch.
+Resolved — no per-frame completion flag. A later consuming step uses the
+override when present and falls back to `register`'s default otherwise
+(§E/§C).
 
-### I. Does the tool need a notion of "done"?
+### J. Stack: Python backend, single static HTML page, plain JS, no framework
 
-So reopening it resumes where you left off, skipping already-saved frames —
-consistent with every pipeline stage's own resumability — or is "already
-saved" visible enough just from the data (e.g. a saved row exists)?
+Resolved — matches §A, no bundler, no frontend framework.
 
-### J. Stack preference
+## 4. Defaults chosen to keep moving (flag any of these to override)
 
-No JavaScript exists anywhere in this repo yet. Absent a preference, I'd
-default to the simplest thing that works — a single static HTML page, plain
-JS, no build step, no framework — talking to whatever §A's server turns out
-to be. Flag now if something else (a particular framework, a bundler) is
-wanted, since it changes the shape of everything downstream.
+- **Flask**, not stdlib `http.server` — a thin JSON+image API is enough
+  boilerplate that stdlib routing would fight; Flask is one new dependency
+  and matches "logic-heavy things on the backend" (§J).
+- **Auto-register's search radius: 8 canvas px**, as a new
+  `REGISTER_ANNOTATE_SEARCH_RADIUS_PX` config constant, taking the single
+  correlation peak nearest the manual-placement seed rather than
+  `register`'s full multi-candidate shortlist — the search window is small
+  enough that "nearest peak" and "best of a shortlist" should coincide, and
+  a shortlist/agreement score has no clear meaning for a window this size.
+- **Rotation/scale correction is absolute, per-frame, not chained.** A
+  saved override replaces that frame's effective
+  `rotation_deg`/`zoom` outright; it does not propagate to neighboring
+  frames the way translation does, because `saturn_centered_scaled`
+  already derives rotation/zoom independently per frame from the ephemeris
+  schedule rather than by chaining. Whether bad-rotation frames cluster
+  into runs needing the same forward-walk as bad-position frames is
+  unknown — noted as a `KNOWN_ISSUES.md` entry for this turn rather than
+  solved, since it's an empirical question the tool itself will answer
+  once used.
+- **Default group bounds on first load: 0–10%** (delta_e percentile),
+  matching turn 30's `worst_10pct` band; adjustable immediately from the
+  in-app control (§G).
+- **`register_override` schema**, final:
+  `product_id TEXT PRIMARY KEY, canvas_drow REAL, canvas_dcol REAL,
+  rotation_delta_deg REAL, scale_factor REAL, auto_refined INTEGER,
+  e_at_flag REAL, delta_e_at_flag REAL, attribution_at_flag TEXT,
+  updated_at TEXT`.
+
+Proceeding to `plan.md` on this basis.
