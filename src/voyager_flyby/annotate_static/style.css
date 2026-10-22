@@ -1,0 +1,73 @@
+body {
+  background: #111;
+  color: #ddd;
+  font-family: monospace;
+  margin: 0;
+  padding: 8px;
+}
+
+#bar, #controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+main {
+  display: flex;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+main section {
+  flex: 1;
+  min-width: 0;
+}
+
+main h2 {
+  font-size: 13px;
+  font-weight: normal;
+  color: #888;
+  margin: 0 0 4px 0;
+}
+
+canvas {
+  background: #000;
+  width: 100%;
+  max-width: 1600px;
+  aspect-ratio: 1 / 1;
+  display: block;
+  border: 1px solid #333;
+  cursor: grab;
+}
+
+canvas:active {
+  cursor: grabbing;
+}
+
+button {
+  background: #222;
+  color: #ddd;
+  border: 1px solid #555;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+
+button:hover {
+  background: #333;
+}
+
+input[type="number"] {
+  width: 4em;
+  background: #000;
+  color: #ddd;
+  border: 1px solid #555;
+}
+
+#status {
+  color: #6c6;
+}
+
+#status.error {
+  color: #e66;
+}

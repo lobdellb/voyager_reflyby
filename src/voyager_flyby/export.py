@@ -164,6 +164,28 @@ def _crop_and_scale(
     return scaled, r_lo, c_lo
 
 
+def rotate_relative(dx: float, dy: float, rotation_deg: float) -> tuple[float, float]:
+    """How a point offset `(dx, dy)` from the placement centre lands on the
+    canvas once `place_on_canvas`'s rotation is applied, in isolation from the
+    crop/zoom/paste machinery around it.
+
+    `(dx, dy)` and the return value are both canvas px in image convention
+    (x=col, y=row-down) -- the same convention `place_on_canvas`'s own
+    `rotation_deg` and `notebook_helpers.limb_ellipse_points`'s `pole_pa_deg`
+    use. Exists so anything that draws *in agreement with* a placed frame
+    without placing an actual image (the annotation tool's predicted limb
+    ellipse) uses this instead of a second copy of the rotation sense
+    (`KI-33`) -- `test_rotation_sense_is_counter_clockwise_with_the_row_flip`
+    is the proof this agrees with `place_on_canvas` itself, not just with its
+    own algebra.
+    """
+    if not rotation_deg:
+        return dx, dy
+    th = math.radians(rotation_deg)
+    cos_t, sin_t = math.cos(th), math.sin(th)
+    return cos_t * dx + sin_t * dy, -sin_t * dx + cos_t * dy
+
+
 def place_on_canvas(
     image: np.ndarray,
     zoom: float,
@@ -533,7 +555,14 @@ def select_frames(
     )
     if "spice_geometry" in tables:
         joins += " LEFT JOIN spice_geometry USING (product_id)"
-        columns += ["saturn_col", "saturn_row", "has_pointing"]
+        columns += [
+            "saturn_col",
+            "saturn_row",
+            "has_pointing",
+            "saturn_eq_radius_px",
+            "saturn_polar_radius_px",
+            "pole_pos_angle_deg",
+        ]
     if "saturn_centered_scaled" in tables:
         joins += " LEFT JOIN saturn_centered_scaled USING (product_id)"
         centre = ["center_row", "center_col"]

@@ -61,6 +61,8 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-40 | `register.prepare_working`'s robust scale estimate is exactly 0 (reporting "no usable pixels") on a synthetic render whose background is >50% exactly-flat black — real frames never trigger this, since sensor noise means "empty" sky always has some variance | Limitation | Found and mitigated in turn 29 (`add_noise_floor`, outside `register.py`); `register.py` itself unchanged. Direction parked as of turn 29, not pursued further |
 | KI-41 | `register.select_shift`'s `ok`/`agreement` gate isn't a reliable confidence signal on low-texture synthetic frames: 8.2% of `ok=True` results in the full turn 29 run have >20px recovery error, some as bad as 486px, concentrated at large `distance_frac` and large offsets where the frame is mostly flat ring edge/limb with little texture | Limitation | Found in turn 29's full 5,184-configuration run; not fixed. Direction parked as of turn 29, not pursued further |
 | KI-42 | `register_jump`'s correlator/anchor `attribution` is a heuristic ratio split, not an exact decomposition of the drag recurrence, and does not separately account for the offset clamp | Compromise | Open (by design, turn 30) |
+| KI-43 | the annotation tool's rotation/scale corrections (`register_override.rotation_delta_deg`/`scale_factor`) are independent per frame, not propagated down the chain the way translation is; whether bad-rotation/scale frames cluster into runs the way bad-position frames do (`KI-32`) is unknown | Limitation | Open (by design, turn 31) |
+| KI-44 | `register_override` lives only in the gitignored cache DB; hours of hand-correction work has no checked-in backup yet | Compromise | Open (by design, turn 31) |
 
 ---
 
@@ -2450,3 +2452,54 @@ label's reasoning should not be trusted past "which raw number was bigger."
 pre-clamp vector (recoverable, since the clamp is a simple radial scaling,
 but not currently stored) or decides the heuristic is good enough and this
 entry is marked accepted rather than open.
+
+
+---
+
+## KI-43 — the annotation tool's rotation/scale corrections don't propagate down the chain
+
+**Category:** Limitation **Status:** Open (by design, turn 31)
+**Found:** turn 31 build **Where:** `src/voyager_flyby/annotate.py`, `register_override`
+
+`register`'s translation correction is **chained**: frame N+1 is measured
+relative to frame N's already-corrected position, so a hand fix to one
+frame is expected to need the same fix walked forward through the rest of
+a bad run (`turns/31/brief.md` §B, resolved as: fix each affected frame by
+hand, no change to `register.py`). `register_override`'s
+`rotation_delta_deg`/`scale_factor` are **not** treated the same way —
+each frame's correction is independent, since `saturn_centered_scaled`
+derives `rotation_deg`/`zoom` per frame from an ephemeris-driven schedule
+rather than by chaining one frame off the last.
+
+Whether a bad rotation/scale actually clusters into a run the way bad
+positions do — e.g. across a `KI-36` degraded-pointing episode — is an
+empirical question nobody has looked at yet; this entry exists so "fixed
+this frame's rotation" isn't mistaken for "fixed this whole stretch's
+rotation" the way a translation fix in a contiguous run would be.
+
+**Closes when** the tool has been used on a real degraded-rotation stretch
+and either confirms single-frame corrections are sufficient, or the
+clustering is real and the tool (or `register.py`) is extended to walk a
+rotation/scale fix forward too.
+
+
+---
+
+## KI-44 — `register_override` has no checked-in backup
+
+**Category:** Compromise **Status:** Open (by design, turn 31)
+**Found:** turn 31 build **Where:** `src/voyager_flyby/annotate.py`, `data/cache/voyager_cache.sqlite`
+
+Every hand correction the annotation tool saves lands in
+`register_override`, a table in the gitignored cache DB — the same place
+every *derived, recomputable* pipeline table lives, but unlike those,
+`register_override` cannot be recomputed by re-running anything: it is
+hours of human judgement, one frame at a time. It is deliberately absent
+from `tasks.py`'s `DERIVED`/`reset-derived` list for exactly this reason,
+but that only protects against `inv reset-derived`, not against the cache
+DB itself being lost, rebuilt, or checked out on another machine.
+
+**Closes when** a future turn adds an export/import round-trip between
+`register_override` and a checked-in file under `data/inputs/` (e.g. JSON
+keyed by `product_id`), so the correction work survives independently of
+`data/cache/`.

@@ -266,6 +266,24 @@ def register_jump_triage(c, out=None):
         print(f"  {band:<12} {n:>4}")
 
 
+@task(name="annotate-jumps")
+def annotate_jumps(c, port=None):
+    """Launch the browser-based jump-correction annotation tool.
+
+    Ensures register_jump is current (cheap, no image I/O), then serves the
+    tool at http://127.0.0.1:<port>/ until Ctrl-C. Open a browser to it
+    yourself; this task does not launch one. Saves land in `register_override`
+    (not derived, so `inv reset-derived` never touches it -- see KNOWN_ISSUES
+    KI-44 for why that table has no checked-in backup yet).
+    """
+    from voyager_flyby import config
+    from voyager_flyby.annotate_server import create_app
+
+    _run_stage("register_jump")
+    app = create_app(_connect)
+    app.run(port=port or config.REGISTER_ANNOTATE_PORT, debug=False)
+
+
 @task(name="dwell-options")
 def dwell_options(c, out=None):
     """Render every dwell-flagged frame for curation, selected or not.

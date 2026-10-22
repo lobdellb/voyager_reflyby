@@ -18,6 +18,7 @@ from voyager_flyby.export import (
     place_basic,
     place_on_canvas,
     rescale,
+    rotate_relative,
     run_export,
     select_camera,
     select_frames,
@@ -546,6 +547,24 @@ def test_rotation_sense_is_counter_clockwise_with_the_row_flip(rotation, expect)
     yy, xx = rr.mean(), cc.mean()
     assert abs((yy - 200) - expect[0]) <= 3
     assert abs((xx - 200) - expect[1]) <= 3
+
+
+@pytest.mark.parametrize(
+    ("rotation", "expect"),
+    [(0.0, (-100, 0)), (90.0, (0, -100)), (180.0, (100, 0)), (270.0, (0, 100))],
+)
+def test_rotate_relative_agrees_with_a_real_placement(rotation, expect):
+    """`rotate_relative` must agree with `place_on_canvas` itself, not just
+    with its own algebra -- same scenario as
+    `test_rotation_sense_is_counter_clockwise_with_the_row_flip`, checked
+    against the standalone formula instead of a real image."""
+    dx, dy = rotate_relative(0.0, -100.0, rotation)
+    assert dy == pytest.approx(expect[0], abs=1e-9)
+    assert dx == pytest.approx(expect[1], abs=1e-9)
+
+
+def test_rotate_relative_is_identity_at_zero_rotation():
+    assert rotate_relative(12.0, -34.0, 0.0) == (12.0, -34.0)
 
 
 def test_unrotated_path_reproduces_crop_resize():

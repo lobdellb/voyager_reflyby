@@ -365,6 +365,49 @@ def select_shift(
     return PairShift(drow, dcol, score, ok, "" if ok else "no shift matches", rank)
 
 
+def constrained_shift(
+    a: np.ndarray, b: np.ndarray, seed_drow: float, seed_dcol: float, radius: float
+) -> PairShift:
+    """Search only a small window about a human-placed seed, for the annotation tool.
+
+    Unlike `select_shift` -- which searches the whole surface and lets
+    `agreement` choose among several separated peaks, because the correlator's
+    own best guess is frequently wrong before the chain has even started --
+    this is for a human who has *already* placed the frame roughly right by
+    eye and wants sub-pixel refinement, not a second opinion about where
+    Saturn actually is. One window, one peak: `agreement`'s multi-candidate
+    shortlist has no clear meaning when the search space is this small, and a
+    window this size has one basin in practice.
+
+    `seed_drow`/`seed_dcol`/`radius` are in this function's own coordinates
+    (work px, same as `select_shift`'s `anchor`) -- the caller converts from
+    canvas px at the boundary, same discipline as `measure_chain_step`.
+    """
+    if not a.any() or not b.any():
+        return PairShift(0.0, 0.0, 0.0, False, "no usable pixels", 0)
+
+    surface = correlation_surface(a, b)
+    n0, n1 = surface.shape
+    cr, cc = n0 // 2, n1 // 2
+    rad = max(1, int(math.ceil(radius)))
+    r0 = max(0, cr + round(seed_drow) - rad)
+    r1 = min(n0, cr + round(seed_drow) + rad + 1)
+    c0 = max(0, cc + round(seed_dcol) - rad)
+    c1 = min(n1, cc + round(seed_dcol) + rad + 1)
+    window = surface[r0:r1, c0:c1]
+    if window.size == 0:
+        return PairShift(0.0, 0.0, 0.0, False, "seed outside surface", 0)
+
+    wr, wc = np.unravel_index(int(np.argmax(window)), window.shape)
+    r, c = r0 + wr, c0 + wc
+    sub_dr, sub_dc = _subpixel(surface, r, c)
+    drow, dcol = float(r - cr + sub_dr), float(c - cc + sub_dc)
+
+    score = agreement(a, b, drow, dcol)
+    ok = score >= config.REGISTER_MIN_AGREEMENT
+    return PairShift(drow, dcol, score, ok, "" if ok else "no shift matches", 0)
+
+
 def measure_chain_step(
     prev_image: np.ndarray,
     image: np.ndarray,

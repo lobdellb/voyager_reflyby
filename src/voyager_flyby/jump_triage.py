@@ -67,16 +67,26 @@ def band_for_rank(rank0: int, n: int) -> str | None:
     return None
 
 
-def candidates(conn: sqlite3.Connection) -> list[dict]:
-    """Every ranked frame, banded, worst first -- `register_jump` joined back
-    onto `register` for `agreement`/`candidate_rank`/`status`, which
-    `register_jump` does not duplicate."""
-    ranked = conn.execute(
+def ranked_jumps(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """Every frame with a measured jump, worst `delta_e` first -- `register_jump`
+    joined back onto `register` for `agreement`/`candidate_rank`/`status`, which
+    `register_jump` does not duplicate. Chain seeds (`delta_e IS NULL`) excluded.
+
+    The full list, unbanded -- shared by `candidates` (which bands it) and the
+    annotation tool's `annotate.ranked_group` (which slices it by percentile),
+    so there is one join/order, not two that can drift (`KI-33`).
+    """
+    return conn.execute(
         "SELECT rj.*, r.agreement, r.candidate_rank, r.status "
         "FROM register_jump rj JOIN register r USING (product_id) "
         "WHERE rj.delta_e IS NOT NULL "
         "ORDER BY rj.delta_e DESC"
     ).fetchall()
+
+
+def candidates(conn: sqlite3.Connection) -> list[dict]:
+    """Every ranked frame, banded, worst first -- see `ranked_jumps`."""
+    ranked = ranked_jumps(conn)
     n = len(ranked)
     out = []
     for rank0, r in enumerate(ranked):

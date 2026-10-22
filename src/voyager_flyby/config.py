@@ -441,6 +441,21 @@ REGISTER_JUMP_NEXT_FRAC = 0.10
 REGISTER_JUMP_BEST_FRAC = 0.50
 
 # --------------------------------------------------------------------------
+# Jump-correction annotation tool (turn 31) -- `inv annotate-jumps`
+# --------------------------------------------------------------------------
+
+# Auto-register's search window, canvas px: a human has already placed the
+# frame roughly right by eye, so this is sub-pixel refinement, not a second
+# opinion about where Saturn is -- deliberately small (turns/31/brief.md §F).
+REGISTER_ANNOTATE_SEARCH_RADIUS_PX = 8.0
+
+# Default working-group bounds on first load, matching turn 30's worst_10pct.
+REGISTER_ANNOTATE_DEFAULT_LOWER_PCT = 0.0
+REGISTER_ANNOTATE_DEFAULT_UPPER_PCT = 10.0
+
+REGISTER_ANNOTATE_PORT = 5057
+
+# --------------------------------------------------------------------------
 # Filter comparison (turn 24) -- diagnostic only, no pipeline stage, no table
 # --------------------------------------------------------------------------
 

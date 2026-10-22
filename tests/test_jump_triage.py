@@ -52,6 +52,26 @@ def test_band_for_rank_boundaries_are_exact(monkeypatch):
 # --------------------------------------------------------------------------
 
 
+def test_ranked_jumps_is_the_full_list_unbanded():
+    """`candidates` pre-filters to the three canned bands; `ranked_jumps`
+    (turn 31, shared with `annotate.ranked_group`) must not -- every frame
+    with a measured jump comes back, worst first."""
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.executescript(REGISTER_SCHEMA)
+    conn.executescript(REGISTER_JUMP_SCHEMA)
+    for i, delta_e in enumerate([400.0, 300.0, 200.0, 100.0]):
+        pid = f"P{i}"
+        conn.execute("INSERT INTO register (product_id, status) VALUES (?, 'chained')", (pid,))
+        conn.execute(
+            "INSERT INTO register_jump (product_id, e, delta_e, shift_px, dtarget_px, attribution) "
+            "VALUES (?, ?, ?, 10.0, 10.0, 'both')",
+            (pid, delta_e, delta_e),
+        )
+    conn.commit()
+    assert [r["product_id"] for r in jump_triage.ranked_jumps(conn)] == ["P0", "P1", "P2", "P3"]
+
+
 def test_candidates_joins_register_and_bands_by_rank(monkeypatch):
     monkeypatch.setattr(config, "REGISTER_JUMP_WORST_FRAC", 0.25)
     monkeypatch.setattr(config, "REGISTER_JUMP_NEXT_FRAC", 0.25)

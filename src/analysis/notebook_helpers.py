@@ -7,6 +7,7 @@ import numpy as np
 import plotly.express as px
 
 from voyager_flyby import config, spice_geom
+from voyager_flyby.geometry import limb_ellipse_points  # noqa: F401 -- re-exported for notebooks
 
 # Voyager 1's Saturn closest approach. Canonical value lives in config; kept as
 # a re-export so notebooks can reach it without importing config directly.
@@ -66,26 +67,6 @@ def thumbnail_grid(
 
 RING_COLOURS = ((80, 160, 255), (80, 255, 160), (255, 220, 80))
 LIMB_COLOUR = (255, 80, 80)
-
-
-def limb_ellipse_points(
-    col: float, row: float, eq_radius_px: float, polar_radius_px: float, pole_pa_deg: float, n=181
-):
-    """Points on the projected limb of the oblate planet, in (col, row) pixels.
-
-    The short axis lies ALONG the projected spin axis (the planet is squashed
-    pole-to-pole), the long axis perpendicular to it. `pole_pa_deg` is measured
-    counter-clockwise from image-right with row increasing downward, so the pole
-    direction in (col, row) is (cos, -sin).
-    """
-    theta = np.radians(pole_pa_deg)
-    ux, uy = np.cos(theta), -np.sin(theta)  # along the pole
-    t = np.linspace(0.0, 2.0 * np.pi, n)
-    along_major = eq_radius_px * np.cos(t)
-    along_minor = polar_radius_px * np.sin(t)
-    cols = col + along_major * -uy + along_minor * ux
-    rows = row + along_major * ux + along_minor * uy
-    return list(zip(cols, rows, strict=True))
 
 
 def render_overlay(row, size: int = 460, draw_caption: bool = True):

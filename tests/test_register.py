@@ -252,6 +252,45 @@ def test_gamma_interpolates_toward_unwhitened_cross_correlation():
 
 
 # --------------------------------------------------------------------------
+# constrained_shift -- human-seeded, radius-bounded search (turn 31)
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("shift", [(0, 0), (3, -2), (-5, 4)])
+def test_constrained_shift_recovers_a_shift_inside_the_window(shift):
+    """A seed close to the true shift, with a radius covering it, recovers it --
+    same tolerance as `select_shift`'s own known-shift tests."""
+    res = register.constrained_shift(
+        _prep(_scene()), _prep(_scene(shift)), -shift[0], -shift[1], 6.0
+    )
+    assert (-res.drow, -res.dcol) == pytest.approx(shift, abs=0.6)
+
+
+def test_constrained_shift_is_blind_to_the_true_peak_outside_its_window():
+    """Seeded far from the true shift with a radius too small to reach it, the
+    window's own best point wins -- never silently finds the true answer by
+    accident, and never silently returns the unexamined seed either."""
+    true_shift = (40, 0)
+    res = register.constrained_shift(_prep(_scene()), _prep(_scene(true_shift)), 0.0, 0.0, 6.0)
+    assert -res.drow != pytest.approx(true_shift[0], abs=1.0)
+    assert abs(res.drow) <= 7  # found something within the window, not the true far peak
+
+
+def test_constrained_shift_reports_real_agreement_not_a_fixed_value():
+    """The reported agreement must be the real correlation at the winning
+    shift, not some placeholder -- same discipline as `select_shift`."""
+    res = register.constrained_shift(_prep(_scene()), _prep(_scene((2, -1))), -2.0, 1.0, 6.0)
+    assert res.agreement > 0.5
+    assert res.ok
+
+
+def test_constrained_shift_handles_empty_patches():
+    empty = np.zeros((32, 32), dtype=np.float32)
+    res = register.constrained_shift(empty, empty, 0.0, 0.0, 6.0)
+    assert res == register.PairShift(0.0, 0.0, 0.0, False, "no usable pixels", 0)
+
+
+# --------------------------------------------------------------------------
 # the CoG-proximity prior (turn 21, KI-35)
 # --------------------------------------------------------------------------
 

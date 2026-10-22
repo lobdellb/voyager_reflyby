@@ -1719,6 +1719,114 @@ correction is the point of browsing them, not a number this tool decides.
 
 Untracked, not a stage, and it writes nothing back to the database.
 
+The ranked-and-joined query (`register_jump` joined to `register` for
+`agreement`/`candidate_rank`/`status`, ordered by `delta_e` descending) is
+`jump_triage.ranked_jumps`, extracted as its own function (turn 31) once a
+second caller needed the **full** list rather than the three banded
+subsets: `candidates` (above) bands it; the annotation tool's
+`annotate.ranked_group` (below) slices it by a live-adjustable percentile
+range instead. One join, not two that can drift (`KI-33`).
+
+
+### Jump-correction annotation tool
+
+**`inv annotate-jumps [--port N]`** serves a local browser page, at
+`http://127.0.0.1:5057/` by default (`REGISTER_ANNOTATE_PORT`), for
+hand-correcting the frames `register_jump` flags — the tool `KI-32`'s
+resolution was pointed at (turn 29/30's finding that further correlator work
+was not expected to close it). Ensures `register_jump` is current first,
+same as `inv register-jump-triage`; writes nothing else to the database
+until a frame is explicitly saved.
+
+**Selection.** The page's top bar sets a lower/upper `delta_e` percentile
+bound (default 0–10%, `REGISTER_ANNOTATE_DEFAULT_LOWER_PCT`/`_UPPER_PCT`,
+matching turn 30's `worst_10pct`), live-adjustable rather than fixed to the
+three canned triage bands — `annotate.ranked_group` slices
+`jump_triage.ranked_jumps`'s full worst-first list by **count**
+(`round(n * pct / 100)`), the same boundary convention as
+`jump_triage.band_for_rank`. Navigation (prev/next) moves within that group
+only.
+
+**Two panels**, both built from the current frame and its predecessor:
+
+- **left — overlay**: the predecessor (`prior.png`, red channel) at its own
+  **saved-effective** position (`register_override` applied if one exists
+  for it, else `register`'s own value — brief §E: always the most current
+  known position, so fixing a run in order does not compound the very
+  discontinuity being removed, and this panel does **not** change while the
+  current frame's edit state is adjusted) and the current frame
+  (`current.png`, green channel) at its **candidate** position, composited
+  by the browser (canvas `globalCompositeOperation: "lighter"`, reproducing
+  the same red+green sum `jump_triage.render_pair` builds server-side).
+- **right — predicted limb**: the same candidate `current.png`, with a blue
+  outline of the predicted oblate limb (`geometry.limb_ellipse_points`, the
+  same function `notebook-spice`'s overlay uses — moved out of
+  `analysis.notebook_helpers` in this turn so there is one implementation,
+  not two) drawn on top, placed exactly as `export.place_on_canvas` would
+  place real pixels (`export.rotate_relative`, extracted from
+  `place_on_canvas`'s own rotation math for this reason, proven to agree
+  with it by `test_rotate_relative_agrees_with_a_real_placement`).
+
+**Both the green image and the blue ellipse move together, live, as the
+edit state changes** — arrow keys translate, Shift+←/→ rotates,
+Shift+↑/↓ scales. Every settled edit re-fetches both from the backend:
+`GET /api/frame/<id>/ellipse?canvas_drow=...` (pure arithmetic —
+`annotate.effective_geometry` + `annotate.ellipse_canvas_points` evaluated
+at the in-progress, not-yet-saved edit state, no image I/O) and
+`GET /api/frame/<id>/current.png?canvas_drow=...`, which re-renders the
+real image through `annotate.effective_geometry` and the same
+`jump_triage.canvas_u8` renderer everything else uses — not a client-side
+approximation of the effect of a correction, so there is no risk of a
+hand-derived canvas rotation ending up backwards with no way to catch it
+(`KI-33`). The frontend coalesces rapid edits (a held-down arrow key
+repeats far faster than a round trip) into at most one in-flight request
+pair at a time — a key press while a request is outstanding marks the
+latest edit state dirty rather than firing another request, so the backend
+never accumulates a backlog of stale, already-superseded renders. Source
+images are cached in-process by product_id (`annotate_server._load_image_cached`)
+since a session re-requests the same handful of frames' pixels repeatedly.
+
+**Auto-register** sends the in-progress translation to
+`POST /api/frame/<id>/auto-register`, which refines it against the
+predecessor's content within `REGISTER_ANNOTATE_SEARCH_RADIUS_PX` (8 canvas
+px) of that seed — `register.constrained_shift`, a single-peak,
+radius-bounded search using the same primitives (`correlation_surface`,
+`agreement`, `_subpixel`) as `select_shift`, but with no multi-candidate
+shortlist, since a window this small has one basin and the human has
+already placed it roughly right. Rotation/scale are not auto-refined.
+
+**Save** (`POST /api/frame/<id>/save`) upserts `register_override`:
+
+| column | meaning |
+|---|---|
+| `canvas_drow`/`canvas_dcol` | translation, canvas px, **added to** `register`'s own corrected centre (divided by `zoom` first — see below) |
+| `rotation_delta_deg` | **added to** `saturn_centered_scaled.rotation_deg` |
+| `scale_factor` | **multiplies** `saturn_centered_scaled.zoom` |
+| `auto_refined` | whether auto-register ran before this save |
+| `e_at_flag`/`delta_e_at_flag`/`attribution_at_flag` | `register_jump`'s numbers at save time, so a later look stays legible (`KI-17`) |
+| `updated_at` | ISO timestamp |
+
+`annotate.effective_geometry(base_row, override_row)` is the one place this
+arithmetic happens — both the server's rendering and the ellipse endpoint go
+through it (`KI-33`). It is additive **deltas on top of** the upstream
+value, the same one-way-dependency idiom `export.select_frames` already
+uses for `register` on top of `saturn_centered_scaled`
+(`center_row + COALESCE(register.drow, 0.0)`): a frame's effective geometry
+is always "upstream value plus an optional correction," and nothing
+upstream has to know `register_override` exists. `register.py` and
+`export` are both unchanged by this turn — a future turn would need to
+teach a re-render path to prefer `register_override` the same way.
+
+`register_override` is **not** derived/recomputable and is deliberately
+absent from `reset-derived`'s table list — dropping it would destroy hand
+correction effort. It currently has no checked-in backup (`KI-44`).
+
+The frontend is a single static page (`annotate_static/index.html` +
+`app.js`, vanilla JS, no build step, no framework) talking to a local Flask
+app (`annotate_server.py` — the only module in this project that imports
+Flask; `annotate.py` itself stays Flask-free so `pytest` can exercise the
+logic without a web layer).
+
 
 ### Dropout-band review
 
@@ -1851,6 +1959,8 @@ Each task declares and runs its dependencies.
 - `inv bad-image-triage [--out DIR]` — render the hand-flagged frames for review.
 - `inv register-jump-triage [--out DIR]` — render worst-10%/next-10%/best-50%
   registration-jump pairs as red/green overlays (`KI-32`).
+- `inv annotate-jumps [--port N]` — serve the browser-based jump-correction
+  annotation tool at `http://127.0.0.1:5057/` (`KI-32`).
 - `inv dwell-options [--out DIR]` — render every dwell-flagged frame, selected or not.
 - `inv excluded [--out DIR]` — render every frame the hand review rejected.
 - `inv dwell-window-review [--out DIR]` — render the frames the dwell section cuts out.

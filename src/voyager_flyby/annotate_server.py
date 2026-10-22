@@ -1,0 +1,258 @@
+"""Flask app for the browser-based jump-correction annotation tool (turn 31).
+
+The only module in this project that imports Flask. Everything it does is a
+thin JSON+PNG wrapper around `annotate.py`/`jump_triage.py`/`export.py`, kept
+deliberately thin so the actual logic stays importable and unit-testable
+without a web layer (`annotate.py`'s own docstring).
+
+`prior.png` is the predecessor, red channel only, rendered at its own
+*effective* (override-if-present) position, per `turns/31/brief.md` §E --
+it does not change while the current frame's edit state is being adjusted.
+`current.png` is the current frame, green channel only, rendered at its
+*candidate* position: the same four `canvas_drow`/`canvas_dcol`/
+`rotation_delta_deg`/`scale_factor` query params `/ellipse` takes, run
+through the identical `annotate.effective_geometry` and the same
+`jump_triage.canvas_u8` renderer everything else uses (`KI-33` -- one
+rendering path, not a client-side approximation of it). The frontend
+re-requests both on every settled edit so the green disk and the blue
+predicted-limb ellipse move together, in lock step, as the human adjusts
+position/rotation/scale -- that movement *is* the tool's primary feedback
+for finding the right correction.
+
+Each request still opens its own `sqlite3.Connection` (never held across
+requests), but source images are cached in-process by product_id
+(`_load_image_cached`) -- a single annotation session touches only a
+handful of distinct frames, and re-reading + unpickling the same ~4MB
+array off disk on every keystroke-settle would be the dominant cost.
+"""
+
+from __future__ import annotations
+
+import functools
+import io
+import pickle
+import sqlite3
+from collections.abc import Callable
+from pathlib import Path
+
+import numpy as np
+from flask import Flask, Response, jsonify, request, send_file, send_from_directory
+from PIL import Image
+
+from voyager_flyby import annotate, config, jump_triage
+from voyager_flyby.stages.ingest import pickle_path
+
+STATIC_DIR = Path(__file__).parent / "annotate_static"
+
+
+@functools.lru_cache(maxsize=64)
+def _load_image_cached(images_dir: Path, product_id: str) -> np.ndarray:
+    with open(pickle_path(images_dir, product_id), "rb") as f:
+        return pickle.load(f)
+
+
+def _candidate_from_args(args) -> dict:
+    return {
+        "canvas_drow": float(args.get("canvas_drow", 0.0)),
+        "canvas_dcol": float(args.get("canvas_dcol", 0.0)),
+        "rotation_delta_deg": float(args.get("rotation_delta_deg", 0.0)),
+        "scale_factor": float(args.get("scale_factor", 1.0)),
+    }
+
+
+def _green_panel(effective_row: dict, images_dir: Path) -> np.ndarray:
+    image = _load_image_cached(images_dir, effective_row["product_id"])
+    g = jump_triage.canvas_u8(image, effective_row)
+    return np.stack([np.zeros_like(g), g, np.zeros_like(g)], axis=-1)
+
+
+def _red_panel(prior_row: sqlite3.Row, effective: dict, images_dir: Path) -> np.ndarray:
+    image = _load_image_cached(images_dir, prior_row["product_id"])
+    merged = {**dict(prior_row), **effective}
+    r = jump_triage.canvas_u8(image, merged)
+    return np.stack([r, np.zeros_like(r), np.zeros_like(r)], axis=-1)
+
+
+def _png_response(rgb: np.ndarray) -> Response:
+    buf = io.BytesIO()
+    Image.fromarray(rgb, mode="RGB").save(buf, format="PNG")
+    buf.seek(0)
+    return send_file(buf, mimetype="image/png")
+
+
+def _jump_row(conn: sqlite3.Connection, product_id: str) -> sqlite3.Row | None:
+    return conn.execute(
+        "SELECT e, delta_e, attribution FROM register_jump WHERE product_id = ?",
+        (product_id,),
+    ).fetchone()
+
+
+def _edit_state(override: sqlite3.Row | None) -> dict:
+    if override is None:
+        return {
+            "canvas_drow": 0.0,
+            "canvas_dcol": 0.0,
+            "rotation_delta_deg": 0.0,
+            "scale_factor": 1.0,
+        }
+    return {
+        "canvas_drow": override["canvas_drow"] or 0.0,
+        "canvas_dcol": override["canvas_dcol"] or 0.0,
+        "rotation_delta_deg": override["rotation_delta_deg"] or 0.0,
+        "scale_factor": override["scale_factor"] if override["scale_factor"] is not None else 1.0,
+    }
+
+
+def create_app(
+    conn_factory: Callable[[], sqlite3.Connection], images_dir: Path | None = None
+) -> Flask:
+    """`conn_factory` is called fresh for every request, not held open across
+    requests -- a multi-hour annotation session must never pin a connection
+    that something else (a pipeline run) also wants."""
+    images_dir = images_dir if images_dir is not None else config.IMAGES_DIR
+    app = Flask(__name__, static_folder=str(STATIC_DIR), static_url_path="")
+
+    @app.get("/")
+    def index():
+        return send_from_directory(STATIC_DIR, "index.html")
+
+    @app.get("/api/group")
+    def group():
+        conn = conn_factory()
+        try:
+            lower = float(request.args.get("lower", config.REGISTER_ANNOTATE_DEFAULT_LOWER_PCT))
+            upper = float(request.args.get("upper", config.REGISTER_ANNOTATE_DEFAULT_UPPER_PCT))
+            return jsonify({"frames": annotate.ranked_group(conn, lower, upper)})
+        finally:
+            conn.close()
+
+    @app.get("/api/frame/<product_id>")
+    def frame(product_id):
+        conn = conn_factory()
+        try:
+            ctx = annotate.frame_context(conn, product_id)
+            if ctx is None:
+                return jsonify({"error": f"{product_id}: not in the export frame list"}), 404
+            jr = _jump_row(conn, product_id)
+            override = annotate.get_override(conn, product_id)
+            return jsonify(
+                {
+                    "product_id": product_id,
+                    "prior_product_id": (
+                        ctx["prior"]["product_id"] if ctx["prior"] is not None else None
+                    ),
+                    "frame_number": ctx["frame_number"],
+                    "e": jr["e"] if jr else None,
+                    "delta_e": jr["delta_e"] if jr else None,
+                    "attribution": jr["attribution"] if jr else None,
+                    "ellipse": annotate.ellipse_canvas_points(ctx["current"]),
+                    "edit_state": _edit_state(override),
+                    "canvas_size": config.EXPORT_CANVAS_SIZE,
+                }
+            )
+        finally:
+            conn.close()
+
+    @app.get("/api/frame/<product_id>/ellipse")
+    def ellipse_route(product_id):
+        """The predicted limb ellipse at a *candidate* edit state (query
+        params, defaulting to no correction) -- not necessarily the saved
+        one. Pure math, no image I/O, so the frontend can call this on every
+        arrow-key press for live feedback while dragging the ellipse, per
+        the user's own preference that logic-heavy work stay server-side
+        (`turns/31/brief.md` §J) -- latency is a non-issue on one machine.
+        """
+        conn = conn_factory()
+        try:
+            ctx = annotate.frame_context(conn, product_id)
+            if ctx is None:
+                return jsonify({"error": f"{product_id}: not in the export frame list"}), 404
+            candidate = _candidate_from_args(request.args)
+            eff = annotate.effective_geometry(ctx["current"], candidate)
+            merged = {**dict(ctx["current"]), **eff}
+            return jsonify({"points": annotate.ellipse_canvas_points(merged)})
+        finally:
+            conn.close()
+
+    @app.get("/api/frame/<product_id>/current.png")
+    def current_png(product_id):
+        """The current frame, green channel only, at a *candidate* edit
+        state (same query params as `/ellipse`, defaulting to no
+        correction) -- re-rendered through `jump_triage.canvas_u8` on every
+        settled edit so the frontend never has to approximate the effect
+        of a correction on the image itself (`KI-33`)."""
+        conn = conn_factory()
+        try:
+            ctx = annotate.frame_context(conn, product_id)
+            if ctx is None:
+                return jsonify({"error": f"{product_id}: not in the export frame list"}), 404
+            candidate = _candidate_from_args(request.args)
+            eff = annotate.effective_geometry(ctx["current"], candidate)
+            merged = {**dict(ctx["current"]), **eff}
+            return _png_response(_green_panel(merged, images_dir))
+        finally:
+            conn.close()
+
+    @app.get("/api/frame/<product_id>/prior.png")
+    def prior_png(product_id):
+        conn = conn_factory()
+        try:
+            ctx = annotate.frame_context(conn, product_id)
+            if ctx is None or ctx["prior"] is None:
+                return jsonify({"error": f"{product_id}: no prior frame"}), 404
+            prior = ctx["prior"]
+            eff = annotate.effective_geometry(
+                prior, annotate.get_override(conn, prior["product_id"])
+            )
+            return _png_response(_red_panel(prior, eff, images_dir))
+        finally:
+            conn.close()
+
+    @app.post("/api/frame/<product_id>/auto-register")
+    def auto_register_route(product_id):
+        conn = conn_factory()
+        try:
+            body = request.get_json(force=True)
+            res = annotate.auto_register(
+                conn,
+                images_dir,
+                product_id,
+                manual_canvas_drow=float(body["canvas_drow"]),
+                manual_canvas_dcol=float(body["canvas_dcol"]),
+            )
+            return jsonify(
+                {
+                    "canvas_drow": res.drow,
+                    "canvas_dcol": res.dcol,
+                    "agreement": res.agreement,
+                    "ok": res.ok,
+                }
+            )
+        except ValueError as e:
+            return jsonify({"error": str(e)}), 400
+        finally:
+            conn.close()
+
+    @app.post("/api/frame/<product_id>/save")
+    def save_route(product_id):
+        conn = conn_factory()
+        try:
+            body = request.get_json(force=True)
+            jr = _jump_row(conn, product_id)
+            annotate.save_override(
+                conn,
+                product_id,
+                canvas_drow=float(body["canvas_drow"]),
+                canvas_dcol=float(body["canvas_dcol"]),
+                rotation_delta_deg=float(body.get("rotation_delta_deg", 0.0)),
+                scale_factor=float(body.get("scale_factor", 1.0)),
+                auto_refined=bool(body.get("auto_refined", False)),
+                e_at_flag=jr["e"] if jr else None,
+                delta_e_at_flag=jr["delta_e"] if jr else None,
+                attribution_at_flag=jr["attribution"] if jr else None,
+            )
+            return jsonify(dict(annotate.get_override(conn, product_id)))
+        finally:
+            conn.close()
+
+    return app
