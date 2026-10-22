@@ -624,6 +624,39 @@ def select_frames(
     return selected[:limit] if limit else selected
 
 
+def effective_geometry(base_row, override_row: sqlite3.Row | None) -> dict:
+    """`base_row`'s placement (as `select_frames` computed it, or a
+    candidate not-yet-saved edit state shaped the same way), adjusted by
+    `override_row`'s deltas if there is one.
+
+    `register_override`'s own home is `annotate.py` (it is a hand-correction
+    table, not a pipeline stage), but this formula lives here: `run_export`
+    applies it too, since a saved correction must show up in the actual
+    film, not just the annotation tool's own preview, and the one-way
+    dependency has to point export -> annotate's data, never the reverse
+    (`annotate.py` imports this function back). One formula, not two that
+    can drift (`KI-33`).
+    """
+    zoom = base_row["zoom"] or 1.0
+    center_row = base_row["center_row"]
+    center_col = base_row["center_col"]
+    rotation_deg = base_row["rotation_deg"] or 0.0
+    if override_row is not None:
+        canvas_drow = override_row["canvas_drow"] or 0.0
+        canvas_dcol = override_row["canvas_dcol"] or 0.0
+        center_row = center_row + canvas_drow / max(zoom, 1e-6)
+        center_col = center_col + canvas_dcol / max(zoom, 1e-6)
+        rotation_deg = rotation_deg + (override_row["rotation_delta_deg"] or 0.0)
+        scale_factor = override_row["scale_factor"]
+        zoom = zoom * (scale_factor if scale_factor is not None else 1.0)
+    return {
+        "center_row": center_row,
+        "center_col": center_col,
+        "zoom": zoom,
+        "rotation_deg": rotation_deg,
+    }
+
+
 def _dir_bytes(path: Path) -> int:
     return sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
 
@@ -761,6 +794,22 @@ def run_export(
         raise RuntimeError("no frames survived the camera-by-date and filter rules")
     print(f"[export] {len(frames)} frames, recipes: {', '.join(recipes)}")
 
+    # Hand corrections from the annotation tool (turn 31) apply here, not in
+    # `select_frames` itself: that function is also read internally by the
+    # `register` stage's own chain measurement and by `register_jump`/
+    # `jump_triage`'s diagnostics, which must keep seeing the plain,
+    # un-annotated geometry they were built against -- only the actual
+    # rendered film should prefer `register_override`.
+    overrides: dict = {}
+    if "register_override" in {
+        r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+    }:
+        overrides = {
+            r["product_id"]: r for r in conn.execute("SELECT * FROM register_override")
+        }
+        if overrides:
+            print(f"[export] {len(overrides)} frame(s) have a hand-corrected register_override")
+
     dwell_entries = dwell.load_sequence() if dwell_sequence is None else dwell_sequence
     problems = dwell.validate(dwell_entries, set(triage.dwell_ids()))
     # Check the pickles up front: discovering a missing one 6,000 frames into a
@@ -843,8 +892,16 @@ def run_export(
         # resampling must happen in float before the percentile rescale clips.
         v_native = rescale(image, row["p01"], row["p99"])
 
+        override = overrides.get(row["product_id"])
+        has_geometry = "zoom" in row.keys() and row["zoom"] is not None
+        render_row = (
+            {**dict(row), **effective_geometry(row, override)}
+            if override is not None and has_geometry
+            else row
+        )
+
         for recipe in recipes:
-            placement = RECIPES[recipe](row)
+            placement = RECIPES[recipe](render_row)
             is_fallback = placement is None
             if placement is None:
                 placement = place_basic(row)

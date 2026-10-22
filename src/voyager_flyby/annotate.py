@@ -15,6 +15,14 @@ with a plain fallback, and nothing upstream has to know this table exists.
 Dropping `register_override` would destroy hours of hand-correction, so it is
 deliberately absent from `tasks.py`'s `DERIVED`/`reset-derived` list -- it is
 not a derived, recomputable table like every other one there.
+
+`effective_geometry` itself lives in `export.py`, not here, even though this
+module is where `register_override` is defined -- `export` is the actual
+rendering authority (`run_export` applies it too, so a saved correction
+shows up in the real film, not just this tool's own preview), and `export`
+cannot import this module back without a cycle. Re-exported here
+(`from voyager_flyby.export import effective_geometry`) so existing call
+sites in this file keep working unchanged.
 """
 
 from __future__ import annotations
@@ -25,6 +33,7 @@ import sqlite3
 from pathlib import Path
 
 from voyager_flyby import config, db, export, geometry, jump_triage, register
+from voyager_flyby.export import effective_geometry  # noqa: F401 -- re-exported, see below
 from voyager_flyby.stages.ingest import pickle_path
 
 SCHEMA = """
@@ -111,31 +120,6 @@ def save_override(
         ),
     )
     conn.commit()
-
-
-def effective_geometry(base_row: sqlite3.Row, override_row: sqlite3.Row | None) -> dict:
-    """`base_row`'s placement (as `export.select_frames` computed it),
-    adjusted by `override_row`'s deltas if there is one. The one place this
-    arithmetic happens -- rendering and auto-register both go through it, so
-    there is one formula, not two that can drift (`KI-33`)."""
-    zoom = base_row["zoom"] or 1.0
-    center_row = base_row["center_row"]
-    center_col = base_row["center_col"]
-    rotation_deg = base_row["rotation_deg"] or 0.0
-    if override_row is not None:
-        canvas_drow = override_row["canvas_drow"] or 0.0
-        canvas_dcol = override_row["canvas_dcol"] or 0.0
-        center_row = center_row + canvas_drow / max(zoom, 1e-6)
-        center_col = center_col + canvas_dcol / max(zoom, 1e-6)
-        rotation_deg = rotation_deg + (override_row["rotation_delta_deg"] or 0.0)
-        scale_factor = override_row["scale_factor"]
-        zoom = zoom * (scale_factor if scale_factor is not None else 1.0)
-    return {
-        "center_row": center_row,
-        "center_col": center_col,
-        "zoom": zoom,
-        "rotation_deg": rotation_deg,
-    }
 
 
 def ranked_group(conn: sqlite3.Connection, lower_pct: float, upper_pct: float) -> list[dict]:

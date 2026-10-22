@@ -1806,16 +1806,30 @@ already placed it roughly right. Rotation/scale are not auto-refined.
 | `e_at_flag`/`delta_e_at_flag`/`attribution_at_flag` | `register_jump`'s numbers at save time, so a later look stays legible (`KI-17`) |
 | `updated_at` | ISO timestamp |
 
-`annotate.effective_geometry(base_row, override_row)` is the one place this
-arithmetic happens — both the server's rendering and the ellipse endpoint go
-through it (`KI-33`). It is additive **deltas on top of** the upstream
-value, the same one-way-dependency idiom `export.select_frames` already
-uses for `register` on top of `saturn_centered_scaled`
-(`center_row + COALESCE(register.drow, 0.0)`): a frame's effective geometry
-is always "upstream value plus an optional correction," and nothing
-upstream has to know `register_override` exists. `register.py` and
-`export` are both unchanged by this turn — a future turn would need to
-teach a re-render path to prefer `register_override` the same way.
+`export.effective_geometry(base_row, override_row)` is the one place this
+arithmetic happens — the annotation server's rendering, its ellipse
+endpoint, and `run_export`'s real film all go through it (`KI-33`). It is
+additive **deltas on top of** the upstream value, the same one-way-dependency
+idiom `export.select_frames` already uses for `register` on top of
+`saturn_centered_scaled` (`center_row + COALESCE(register.drow, 0.0)`): a
+frame's effective geometry is always "upstream value plus an optional
+correction," and nothing upstream has to know `register_override` exists.
+It lives in `export.py` rather than `annotate.py` (which defines
+`register_override` itself) specifically so `run_export` can call it
+without `export` importing `annotate` back — `annotate.py` re-exports the
+name (`from voyager_flyby.export import effective_geometry`) so its own
+call sites are unchanged.
+
+**`run_export` applies `register_override` by default**, in its own frame
+loop rather than inside the shared `select_frames` — `select_frames` is
+also read internally by the `register` stage's own chain measurement and
+by `register_jump`/`jump_triage`'s diagnostics, which must keep seeing the
+plain, un-annotated geometry they were built against; only the actual
+rendered film prefers the hand-corrected position. For each frame with a
+`register_override` row, `run_export` computes the effective center/zoom/
+rotation before dispatching to the recipe's placement function — a no-op
+for the far more common case of no override. `register.py` itself is
+unchanged.
 
 `register_override` is **not** derived/recomputable and is deliberately
 absent from `reset-derived`'s table list — dropping it would destroy hand

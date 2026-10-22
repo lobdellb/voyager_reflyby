@@ -204,6 +204,86 @@ def test_run_export_unknown_recipe(exportable):
         run_export("fancy", conn=exportable)
 
 
+def _bright_centroid(path):
+    arr = np.array(Image.open(path))
+    ys, xs = np.nonzero(arr > arr.max() / 2)
+    return ys.mean(), xs.mean()
+
+
+def test_run_export_applies_register_override(conn, images_dir, tmp_path):
+    """A saved hand-correction must actually move the rendered pixels, not
+    just exist in the database (the `KI-10` lesson: test the artifact the
+    film actually shows, not the row that is supposed to produce it)."""
+    from voyager_flyby.annotate import SCHEMA as OVERRIDE_SCHEMA
+    from voyager_flyby.export import effective_geometry
+
+    conn.execute(METADATA_SCHEMA)
+    conn.execute(NORM_SCHEMA)
+    conn.execute(SCALED_SCHEMA)
+    conn.execute(OVERRIDE_SCHEMA)
+    pid = "OVERRIDE0_GEOMED"
+    center = 500.0
+    _add(conn, images_dir, pid, datetime(1980, 11, 12, tzinfo=UTC), config.INSTRUMENT_WA)
+    image = np.full((1000, 1000), 10.0, dtype=np.float32)
+    image[485:515, 485:515] = 200.0  # a bright patch exactly under `center`
+    with open(pickle_path(images_dir, pid), "wb") as f:
+        pickle.dump(image, f, protocol=5)
+    conn.execute(
+        "INSERT INTO saturn_centered_scaled (product_id, regime, centering, zoom, "
+        "rotation_deg, center_row, center_col) VALUES (?, 'A', 'saturn', 1.0, 0.0, ?, ?)",
+        (pid, center, center),
+    )
+    conn.commit()
+
+    baseline_dir = run_export(
+        "saturn_centered_scaled",
+        conn=conn,
+        images_dir=images_dir,
+        output_root=tmp_path / "baseline",
+        run_ffmpeg=False,
+        annotate=False,
+    )
+    baseline_row, baseline_col = _bright_centroid(baseline_dir / "images" / "image_00000.png")
+
+    conn.execute(
+        "INSERT INTO register_override (product_id, canvas_drow, canvas_dcol, "
+        "rotation_delta_deg, scale_factor, auto_refined, e_at_flag, delta_e_at_flag, "
+        "attribution_at_flag, updated_at) VALUES (?, 60.0, 0.0, 0.0, 1.0, 0, NULL, NULL, NULL, '')",
+        (pid,),
+    )
+    conn.commit()
+
+    overridden_dir = run_export(
+        "saturn_centered_scaled",
+        conn=conn,
+        images_dir=images_dir,
+        output_root=tmp_path / "overridden",
+        run_ffmpeg=False,
+        annotate=False,
+    )
+    ov_row, ov_col = _bright_centroid(overridden_dir / "images" / "image_00000.png")
+
+    assert abs(ov_row - baseline_row) > 20  # actually moved, not a no-op
+
+    # And moved exactly where `effective_geometry` (the same function
+    # `run_export` calls) says it should -- not merely "somewhere different".
+    base = conn.execute(
+        "SELECT * FROM saturn_centered_scaled WHERE product_id = ?", (pid,)
+    ).fetchone()
+    override = conn.execute(
+        "SELECT * FROM register_override WHERE product_id = ?", (pid,)
+    ).fetchone()
+    eff = effective_geometry(base, override)
+    half = config.EXPORT_CANVAS_SIZE / 2.0
+    expected_dx, expected_dy = rotate_relative(
+        (center - eff["center_col"]) * eff["zoom"],
+        (center - eff["center_row"]) * eff["zoom"],
+        eff["rotation_deg"],
+    )
+    assert ov_col == pytest.approx(half + expected_dx, abs=1.5)
+    assert ov_row == pytest.approx(half + expected_dy, abs=1.5)
+
+
 def test_resume_skips_frames_that_are_already_rendered(exportable, images_dir, tmp_path):
     """A resumed run must not re-render what is on disk.
 
