@@ -440,6 +440,11 @@ REGISTER_JUMP_WORST_FRAC = 0.10
 REGISTER_JUMP_NEXT_FRAC = 0.10
 REGISTER_JUMP_BEST_FRAC = 0.50
 
+# `inv attribution-eval` (turn 32): how many frames to render per bucket --
+# a by-eye check of whether `attribution` is actually classifying correctly,
+# not an exhaustive review, so this stays small enough to look through.
+ATTRIBUTION_EVAL_SAMPLE_N = 40
+
 # --------------------------------------------------------------------------
 # Jump-correction annotation tool (turn 31) -- `inv annotate-jumps`
 # --------------------------------------------------------------------------

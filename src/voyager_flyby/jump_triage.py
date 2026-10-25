@@ -147,17 +147,49 @@ def render_pair(
     return img
 
 
+def attribution_candidates(conn: sqlite3.Connection, n: int | None = None) -> list[dict]:
+    """A by-eye check of whether `register_jump.attribution` is actually
+    classifying correctly (turn 32) -- not a percentile band (`candidates`'s
+    job): the worst `n` frames in each of the three failure classes, plus
+    the `n` *least* jumpy ranked frames as a "nothing's wrong here" control
+    group. 'correlator'/'anchor'/'both' are renamed to 'fail_correlator'/
+    'fail_anchor'/'fail_both' so the output directories read as failure
+    samples, not the raw attribution value.
+    """
+    n = n if n is not None else config.ATTRIBUTION_EVAL_SAMPLE_N
+    indexed = list(enumerate(ranked_jumps(conn)))  # (rank0, row), worst delta_e first
+
+    out: list[dict] = []
+    for raw, label in (
+        ("correlator", "fail_correlator"),
+        ("anchor", "fail_anchor"),
+        ("both", "fail_both"),
+    ):
+        matches = [(rank0, r) for rank0, r in indexed if r["attribution"] == raw][:n]
+        out += [{"rank0": rank0, "band": label, **dict(r)} for rank0, r in matches]
+    out += [{"rank0": rank0, "band": "good", **dict(r)} for rank0, r in indexed[-n:]]
+    return out
+
+
 def run(
     conn: sqlite3.Connection,
     out_dir: Path,
     images_dir: Path | None = None,
+    cands: list[dict] | None = None,
 ) -> dict[str, int]:
-    """Render every banded frame and write an index. Returns counts per band."""
+    """Render every banded frame and write an index. Returns counts per band.
+
+    `cands` defaults to `candidates(conn)` (the three percentile bands).
+    Pass `attribution_candidates(conn)` instead to render the attribution
+    sanity-check sample under its own bucket names, reusing this same
+    render/caption/index-writing loop rather than a second copy of it
+    (`KI-33`).
+    """
     images_dir = images_dir if images_dir is not None else config.IMAGES_DIR
     frames = export.select_frames(conn)
     index_by_pid = {row["product_id"]: i for i, row in enumerate(frames)}
 
-    cands = candidates(conn)
+    cands = cands if cands is not None else candidates(conn)
     out_dir.mkdir(parents=True, exist_ok=True)
     counts: dict[str, int] = {}
     index_rows: list[dict] = []

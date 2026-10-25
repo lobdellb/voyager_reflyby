@@ -60,7 +60,7 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-39 | The synthetic Saturn renderer (`inv synth-compare`) has no fine ring structure beyond the Cassini division, no cloud-band texture, and uses untuned photometry — stated simplifications, not oversights | Compromise | Partially fixed in turns 26/28 (ray-traced shading, both shadow directions, Cassini gap, ring illumination-angle scaling, lit/dark ring face); rest open by design. The whole analysis-by-synthesis direction is parked as of turn 29 (not under active development; code still runs, now at `voyager_flyby.experiments`) |
 | KI-40 | `register.prepare_working`'s robust scale estimate is exactly 0 (reporting "no usable pixels") on a synthetic render whose background is >50% exactly-flat black — real frames never trigger this, since sensor noise means "empty" sky always has some variance | Limitation | Found and mitigated in turn 29 (`add_noise_floor`, outside `register.py`); `register.py` itself unchanged. Direction parked as of turn 29, not pursued further |
 | KI-41 | `register.select_shift`'s `ok`/`agreement` gate isn't a reliable confidence signal on low-texture synthetic frames: 8.2% of `ok=True` results in the full turn 29 run have >20px recovery error, some as bad as 486px, concentrated at large `distance_frac` and large offsets where the frame is mostly flat ring edge/limb with little texture | Limitation | Found in turn 29's full 5,184-configuration run; not fixed. Direction parked as of turn 29, not pursued further |
-| KI-42 | `register_jump`'s correlator/anchor `attribution` is a heuristic ratio split, not an exact decomposition of the drag recurrence, and does not separately account for the offset clamp | Compromise | Open (by design, turn 30) |
+| KI-42 | `register_jump`'s correlator/anchor `attribution` is a heuristic ratio split, not an exact decomposition of the drag recurrence, and does not separately account for the offset clamp | Compromise | Open (turn 33: found not to work) |
 | KI-43 | the annotation tool's rotation/scale corrections (`register_override.rotation_delta_deg`/`scale_factor`) are independent per frame, not propagated down the chain the way translation is; whether bad-rotation/scale frames cluster into runs the way bad-position frames do (`KI-32`) is unknown | Limitation | Open (by design, turn 31) |
 | KI-44 | `register_override` lives only in the gitignored cache DB; hours of hand-correction work has no checked-in backup yet | Compromise | Open (by design, turn 31) |
 
@@ -2440,7 +2440,15 @@ archive) the clamp's own contribution to `delta_e` is folded into whichever
 of `shift_px`/`dtarget_px` the frame happens to classify under, not labelled
 separately.
 
-**Consequence.** `attribution` is a reasonable first cut for sorting
+**Update (turn 33): the heuristic does not work.** `inv attribution-eval`
+rendered the worst frames of each attribution class plus a `good` control
+and the user reviewed them by eye: the labels were wrong and bore no
+apparent relationship to what the frames show. The "reasonable first cut"
+framing below was therefore too generous -- do not use `attribution` to
+sort or prioritise frames. Cause not yet investigated (the ratio, the
+clamp, or the premise that the two causes are separable).
+
+**Consequence (original, turn 30 -- superseded by the update above).** `attribution` is a reasonable first cut for sorting
 `worst_10pct`/`next_10pct` by eye (turn 30's whole point), not a certified
 decomposition. A frame labelled `anchor` when the clamp actually did most of
 the work would not be visibly wrong to a reviewer — the clamp only ever

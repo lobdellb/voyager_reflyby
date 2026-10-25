@@ -266,6 +266,37 @@ def register_jump_triage(c, out=None):
         print(f"  {band:<12} {n:>4}")
 
 
+@task(name="attribution-eval")
+def attribution_eval(c, out=None, n=None):
+    """Render a by-eye sample of `register_jump.attribution`'s classification.
+
+    Four buckets, each the worst `n` frames of its kind (default
+    `config.ATTRIBUTION_EVAL_SAMPLE_N`): `fail_correlator`, `fail_anchor`,
+    `fail_both` (the three `attribution` values, renamed so the directory
+    reads as a failure sample), plus `good` -- the `n` *least* jumpy ranked
+    frames, as a control group. Same red/green overlay render as
+    `register-jump-triage`, just bucketed by attribution instead of
+    percentile. Writes output/attribution_evaluation/{bucket}/{product_id}.png
+    plus an index.csv.
+
+    Depends on `register_jump` (and, transitively, everything it depends on).
+    Writes nothing back to the database.
+    """
+    from pathlib import Path
+
+    from voyager_flyby import config, jump_triage
+
+    _run_stage("register_jump")
+    out_dir = Path(out) if out else config.REPO_ROOT / "output/attribution_evaluation"
+    conn = _connect()
+    cands = jump_triage.attribution_candidates(conn, n=int(n) if n is not None else None)
+    counts = jump_triage.run(conn, out_dir, cands=cands)
+    total = sum(counts.values())
+    print(f"\n[attribution_eval] {total} frames -> {out_dir}")
+    for band, cnt in sorted(counts.items()):
+        print(f"  {band:<16} {cnt:>4}")
+
+
 @task(name="annotate-jumps")
 def annotate_jumps(c, port=None):
     """Launch the browser-based jump-correction annotation tool.

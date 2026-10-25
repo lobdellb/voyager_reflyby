@@ -1727,6 +1727,19 @@ subsets: `candidates` (above) bands it; the annotation tool's
 `annotate.ranked_group` (below) slices it by a live-adjustable percentile
 range instead. One join, not two that can drift (`KI-33`).
 
+**`inv attribution-eval [--out DIR] [--n N]`** (turn 32) is the same
+red/green render, same `index.csv`, but bucketed by
+`register_jump.attribution` rather than by percentile — a by-eye check of
+whether the attribution classification itself is doing what it claims, not
+a review of which frames need hand-correcting. `jump_triage.attribution_candidates`
+takes the worst `N` frames (default `ATTRIBUTION_EVAL_SAMPLE_N`, 40) of
+each attribution value (renamed `fail_correlator`/`fail_anchor`/`fail_both`
+for the directory names) plus the `N` *least* jumpy ranked frames as a
+`good` control group, and hands that candidate list to `jump_triage.run`
+(now accepting an optional `cands` argument instead of always calling
+`candidates(conn)` itself) — the exact same render/caption/index-writing
+loop as `register-jump-triage`, just fed a different bucketing.
+
 
 ### Jump-correction annotation tool
 
@@ -1973,6 +1986,9 @@ Each task declares and runs its dependencies.
 - `inv bad-image-triage [--out DIR]` — render the hand-flagged frames for review.
 - `inv register-jump-triage [--out DIR]` — render worst-10%/next-10%/best-50%
   registration-jump pairs as red/green overlays (`KI-32`).
+- `inv attribution-eval [--out DIR] [--n N]` — render a by-eye sample of
+  `register_jump.attribution`'s classification, bucketed into
+  `fail_correlator`/`fail_anchor`/`fail_both`/`good`.
 - `inv annotate-jumps [--port N]` — serve the browser-based jump-correction
   annotation tool at `http://127.0.0.1:5057/` (`KI-32`).
 - `inv dwell-options [--out DIR]` — render every dwell-flagged frame, selected or not.

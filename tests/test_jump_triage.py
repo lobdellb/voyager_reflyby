@@ -123,6 +123,62 @@ def test_candidates_excludes_chain_seeds():
     assert jump_triage.candidates(conn) == []
 
 
+def test_attribution_candidates_buckets_by_class_and_adds_a_good_control():
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.executescript(REGISTER_SCHEMA)
+    conn.executescript(REGISTER_JUMP_SCHEMA)
+    # worst-first by delta_e; mixed attribution, plus two very-low-delta_e
+    # frames that should only ever land in "good".
+    rows = [
+        ("BAD_C", 500.0, "correlator"),
+        ("BAD_A", 400.0, "anchor"),
+        ("BAD_BOTH", 300.0, "both"),
+        ("MID_C", 200.0, "correlator"),
+        ("MID_A", 150.0, "anchor"),
+        ("CALM_1", 2.0, "anchor"),
+        ("CALM_2", 1.0, "correlator"),
+    ]
+    for pid, delta_e, attrib in rows:
+        conn.execute("INSERT INTO register (product_id, status) VALUES (?, 'chained')", (pid,))
+        conn.execute(
+            "INSERT INTO register_jump (product_id, e, delta_e, shift_px, dtarget_px, attribution) "
+            "VALUES (?, ?, ?, 10.0, 10.0, ?)",
+            (pid, delta_e, delta_e, attrib),
+        )
+    conn.commit()
+
+    cands = jump_triage.attribution_candidates(conn, n=1)
+    by_band = {c["band"]: c["product_id"] for c in cands}
+    assert by_band["fail_correlator"] == "BAD_C"
+    assert by_band["fail_anchor"] == "BAD_A"
+    assert by_band["fail_both"] == "BAD_BOTH"
+    assert by_band["good"] == "CALM_2"  # the single smallest delta_e overall
+
+
+def test_attribution_candidates_n_caps_each_bucket():
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.executescript(REGISTER_SCHEMA)
+    conn.executescript(REGISTER_JUMP_SCHEMA)
+    for i in range(10):
+        pid = f"C{i}"
+        delta_e = 100.0 - i
+        conn.execute("INSERT INTO register (product_id, status) VALUES (?, 'chained')", (pid,))
+        conn.execute(
+            "INSERT INTO register_jump (product_id, e, delta_e, shift_px, dtarget_px, attribution) "
+            "VALUES (?, ?, ?, 10.0, 10.0, 'correlator')",
+            (pid, delta_e, delta_e),
+        )
+    conn.commit()
+
+    cands = jump_triage.attribution_candidates(conn, n=3)
+    assert sum(1 for c in cands if c["band"] == "fail_correlator") == 3
+    assert sum(1 for c in cands if c["band"] == "good") == 3
+    assert sum(1 for c in cands if c["band"] == "fail_anchor") == 0
+    assert sum(1 for c in cands if c["band"] == "fail_both") == 0
+
+
 # --------------------------------------------------------------------------
 # canvas_u8() / the red-green composite: pixel-level checks
 # --------------------------------------------------------------------------
