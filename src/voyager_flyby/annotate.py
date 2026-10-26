@@ -254,3 +254,131 @@ def auto_register(
         drow=manual_canvas_drow - res.drow * per,
         dcol=manual_canvas_dcol - res.dcol * per,
     )
+
+
+# --------------------------------------------------------------------------
+# checked-in backup (KI-44): data/inputs/register_overrides.json
+# --------------------------------------------------------------------------
+
+OVERRIDES_FORMAT = 1
+
+OVERRIDES_UNITS = {
+    "canvas_drow/canvas_dcol": (
+        "canvas px (EXPORT_CANVAS_SIZE canvas), added to the frame's centre as "
+        "delta/zoom_base source px; row positive = down, col positive = right. "
+        "A DELTA on top of saturn_centered_scaled + register, not absolute."
+    ),
+    "rotation_delta_deg": "degrees, added to the base rotation_deg",
+    "scale_factor": "multiplier on the base zoom (1.0 = unchanged)",
+    "context.*": (
+        "read-only snapshot of the frame's geometry when this file was written; "
+        "NOT read back on import. Use it to tell whether the base geometry the "
+        "delta was authored against has since changed."
+    ),
+}
+
+_CONTEXT_SQL = """
+SELECT m.image_time, m.instrument_name, m.filter_name,
+       s.zoom AS base_zoom, s.center_row AS base_center_row, s.center_col AS base_center_col,
+       s.rotation_deg AS base_rotation_deg, s.centering,
+       r.drow AS register_drow, r.dcol AS register_dcol,
+       r.canvas_drow AS register_canvas_drow, r.canvas_dcol AS register_canvas_dcol,
+       r.status AS register_status, r.chain_id AS register_chain_id,
+       r.agreement AS register_agreement,
+       g.saturn_row AS spice_saturn_row, g.saturn_col AS spice_saturn_col,
+       g.saturn_eq_radius_px, g.saturn_polar_radius_px, g.pole_pos_angle_deg,
+       c.cog_row, c.cog_col,
+       j.e AS jump_e, j.delta_e AS jump_delta_e
+FROM image_metadata m
+LEFT JOIN saturn_centered_scaled s USING (product_id)
+LEFT JOIN register r USING (product_id)
+LEFT JOIN spice_geometry g USING (product_id)
+LEFT JOIN image_cog c USING (product_id)
+LEFT JOIN register_jump j USING (product_id)
+WHERE m.product_id = ?
+"""
+
+
+def _git_head() -> str | None:
+    import subprocess
+
+    try:
+        return subprocess.run(
+            ["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+        ).stdout.strip()
+    except Exception:
+        return None
+
+
+def export_overrides(conn: sqlite3.Connection, path: Path) -> int:
+    """Write every `register_override` row, plus the context needed to judge it
+    later, to a JSON file meant to be checked in. Returns the row count."""
+    import json
+
+    ensure_schema(conn)
+    frames = export.select_frames(conn)
+    order = {r["product_id"]: i for i, r in enumerate(frames)}
+    entries = []
+    for row in conn.execute("SELECT * FROM register_override ORDER BY product_id"):
+        pid = row["product_id"]
+        ctx = conn.execute(_CONTEXT_SQL, (pid,)).fetchone()
+        context = {k: ctx[k] for k in ctx.keys()} if ctx is not None else {}
+        if context.get("image_time") is not None:
+            context["image_time"] = str(context["image_time"])
+        i = order.get(pid)
+        context["frame_number"] = i
+        context["prior_product_id"] = frames[i - 1]["product_id"] if i else None
+        entries.append({**{k: row[k] for k in row.keys()}, "context": context})
+    entries.sort(key=lambda e: (e["context"].get("image_time") or "", e["product_id"]))
+    doc = {
+        "format": OVERRIDES_FORMAT,
+        "what": "hand corrections from the annotation tool (`inv annotate-jumps`); "
+        "table `register_override` in data/cache/voyager_cache.sqlite",
+        "units": OVERRIDES_UNITS,
+        "written_at": dt.datetime.now(dt.UTC).isoformat(),
+        "git_head": _git_head(),
+        "pipeline": {
+            k: getattr(config, k)
+            for k in (
+                "EXPORT_CANVAS_SIZE",
+                "EXPORT_SOURCE_SIZE",
+                "EXPORT_FRAMERATE",
+                "REGISTER_DRAG_HALFLIFE_S",
+                "REGISTER_WHITENING_GAMMA",
+                "REGISTER_MAX_OFFSET_PX",
+                "REGISTER_ANCHOR_PRIOR_SIGMA",
+                "REGISTER_ANCHOR_PRIOR_WEIGHT",
+                "REGISTER_ANNOTATE_SEARCH_RADIUS_PX",
+                "TILT_INBOUND_TARGET_PA_DEG",
+                "TILT_OUTBOUND_TARGET_PA_DEG",
+            )
+        }
+        | {
+            "DWELL_WINDOW_START": config.DWELL_WINDOW_START.isoformat(),
+            "DWELL_WINDOW_END": config.DWELL_WINDOW_END.isoformat(),
+        },
+        "count": len(entries),
+        "overrides": entries,
+    }
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(doc, indent=1, sort_keys=False) + "\n")
+    return len(entries)
+
+
+def import_overrides(conn: sqlite3.Connection, path: Path) -> int:
+    """Upsert every override in a file written by `export_overrides`. The
+    `context` block is ignored. Returns the row count."""
+    import json
+
+    doc = json.loads(Path(path).read_text())
+    if doc.get("format") != OVERRIDES_FORMAT:
+        raise ValueError(f"{path}: unknown format {doc.get('format')!r}")
+    ensure_schema(conn)
+    for e in doc["overrides"]:
+        conn.execute(
+            f"INSERT OR REPLACE INTO register_override ({COLUMNS}) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            tuple(e[c.strip()] for c in COLUMNS.split(",")),
+        )
+    conn.commit()
+    return len(doc["overrides"])

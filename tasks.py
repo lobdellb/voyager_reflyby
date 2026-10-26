@@ -315,6 +315,36 @@ def annotate_jumps(c, port=None):
     app.run(port=port or config.REGISTER_ANNOTATE_PORT, debug=False)
 
 
+@task(name="export-overrides")
+def export_overrides(c, path=None):
+    """Dump `register_override` (hand corrections) to data/inputs/register_overrides.json.
+
+    The checked-in backup for KI-44. Commit the file; restore with
+    `inv import-overrides`.
+    """
+    from pathlib import Path
+
+    from voyager_flyby import annotate, config
+
+    path = Path(path) if path else config.REPO_ROOT / "data" / "inputs" / "register_overrides.json"
+    conn = _connect()
+    n = annotate.export_overrides(conn, path)
+    print(f"[export-overrides] {n} override(s) -> {path}")
+
+
+@task(name="import-overrides")
+def import_overrides(c, path=None):
+    """Upsert hand corrections from data/inputs/register_overrides.json into the DB."""
+    from pathlib import Path
+
+    from voyager_flyby import annotate, config
+
+    path = Path(path) if path else config.REPO_ROOT / "data" / "inputs" / "register_overrides.json"
+    conn = _connect()
+    n = annotate.import_overrides(conn, path)
+    print(f"[import-overrides] {n} override(s) <- {path}")
+
+
 @task(name="dwell-options")
 def dwell_options(c, out=None):
     """Render every dwell-flagged frame for curation, selected or not.

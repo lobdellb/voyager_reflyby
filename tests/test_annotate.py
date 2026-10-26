@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from voyager_flyby import annotate, config
+from voyager_flyby.stages.cog import SCHEMA as COG_SCHEMA
 from voyager_flyby.stages.ingest import SCHEMA as METADATA_SCHEMA
 from voyager_flyby.stages.ingest import pickle_path
 from voyager_flyby.stages.normalize import SCHEMA as NORM_SCHEMA
@@ -256,6 +257,7 @@ def _schema(conn):
     conn.executescript(SCHEMA_GEOMETRY)
     conn.executescript(REGISTER_SCHEMA)
     conn.executescript(REGISTER_JUMP_SCHEMA)
+    conn.executescript(COG_SCHEMA)
 
 
 def test_ranked_group_slices_by_count_not_value(conn, images_dir):
@@ -345,3 +347,37 @@ def test_auto_register_raises_without_a_prior_frame(conn, images_dir):
         annotate.auto_register(
             conn, images_dir, "F0", manual_canvas_drow=0.0, manual_canvas_dcol=0.0
         )
+
+
+def test_export_import_overrides_round_trip(conn, images_dir, tmp_path):
+    _schema(conn)
+    _frame(conn, images_dir, "F0", 0, status="seeded", e=0.0, delta_e=None)
+    _frame(conn, images_dir, "F1", 1, e=400.0, delta_e=400.0, zoom=2.0)
+    conn.commit()
+    annotate.save_override(
+        conn,
+        "F1",
+        canvas_drow=-12.5,
+        canvas_dcol=7.0,
+        rotation_delta_deg=1.5,
+        scale_factor=0.98,
+        auto_refined=True,
+        e_at_flag=400.0,
+        delta_e_at_flag=390.0,
+        attribution_at_flag="anchor",
+    )
+    path = tmp_path / "overrides.json"
+    assert annotate.export_overrides(conn, path) == 1
+
+    import json
+
+    entry = json.loads(path.read_text())["overrides"][0]
+    assert entry["context"]["prior_product_id"] == "F0"
+    assert entry["context"]["frame_number"] == 1
+    assert entry["context"]["base_zoom"] == 2.0
+
+    before = dict(annotate.get_override(conn, "F1"))
+    conn.execute("DELETE FROM register_override")
+    conn.commit()
+    assert annotate.import_overrides(conn, path) == 1
+    assert dict(annotate.get_override(conn, "F1")) == before

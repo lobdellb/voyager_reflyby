@@ -2495,7 +2495,7 @@ rotation/scale fix forward too.
 
 ## KI-44 — `register_override` has no checked-in backup
 
-**Category:** Compromise **Status:** Open (by design, turn 31)
+**Category:** Compromise **Status:** Mitigated (turn 34): `data/inputs/register_overrides.json`, written by `inv export-overrides` and restored by `inv import-overrides`. Re-run the export and commit after each annotation session; it is a manual step, not automatic.
 **Found:** turn 31 build **Where:** `src/voyager_flyby/annotate.py`, `data/cache/voyager_cache.sqlite`
 
 Every hand correction the annotation tool saves lands in

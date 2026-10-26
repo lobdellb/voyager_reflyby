@@ -169,7 +169,9 @@ Rules:
   as `datetime.datetime`.
 - Pickled numpy arrays: `data/cache/images/{product_id}.pkl` (pickle protocol 5,
   `numpy.ndarray[float32]` of shape `(1000, 1000)`).
-- Hand-curated inputs, checked in. There are two, and only two:
+- Hand-curated inputs, checked in. There are three (the third,
+  `register_overrides.json`, is the annotation tool's backup, described under
+  "Jump-correction annotation tool"); the first two are:
   `data/inputs/image_quality_labels.json` — the hand review's verdict, reason,
   note, measured triage class and dwell flag for all 245 reviewed frames (159
   good, 86 bad, 109 dwell candidates) — and `data/inputs/dwell_sequence.json`,
@@ -1846,7 +1848,10 @@ unchanged.
 
 `register_override` is **not** derived/recomputable and is deliberately
 absent from `reset-derived`'s table list — dropping it would destroy hand
-correction effort. It currently has no checked-in backup (`KI-44`).
+correction effort. Its checked-in backup is `data/inputs/register_overrides.json`
+(`inv export-overrides` writes it, `inv import-overrides` restores it); the file
+carries the units, the pipeline config and, per frame, a read-only snapshot of the
+base geometry the delta was authored against (`KI-44`).
 
 The frontend is a single static page (`annotate_static/index.html` +
 `app.js`, vanilla JS, no build step, no framework) talking to a local Flask
@@ -1991,6 +1996,9 @@ Each task declares and runs its dependencies.
   `fail_correlator`/`fail_anchor`/`fail_both`/`good`.
 - `inv annotate-jumps [--port N]` — serve the browser-based jump-correction
   annotation tool at `http://127.0.0.1:5057/` (`KI-32`).
+- `inv export-overrides [--path P]` / `inv import-overrides [--path P]` — dump
+  `register_override` to / restore it from `data/inputs/register_overrides.json`
+  (`KI-44`).
 - `inv dwell-options [--out DIR]` — render every dwell-flagged frame, selected or not.
 - `inv excluded [--out DIR]` — render every frame the hand review rejected.
 - `inv dwell-window-review [--out DIR]` — render the frames the dwell section cuts out.
