@@ -23,7 +23,7 @@ from pathlib import Path
 import requests
 
 from voyager_flyby import config, db
-from voyager_flyby.pipeline import Stage
+from voyager_flyby.pipeline import LOCATION_REASON, STAGE_SCOPED, Stage
 
 HORIZONS_API_URL = "https://ssd.jpl.nasa.gov/api/horizons.api"
 
@@ -72,10 +72,20 @@ def parse_vector_table(raw: str) -> list[tuple[datetime, float, float, float, fl
 class HorizonsStage(Stage):
     name = "horizons"
     depends_on = ("ingest",)
+    table = "horizons_state"
+    expensive = True
+    cost = "network: one JPL Horizons fetch"
+    config_exclude = {"EXTERNAL_DIR": LOCATION_REASON}
 
     def __init__(self, external_dir: Path | None = None):
         base = Path(external_dir) if external_dir else config.EXTERNAL_DIR
         self.raw_file = base / "horizons" / "state.txt"
+
+    def pending(self, conn: sqlite3.Connection) -> set[str]:
+        """`{""}` unless the stage-scoped row exists and the raw file is on disk."""
+        if "" in db.done_ids(conn, self.name) and self.raw_file.exists():
+            return set()
+        return {STAGE_SCOPED}
 
     def run(self, conn: sqlite3.Connection) -> None:
         conn.execute(SCHEMA)

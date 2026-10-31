@@ -28,6 +28,7 @@ import numpy as np
 from PIL import Image
 
 from voyager_flyby import config, export
+from voyager_flyby.placement import FrameSequence
 from voyager_flyby.stages.ingest import pickle_path
 
 INDEX_COLUMNS = (
@@ -127,10 +128,11 @@ def render_pair(
 ) -> Image.Image:
     """Prior frame in red, current (jump-side) frame in green, summed.
 
-    Both rows must come from `export.select_frames` -- they carry the
-    register-corrected `center_row`/`center_col`, `zoom`, `rotation_deg` and
-    `p01`/`p99` that `export` actually used, so this is the frame as it would
-    appear in the film, not the raw source.
+    Both rows must come from `placement.FrameSequence`, composed
+    `upto="register"` -- they carry the register-corrected
+    `center_row`/`center_col`, `zoom`, `rotation_deg` and the `p01`/`p99` that
+    `export` uses, so this is the frame as it would appear in the film before
+    any hand override, not the raw source.
     """
     with open(pickle_path(images_dir, prior_row["product_id"]), "rb") as f:
         prior_image = pickle.load(f)
@@ -186,8 +188,9 @@ def run(
     (`KI-33`).
     """
     images_dir = images_dir if images_dir is not None else config.IMAGES_DIR
-    frames = export.select_frames(conn)
-    index_by_pid = {row["product_id"]: i for i, row in enumerate(frames)}
+    # Composed `upto="register"`: diagnostics judge the un-overridden geometry
+    # `register_jump` measured, not the hand-corrected film.
+    seq = FrameSequence.load(conn)
 
     cands = cands if cands is not None else candidates(conn)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -196,14 +199,16 @@ def run(
 
     for n, c in enumerate(cands, 1):
         pid = c["product_id"]
-        i = index_by_pid.get(pid)
+        i = seq.index(pid)
         if i is None or i == 0:
             # Not in this run's render list, or no predecessor to pair with --
             # should not happen for a frame `register_jump` itself ranked
             # (it walked this identical list), but never silently mispair.
-            print(f"[jump_triage] WARNING: {pid} has no predecessor in select_frames; skipping")
+            print(
+                f"[jump_triage] WARNING: {pid} has no predecessor in the frame sequence; skipping"
+            )
             continue
-        current_row, prior_row = frames[i], frames[i - 1]
+        prior_row, current_row = seq.window(pid, before=1, upto="register")
 
         caption = [
             f"frame {i:05d}  {c['band']}",

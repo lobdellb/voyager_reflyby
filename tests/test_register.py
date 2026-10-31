@@ -510,7 +510,7 @@ def test_the_stage_runs_end_to_end(tmp_path):
     from voyager_flyby.stages.spice import SCHEMA_GEOMETRY as SPICE_SCHEMA
 
     # PARSE_DECLTYPES so TIMESTAMP columns come back as datetimes, as
-    # `db.connect` does -- `export.select_frames` compares them to the dwell
+    # `db.connect` does -- frame selection (`placement`) compares them to the dwell
     # window and a string would raise.
     conn = sqlite3.connect(":memory:", detect_types=sqlite3.PARSE_DECLTYPES)
     conn.row_factory = sqlite3.Row
@@ -705,7 +705,7 @@ def test_the_stage_is_resumable(tmp_path):
     from voyager_flyby.stages.spice import SCHEMA_GEOMETRY as SPICE_SCHEMA
 
     # PARSE_DECLTYPES so TIMESTAMP columns come back as datetimes, as
-    # `db.connect` does -- `export.select_frames` compares them to the dwell
+    # `db.connect` does -- frame selection (`placement`) compares them to the dwell
     # window and a string would raise.
     conn = sqlite3.connect(":memory:", detect_types=sqlite3.PARSE_DECLTYPES)
     conn.row_factory = sqlite3.Row
@@ -753,6 +753,87 @@ def test_the_stage_is_resumable(tmp_path):
     stage.run(conn)
     again = {r["product_id"]: r["canvas_drow"] for r in conn.execute("SELECT * FROM register")}
     assert again == first
+
+
+def test_the_stage_resumes_from_pipeline_state_and_recomputes_to_the_end(tmp_path):
+    """Turn 35: `register` keeps `pipeline_state` rows like every stage, so a
+    dirtied middle frame is where it resumes -- and, because the chain carries
+    state forward, every later frame is recomputed too, done or not. Nothing
+    before it is touched. Each row records the base geometry it consumed.
+    """
+    import pickle
+    import sqlite3
+
+    from voyager_flyby import db
+    from voyager_flyby.stages.cog import SCHEMA as COG_SCHEMA
+    from voyager_flyby.stages.ingest import SCHEMA as METADATA_SCHEMA
+    from voyager_flyby.stages.ingest import pickle_path
+    from voyager_flyby.stages.normalize import SCHEMA as NORM_SCHEMA
+    from voyager_flyby.stages.register import RegisterStage
+    from voyager_flyby.stages.saturn_centered_scaled import SCHEMA as SCALED_SCHEMA
+    from voyager_flyby.stages.spice import SCHEMA_GEOMETRY as SPICE_SCHEMA
+
+    conn = sqlite3.connect(":memory:", detect_types=sqlite3.PARSE_DECLTYPES)
+    conn.row_factory = sqlite3.Row
+    db.ensure_pipeline_state(conn)
+    for schema in (METADATA_SCHEMA, SPICE_SCHEMA, SCALED_SCHEMA, COG_SCHEMA, NORM_SCHEMA):
+        conn.executescript(schema)
+    images = tmp_path / "images"
+    images.mkdir()
+    pids = [f"MID{i:05d}_GEOMED" for i in range(4)]
+    for i, (pid, shift) in enumerate(zip(pids, [(0, 0), (4, -3), (-2, 5), (3, 3)], strict=True)):
+        big = np.zeros((1000, 1000), dtype=np.float32)
+        big[300:700, 300:700] = _scene(shift)
+        with open(pickle_path(images, pid), "wb") as f:
+            pickle.dump(big, f, protocol=5)
+        conn.execute(
+            "INSERT INTO image_metadata (product_id, image_time, instrument_name, is_used) "
+            "VALUES (?, ?, 'IMAGING SCIENCE SUBSYSTEM - NARROW ANGLE', 1)",
+            (pid, dt.datetime(1980, 9, 1, 0, i, tzinfo=dt.UTC)),
+        )
+        conn.execute(
+            "INSERT INTO spice_geometry (product_id, has_pointing, saturn_row, saturn_col, "
+            "saturn_eq_radius_px, pole_pos_angle_deg) VALUES (?, 1, 500.0, 500.0, 60.0, 45.0)",
+            (pid,),
+        )
+        conn.execute(
+            "INSERT INTO saturn_centered_scaled (product_id, regime, centering, zoom, "
+            "center_row, center_col) VALUES (?, 'A', 'saturn', 1.0, 500.0, ?)",
+            (pid, 500.0 + i),
+        )
+        conn.execute("INSERT INTO histogram_norm VALUES (?, 0.0, 100.0)", (pid,))
+        conn.execute(
+            "INSERT INTO image_cog (product_id, cog_row, cog_col) VALUES (?, 500.0, 500.0)",
+            (pid,),
+        )
+    conn.commit()
+
+    stage = RegisterStage(images_dir=images)
+    stage.run(conn)
+    assert db.done_ids(conn, "register") == set(pids)
+    first = {r["product_id"]: dict(r) for r in conn.execute("SELECT * FROM register")}
+    for i, pid in enumerate(pids):  # the stamps: the base it was measured against
+        assert first[pid]["zoom_used"] == 1.0
+        assert first[pid]["in_base_center_row"] == 500.0
+        assert first[pid]["in_base_center_col"] == 500.0 + i
+    assert stage.pending(conn) == set()
+
+    # Dirty frame 2 only, and mark every row so a rewrite is visible.
+    db.clear_state(conn, "register", pids[2])
+    conn.execute("UPDATE register SET work_px = -1")
+    conn.commit()
+    assert stage.pending(conn) == {pids[2]}
+    # Frame 0's pickle is gone: re-measuring frame 1 (which needs it) would fail.
+    pickle_path(images, pids[0]).unlink()
+
+    stage.run(conn)
+    after = {r["product_id"]: dict(r) for r in conn.execute("SELECT * FROM register")}
+    assert after[pids[0]]["work_px"] == -1 and after[pids[1]]["work_px"] == -1, "redone before"
+    for pid in pids[2:]:  # recomputed, frame 3 included although it was still "done"
+        assert after[pid]["work_px"] != -1
+        for k in ("canvas_drow", "canvas_dcol", "status", "chain_id"):
+            assert after[pid][k] == first[pid][k], (pid, k)
+    assert db.done_ids(conn, "register") == set(pids)
 
 
 # --------------------------------------------------------------------------
@@ -890,10 +971,10 @@ def test_a_sub_pixel_shift_is_measured_not_rounded_away():
 
 
 def test_the_stage_reads_the_raw_centre_not_its_own_output(tmp_path):
-    """BUG 1. `export.select_frames` returns `center_row + register.drow`, so a
-    stage that took its centre from there would add its offset on top of itself
-    on any re-run over a populated table. `frames()` must read
-    `saturn_centered_scaled` directly.
+    """BUG 1. The film's geometry is `base + register`, so a stage that took its
+    centre from there would add its offset on top of itself on any re-run over
+    a populated table. `frames()` must use the base layer alone
+    (`FrameSequence` composed `upto="base"`).
     """
     import pickle
     import sqlite3
@@ -956,5 +1037,5 @@ def test_the_stage_reads_the_raw_centre_not_its_own_output(tmp_path):
     row = RegisterStage(images_dir=images).frames(conn)[0]
     assert row["center_row"] == 500.0, (
         f"got {row['center_row']}, so the stage is reading its own output back "
-        "through export.select_frames"
+        "through a geometry composed past the base layer"
     )

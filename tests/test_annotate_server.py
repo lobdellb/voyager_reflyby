@@ -9,7 +9,7 @@ import pytest
 from PIL import Image
 
 from voyager_flyby import annotate, config, db
-from voyager_flyby.annotate_server import create_app
+from voyager_flyby.annotate_server import _edit_state, create_app
 from voyager_flyby.stages.ingest import SCHEMA as METADATA_SCHEMA
 from voyager_flyby.stages.ingest import pickle_path
 from voyager_flyby.stages.normalize import SCHEMA as NORM_SCHEMA
@@ -139,21 +139,69 @@ def test_frame_edit_state_defaults_then_reflects_a_saved_override(app_and_db, cl
     }
     _, db_path = app_and_db
     conn = db.connect(db_path)
-    annotate.save_override(
+    _save_delta(conn, "F1", 7.0, 0.0)
+    conn.close()
+    resp = client.get("/api/frame/F1")
+    assert resp.get_json()["edit_state"]["canvas_drow"] == pytest.approx(7.0, abs=1e-9)
+
+
+def _save_delta(conn, pid, drow, dcol, *, rot=0.0, scale=1.0):
+    return annotate.save_from_delta(
         conn,
-        "F1",
-        canvas_drow=7.0,
-        canvas_dcol=0.0,
-        rotation_delta_deg=0.0,
-        scale_factor=1.0,
+        pid,
+        canvas_drow=drow,
+        canvas_dcol=dcol,
+        rotation_delta_deg=rot,
+        scale_factor=scale,
         auto_refined=False,
         e_at_flag=None,
         delta_e_at_flag=None,
         attribution_at_flag=None,
     )
+
+
+def test_edit_state_inverts_the_save_conversion(app_and_db):
+    """Delta -> pin (save) -> delta (edit state) is the identity to 1e-9, at a
+    zoom that is not 1 and with a `register` offset under the frame."""
+    _, db_path = app_and_db
+    conn = db.connect(db_path)
+    conn.execute("UPDATE saturn_centered_scaled SET zoom = 2.75, rotation_deg = -7.0")
+    conn.execute("UPDATE register SET drow = 13.25, dcol = -41.5")
+    conn.commit()
+    rng = np.random.default_rng(31)
+    for _ in range(25):
+        delta = {
+            "canvas_drow": float(rng.uniform(-900, 900)),
+            "canvas_dcol": float(rng.uniform(-900, 900)),
+            "rotation_delta_deg": float(rng.uniform(-5, 5)),
+            "scale_factor": float(rng.uniform(0.8, 1.2)),
+        }
+        _save_delta(
+            conn,
+            "F1",
+            delta["canvas_drow"],
+            delta["canvas_dcol"],
+            rot=delta["rotation_delta_deg"],
+            scale=delta["scale_factor"],
+        )
+        ctx = annotate.frame_context(conn, "F1")
+        state = _edit_state(annotate.get_override(conn, "F1"), ctx["current"])
+        for k, v in delta.items():
+            assert state[k] == pytest.approx(v, abs=1e-9), k
     conn.close()
-    resp = client.get("/api/frame/F1")
-    assert resp.get_json()["edit_state"]["canvas_drow"] == 7.0
+
+
+def test_edit_state_follows_the_pin_when_register_moves(app_and_db, client):
+    """The pin is what was approved: after `register` moves under a pinned
+    frame, the edit state is the delta that still lands on the pin."""
+    _, db_path = app_and_db
+    conn = db.connect(db_path)
+    _save_delta(conn, "F1", 7.0, 0.0)
+    conn.execute("UPDATE register SET drow = 5.0 WHERE product_id = 'F1'")  # zoom 1
+    conn.commit()
+    conn.close()
+    state = client.get("/api/frame/F1").get_json()["edit_state"]
+    assert state["canvas_drow"] == pytest.approx(2.0, abs=1e-9)
 
 
 def test_ellipse_endpoint_moves_with_candidate_translation(client):
@@ -196,6 +244,27 @@ def test_current_png_moves_with_candidate_translation(client):
     assert abs(moved_col - base_col) < 5
 
 
+def _red_centroid(resp):
+    arr = np.array(Image.open(__import__("io").BytesIO(resp.data)))
+    red = arr[:, :, 0].astype(np.float64)
+    ys, xs = np.nonzero(red > red.max() / 2)
+    return ys.mean(), xs.mean()
+
+
+def test_prior_png_renders_the_prior_frames_stored_pin(app_and_db, client):
+    """`prior.png` shows the predecessor at its effective placement: a pin on
+    F0 (F1's prior) must move the red pixels, by exactly the pinned shift
+    (zoom 1: the pin 40 source px down puts the content 40 canvas px up)."""
+    base_row, base_col = _red_centroid(client.get("/api/frame/F1/prior.png"))
+    _, db_path = app_and_db
+    conn = db.connect(db_path)
+    _save_delta(conn, "F0", 40.0, 0.0)
+    conn.close()
+    row, col = _red_centroid(client.get("/api/frame/F1/prior.png"))
+    assert row == pytest.approx(base_row - 40.0, abs=1.5)
+    assert col == pytest.approx(base_col, abs=1.5)
+
+
 def test_prior_png_404_for_the_first_frame(client):
     resp = client.get("/api/frame/F0/prior.png")
     assert resp.status_code == 404
@@ -236,7 +305,17 @@ def test_save_endpoint_persists_and_stamps_jump_metrics(client):
     )
     assert resp.status_code == 200
     body = resp.get_json()
-    assert body["canvas_drow"] == 3.0
+    # stored as a pin (zoom 1, base centre 500, no register offset) ...
+    assert body["pin_center_row"] == 503.0
+    assert body["pin_center_col"] == 498.0
+    assert body["rotation_delta_deg"] == 1.0
+    assert body["scale_factor"] == 1.01
+    assert body["authored_base_zoom"] == 1.0
+    assert body["authored_base_center_row"] == 500.0
+    assert body["authored_register_drow"] == 0.0
+    # ... which converts back to the delta that was sent
+    assert body["edit_state"]["canvas_drow"] == pytest.approx(3.0, abs=1e-9)
+    assert body["edit_state"]["canvas_dcol"] == pytest.approx(-2.0, abs=1e-9)
     assert body["e_at_flag"] == 400.0
     assert body["delta_e_at_flag"] == 400.0
     assert body["attribution_at_flag"] == "both"
@@ -244,3 +323,11 @@ def test_save_endpoint_persists_and_stamps_jump_metrics(client):
     # reflected back by the group listing and the frame endpoint
     group = client.get("/api/group?lower=0&upper=100").get_json()["frames"]
     assert next(f for f in group if f["product_id"] == "F1")["has_override"] is True
+    state = client.get("/api/frame/F1").get_json()["edit_state"]
+    assert state["canvas_drow"] == pytest.approx(3.0, abs=1e-9)
+    assert state["scale_factor"] == 1.01
+
+
+def test_save_endpoint_404_for_a_frame_outside_the_film(client):
+    resp = client.post("/api/frame/NOPE/save", json={"canvas_drow": 1.0, "canvas_dcol": 1.0})
+    assert resp.status_code == 404

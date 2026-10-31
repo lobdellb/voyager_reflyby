@@ -25,7 +25,7 @@ from typing import Any
 import requests
 
 from voyager_flyby import config, db
-from voyager_flyby.pipeline import Stage
+from voyager_flyby.pipeline import LOCATION_REASON, Stage, all_products_pending, listdir
 
 OPUS_METADATA_URL = "https://opus.pds-rings.seti.org/opus/api/metadata/{opus_id}.json"
 CONNECT_RETRIES = 5  # transient connection failures only; HTTP errors fail hard
@@ -95,10 +95,19 @@ def parse_response(raw: str) -> dict[str, float | None]:
 class OpusStage(Stage):
     name = "opus"
     depends_on = ("ingest",)
+    table = "opus_geometry"
+    expensive = True
+    cost = "network: one OPUS request per product without a cached response"
+    config_exclude = {"EXTERNAL_DIR": LOCATION_REASON}
 
     def __init__(self, external_dir: Path | None = None):
         base = Path(external_dir) if external_dir else config.EXTERNAL_DIR
         self.raw_dir = base / "opus"
+
+    def pending(self, conn: sqlite3.Connection) -> set[str]:
+        """Every product without a done row *and* a raw response on disk (a
+        missing raw file overrides "done", as `run` treats it)."""
+        return all_products_pending(conn, self.name, listdir(self.raw_dir), ".json")
 
     def raw_path(self, product_id: str) -> Path:
         return self.raw_dir / f"{product_id}.json"

@@ -42,7 +42,8 @@ from pathlib import Path
 import numpy as np
 
 from voyager_flyby import config, db, register
-from voyager_flyby.pipeline import Stage
+from voyager_flyby.pipeline import LOCATION_REASON, STAGE_SCOPED, Stage, film_ids
+from voyager_flyby.placement import FrameSequence
 from voyager_flyby.stages.ingest import pickle_path
 
 SCHEMA = """
@@ -59,13 +60,21 @@ CREATE TABLE IF NOT EXISTS register (
   zoom_used      REAL,
   work_px        INTEGER,
   chain_id       INTEGER,
-  status         TEXT
+  status         TEXT,
+  in_base_center_row REAL,
+  in_base_center_col REAL
 )
 """
 
+# The consumed-input stamps (turn 35 brief §5.3): the base geometry each row
+# was measured against. `zoom_used` predates them; the two centre columns were
+# added in place by `db.ensure_columns`, which is why they sit at the end.
+STAMP_COLUMNS = {"in_base_center_row": "REAL", "in_base_center_col": "REAL"}
+
 COLUMNS = (
     "product_id, drow, dcol, canvas_drow, canvas_dcol, shift_drow, shift_dcol, "
-    "agreement, candidate_rank, zoom_used, work_px, chain_id, status"
+    "agreement, candidate_rank, zoom_used, work_px, chain_id, status, "
+    "in_base_center_row, in_base_center_col"
 )
 
 COMMIT_EVERY = 200
@@ -102,63 +111,107 @@ def chain_breaks(a, b) -> str | None:
 
 
 class RegisterStage(Stage):
+    """Frame-to-frame registration, tracked in `pipeline_state` like every
+    other stage (turn 35, brief §5.1): `inv mark-dirty register` and
+    `--cascade` reach it, and it resumes from the first film frame without a
+    completion row.
+
+    Each row stamps the base geometry it consumed (`zoom_used`,
+    `in_base_center_row/col`). A stamp that no longer matches
+    `saturn_centered_scaled` -- `KI-45`, where the schedule was recomputed
+    under a finished `register` -- marks the row stale, and because the chain
+    carries state forward (`chained`), the pipeline dirties from the earliest
+    stale frame to the end of the film.
+    """
+
     name = "register"
-    depends_on = ("ingest", "qc", "spice", "saturn_centered_scaled")
+    # `cog` (the drag target and anchor read from `image_cog`) and `normalize`
+    # (the film's frame list refuses frames without `histogram_norm`) were read
+    # but undeclared until turn 35, so a config change in either never
+    # cascaded here -- the same class of gap as `KI-45`.
+    depends_on = ("ingest", "qc", "spice", "normalize", "cog", "saturn_centered_scaled")
+    table = "register"
+    expensive = True
+    cost = "46 min for a full run"
+    chained = True
+    stamps = {
+        "zoom_used": ("saturn_centered_scaled", "zoom"),
+        "in_base_center_row": ("saturn_centered_scaled", "center_row"),
+        "in_base_center_col": ("saturn_centered_scaled", "center_col"),
+    }
+    config_exclude = {
+        "IMAGES_DIR": LOCATION_REASON,
+        "SOURCE_FILES_DIR": LOCATION_REASON,  # reached only via stages.ingest (pickle_path)
+    }
 
     def __init__(self, images_dir: Path | None = None):
         self.images_dir = Path(images_dir) if images_dir else config.IMAGES_DIR
 
+    def pending(self, conn: sqlite3.Connection) -> set[str]:
+        """Film frames (`FrameSequence`'s list) without a completion row;
+        `{""}` while the film's frame list cannot be built yet."""
+        film = film_ids(conn)
+        if film is None:
+            return {STAGE_SCOPED}
+        return set(film) - db.done_ids(conn, self.name)
+
+    def scope(self, conn: sqlite3.Connection) -> set[str] | None:
+        """Only film frames' stamps matter: an orphan row (a frame since
+        dropped from the film) is never read and never recomputed."""
+        film = film_ids(conn)
+        return set(film) if film is not None else None
+
     def frames(self, conn: sqlite3.Connection) -> list[dict]:
-        """The sequence the export will actually render, in order.
+        """The sequence the export will actually render, in order, at **base**
+        geometry.
 
-        Taken from `export.select_frames` rather than rebuilt, so the chain runs
-        over exactly the frames that end up on screen -- the camera-by-date rule,
-        the filter exclusions and the dwell cut all apply -- and cannot drift out
-        of step with the film.
+        Taken from `placement.FrameSequence` rather than rebuilt, so the chain
+        runs over exactly the frames that end up on screen -- the camera-by-date
+        rule, the filter exclusions and the dwell cut all apply -- and cannot
+        drift out of step with the film. Each row is composed `upto="base"`:
+        this stage *produces* the `register` layer, so it must measure against
+        the schedule's own centre and never read its own output back.
         """
-        from voyager_flyby import export
-
         cog = {
             r["product_id"]: (r["cog_row"], r["cog_col"])
             for r in conn.execute("SELECT product_id, cog_row, cog_col FROM image_cog")
         }
-        # The *raw* centre, read straight from the schedule. It must NOT come
-        # from `export.select_frames`, whose query is
-        #     center_row + COALESCE(register.drow, 0.0)
-        # -- so once this table has rows the stage would read back its own
-        # output and add the offset on top of itself. `select_frames` is used
-        # only for *which* frames and in *what order*.
-        raw = {
-            r["product_id"]: (r["center_row"], r["center_col"])
-            for r in conn.execute(
-                "SELECT product_id, center_row, center_col FROM saturn_centered_scaled"
-            )
-        }
+        seq = FrameSequence.load(conn)
         out = []
-        for r in export.select_frames(conn):
-            d = dict(r)
-            d["center_row"], d["center_col"] = raw.get(
-                r["product_id"], (r["center_row"], r["center_col"])
-            )
-            d["cog_row"], d["cog_col"] = cog.get(r["product_id"], (None, None))
+        for pid in seq:
+            d = seq.row(pid, upto="base")
+            d["cog_row"], d["cog_col"] = cog.get(pid, (None, None))
             out.append(d)
         return out
 
     def run(self, conn: sqlite3.Connection) -> None:
         conn.execute(SCHEMA)
+        db.ensure_columns(conn, "register", STAMP_COLUMNS)
         db.assert_schema(conn, "register", COLUMNS)
         conn.commit()
 
         rows = self.frames(conn)
-        done = {
+        state_done = db.done_ids(conn, self.name)
+        stored = {
             r["product_id"]: r
             for r in conn.execute("SELECT * FROM register WHERE status IS NOT NULL")
         }
-        print(f"[register] {len(rows)} rendered frames; {len(done)} already chained")
+        print(
+            f"[register] {len(rows)} rendered frames; "
+            f"{sum(r['product_id'] in state_done for r in rows)} recorded done"
+        )
 
+        # Resume at the first film frame without a completion row. Everything
+        # after it is recomputed too, done or not: the chain carries state
+        # forward, so a frame after a recomputed one is only valid if it is
+        # recomputed as well (turn 35 brief §5.1). The frame before the start
+        # must have a stored row to resume the chain from; if it somehow does
+        # not, start earlier.
         start = 0
-        while start < len(rows) and rows[start]["product_id"] in done:
+        while start < len(rows) and rows[start]["product_id"] in state_done:
             start += 1
+        while start > 0 and rows[start - 1]["product_id"] not in stored:
+            start -= 1
         if start >= len(rows):
             print("[register] nothing to do")
             print(summary(conn))
@@ -167,7 +220,7 @@ class RegisterStage(Stage):
         # Resume from the last committed frame's chain state, not from the top.
         state = None
         if start > 0:
-            prev = done[rows[start - 1]["product_id"]]
+            prev = stored[rows[start - 1]["product_id"]]
             state = {
                 "offset": np.array([prev["canvas_drow"], prev["canvas_dcol"]], dtype=float),
                 "chain_id": prev["chain_id"],
@@ -269,7 +322,8 @@ class RegisterStage(Stage):
 
             counts[status] = counts.get(status, 0) + 1
             conn.execute(
-                f"INSERT OR REPLACE INTO register ({COLUMNS}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                f"INSERT OR REPLACE INTO register ({COLUMNS}) "
+                f"VALUES ({', '.join('?' * len(COLUMNS.split(', ')))})",
                 (
                     row["product_id"],
                     float(offset[0] / max(zoom, 1e-6)),
@@ -284,8 +338,12 @@ class RegisterStage(Stage):
                     work,
                     chain_id,
                     status,
+                    # stamps: the raw base centre this row was measured against
+                    row["center_row"],
+                    row["center_col"],
                 ),
             )
+            db.mark_done(conn, self.name, row["product_id"])  # same transaction as the row
             state = {"offset": offset, "chain_id": chain_id, "prev": row}
             if (i + 1) % COMMIT_EVERY == 0:
                 conn.commit()
@@ -295,6 +353,32 @@ class RegisterStage(Stage):
         for k, v in sorted(counts.items(), key=lambda kv: -kv[1]):
             print(f"[register]   {k}: {v}")
         print(summary(conn))
+
+
+def backfill_state(conn: sqlite3.Connection) -> dict[str, int]:
+    """One-off (turn 35, plan §5.6): give `register` the `pipeline_state`
+    rows it never kept, and drop the dead `limb_fit` stage's rows (Q8).
+
+    Before turn 35 `register` resumed from its own `status IS NOT NULL` and
+    wrote no completion rows, which is why `mark-dirty --cascade` could not
+    reach it (`KI-45`). This inserts one row per `register` row with a status:
+    honest bookkeeping -- these rows *were* computed. Whether they are still
+    *valid* is the stamps' job (`RegisterStage.stamps`), which on today's
+    database flag them. Idempotent; one transaction.
+    """
+    if not db.table_exists(conn, "register"):
+        inserted = 0
+    else:
+        before = len(db.done_ids(conn, "register"))
+        conn.execute(
+            "INSERT OR IGNORE INTO pipeline_state (stage, product_id, completed_at) "
+            "SELECT 'register', product_id, ? FROM register WHERE status IS NOT NULL",
+            (dt.datetime.now(dt.UTC),),
+        )
+        inserted = len(db.done_ids(conn, "register")) - before
+    limb = conn.execute("DELETE FROM pipeline_state WHERE stage = 'limb_fit'").rowcount
+    conn.commit()
+    return {"register_rows_inserted": inserted, "limb_fit_rows_deleted": limb}
 
 
 def summary(conn: sqlite3.Connection) -> str:

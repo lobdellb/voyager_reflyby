@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from voyager_flyby import config
+from voyager_flyby import config, db
 from voyager_flyby.export import (
     _place_saturn_centered,
     _place_saturn_centered_scaled,
@@ -98,6 +98,11 @@ def _add(conn, images_dir, pid, time, instrument, value=50.0, filter_name="CLEAR
         (pid, time, instrument, filter_name),
     )
     conn.execute("INSERT INTO histogram_norm VALUES (?, 0.0, 100.0)", (pid,))
+    # recorded done, as the real stages would: the export refuses pending inputs
+    # (turn 35). No spice_geometry row: saturn_centered falls back to
+    # source-centred, which is what the --compare tests exercise.
+    db.mark_done(conn, "normalize", pid)
+    db.mark_done(conn, "spice", pid)
     with open(pickle_path(images_dir, pid), "wb") as f:
         pickle.dump(np.full((1000, 1000), value, dtype=np.float32), f, protocol=5)
 
@@ -199,6 +204,14 @@ def test_run_export_basic(exportable, images_dir, tmp_path):
     assert out_dir.name.startswith("export_basic_")
 
 
+def test_every_recipe_declares_the_stages_it_consumes():
+    """The stale-input check (turn 35) is keyed by recipe: a recipe added
+    without an entry would be checked against nothing."""
+    from voyager_flyby.export import RECIPE_STAGES, RECIPES
+
+    assert set(RECIPE_STAGES) == set(RECIPES)
+
+
 def test_run_export_unknown_recipe(exportable):
     with pytest.raises(ValueError, match="unknown export recipe"):
         run_export("fancy", conn=exportable)
@@ -233,6 +246,7 @@ def test_run_export_applies_register_override(conn, images_dir, tmp_path):
         "rotation_deg, center_row, center_col) VALUES (?, 'A', 'saturn', 1.0, 0.0, ?, ?)",
         (pid, center, center),
     )
+    _fresh_register(conn, pid)
     conn.commit()
 
     baseline_dir = run_export(
@@ -245,11 +259,11 @@ def test_run_export_applies_register_override(conn, images_dir, tmp_path):
     )
     baseline_row, baseline_col = _bright_centroid(baseline_dir / "images" / "image_00000.png")
 
+    # a pin 60 source px below the base centre (zoom 1)
     conn.execute(
-        "INSERT INTO register_override (product_id, canvas_drow, canvas_dcol, "
-        "rotation_delta_deg, scale_factor, auto_refined, e_at_flag, delta_e_at_flag, "
-        "attribution_at_flag, updated_at) VALUES (?, 60.0, 0.0, 0.0, 1.0, 0, NULL, NULL, NULL, '')",
-        (pid,),
+        "INSERT INTO register_override (product_id, pin_center_row, pin_center_col, "
+        "rotation_delta_deg, scale_factor, updated_at) VALUES (?, ?, ?, 0.0, 1.0, '')",
+        (pid, center + 60.0, center),
     )
     conn.commit()
 
@@ -265,8 +279,9 @@ def test_run_export_applies_register_override(conn, images_dir, tmp_path):
 
     assert abs(ov_row - baseline_row) > 20  # actually moved, not a no-op
 
-    # And moved exactly where `effective_geometry` (the same function
-    # `run_export` calls) says it should -- not merely "somewhere different".
+    # And moved exactly where `effective_geometry` (a wrapper over the same
+    # `placement.compose` `run_export` renders through) says it should -- not
+    # merely "somewhere different".
     base = conn.execute(
         "SELECT * FROM saturn_centered_scaled WHERE product_id = ?", (pid,)
     ).fetchone()
@@ -779,8 +794,30 @@ def test_frames_csv_resolves_frames_inside_a_dwell_hold(
 # --------------------------------------------------------------------------
 
 
+def _fresh_register(conn, pid):
+    """A zero `register` row for `pid`, stamped against its current base and
+    recorded done -- what a real run leaves, so the export's stale-input check
+    (turn 35) passes for the geometry recipes."""
+    from voyager_flyby.stages.register import SCHEMA as REGISTER_SCHEMA
+
+    conn.execute(REGISTER_SCHEMA)
+    b = conn.execute(
+        "SELECT zoom, center_row, center_col FROM saturn_centered_scaled WHERE product_id = ?",
+        (pid,),
+    ).fetchone()
+    conn.execute(
+        "INSERT OR REPLACE INTO register (product_id, drow, dcol, canvas_drow, canvas_dcol, "
+        "zoom_used, chain_id, status, in_base_center_row, in_base_center_col) "
+        "VALUES (?, 0.0, 0.0, 0.0, 0.0, ?, 1, 'seeded', ?, ?)",
+        (pid, b["zoom"], b["center_row"], b["center_col"]),
+    )
+    db.mark_done(conn, "saturn_centered_scaled", pid)
+    db.mark_done(conn, "register", pid)
+
+
 def _scaled_rows(conn, zoom, rotation_deg):
-    """Give every frame a saturn_centered_scaled row with this zoom and rotation."""
+    """Give every frame a saturn_centered_scaled row with this zoom and rotation
+    (and a fresh zero `register` row on top)."""
     conn.execute(SCALED_SCHEMA)
     conn.execute("DELETE FROM saturn_centered_scaled")
     for r in conn.execute("SELECT product_id FROM image_metadata").fetchall():
@@ -790,6 +827,7 @@ def _scaled_rows(conn, zoom, rotation_deg):
             " VALUES (?, 'A', ?, 'saturn', ?, 499.5, 499.5)",
             (r["product_id"], zoom, rotation_deg),
         )
+        _fresh_register(conn, r["product_id"])
     conn.commit()
 
 

@@ -84,6 +84,85 @@ def clear_state(conn: sqlite3.Connection, stage: str, product_id: str | None = N
     return cur.rowcount
 
 
+def clear_states(conn: sqlite3.Connection, stage: str, product_ids) -> int:
+    """Delete completion rows for many products of one stage. Does NOT commit:
+    the caller owns the transaction (an auto-dirty records the new config
+    fingerprint in the same one, `pipeline.run_stages`)."""
+    cur = conn.executemany(
+        "DELETE FROM pipeline_state WHERE stage = ? AND product_id = ?",
+        [(stage, pid) for pid in product_ids],
+    )
+    return cur.rowcount
+
+
+def table_exists(conn: sqlite3.Connection, name: str) -> bool:
+    sql = "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?"
+    return conn.execute(sql, (name,)).fetchone() is not None
+
+
+def table_columns(conn: sqlite3.Connection, table: str) -> list[str]:
+    return [r[1] for r in conn.execute(f"PRAGMA table_info({table})")]
+
+
+def ensure_columns(conn: sqlite3.Connection, table: str, columns: dict[str, str]) -> list[str]:
+    """Append any of `columns` ({name: SQL type}) the table lacks. Returns those added.
+
+    The one exception to "a schema change means drop and re-run" (turn 35),
+    the same kind SPEC already makes for indexes: a new **nullable** column
+    changes no stored value, so it can be added in place. `ALTER TABLE ... ADD
+    COLUMN` appends, so the stage's `COLUMNS` string lists such columns **at
+    the end** and `assert_schema` stays exact. Used for the consumed-input
+    stamp columns, whose NULL on an existing row means "unknown, so stale".
+    No-op when the table does not exist yet (its CREATE will carry them).
+    Does not commit.
+    """
+    have = table_columns(conn, table)
+    if not have:
+        return []
+    added = [c for c in columns if c not in have]
+    for c in added:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {c} {columns[c]}")
+    return added
+
+
+# --------------------------------------------------------------------------
+# stage_config: each stage's recorded config fingerprint (turn 35 brief §5.2)
+# --------------------------------------------------------------------------
+
+STAGE_CONFIG_SCHEMA = """
+CREATE TABLE IF NOT EXISTS stage_config (
+  stage        TEXT NOT NULL,
+  key          TEXT NOT NULL,
+  value_repr   TEXT NOT NULL,
+  recorded_at  TIMESTAMP NOT NULL,
+  PRIMARY KEY (stage, key)
+)
+"""
+
+
+def recorded_config(conn: sqlite3.Connection, stage: str) -> dict[str, str]:
+    """`{key: value_repr}` last recorded for `stage`; empty if none (or no table).
+
+    Read-only: never creates the table, so `inv status` can call it on a
+    read-only connection.
+    """
+    if not table_exists(conn, "stage_config"):
+        return {}
+    rows = conn.execute("SELECT key, value_repr FROM stage_config WHERE stage = ?", (stage,))
+    return {r[0]: r[1] for r in rows}
+
+
+def record_config(conn: sqlite3.Connection, stage: str, fingerprint: dict[str, str]) -> None:
+    """Replace `stage`'s recorded fingerprint. Does NOT commit (caller's transaction)."""
+    conn.execute(STAGE_CONFIG_SCHEMA)
+    now = datetime.now(UTC)
+    conn.execute("DELETE FROM stage_config WHERE stage = ?", (stage,))
+    conn.executemany(
+        "INSERT INTO stage_config (stage, key, value_repr, recorded_at) VALUES (?, ?, ?, ?)",
+        [(stage, k, v, now) for k, v in sorted(fingerprint.items())],
+    )
+
+
 def horizons_state_at(
     conn: sqlite3.Connection, t: datetime
 ) -> tuple[tuple[float, float, float, float, float, float] | None, str | None]:

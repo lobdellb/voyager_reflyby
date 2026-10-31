@@ -38,7 +38,7 @@ import requests
 import spiceypy as sp
 
 from voyager_flyby import config, db, spice_geom
-from voyager_flyby.pipeline import Stage
+from voyager_flyby.pipeline import LOCATION_REASON, Stage
 
 CONNECT_RETRIES = 5  # transient connection failures only; HTTP errors fail hard
 COMMIT_EVERY = 200
@@ -278,6 +278,14 @@ def coverage_summary(conn: sqlite3.Connection) -> str:
 class SpiceStage(Stage):
     name = "spice"
     depends_on = ("ingest", "qc")
+    table = "spice_geometry"
+    config_exclude = {
+        "SPICE_DIR": LOCATION_REASON,
+        # Where missing kernels are downloaded from. Which kernels are used is
+        # SPICE_KERNELS (fingerprinted), and each file's sha256 is recorded in
+        # spice_kernels.
+        "SPICE_NAIF_BASE": "download mirror for missing kernels; SPICE_KERNELS names the files",
+    }
 
     def __init__(self, spice_dir: Path | None = None):
         self.spice_dir = Path(spice_dir) if spice_dir else config.SPICE_DIR

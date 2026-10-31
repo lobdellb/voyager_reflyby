@@ -38,6 +38,14 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from voyager_flyby import config, dwell, scale_schedule, triage
+from voyager_flyby.placement import (
+    FrameSequence,
+    Transform,
+    compose,
+    pin_from_delta,
+    pin_from_row,
+)
+from voyager_flyby.placement import select_camera as select_camera  # re-exported (turn 35)
 from voyager_flyby.stages.ingest import pickle_path
 
 FONT_DIRS = [
@@ -61,21 +69,6 @@ def _load_font(size: int = config.ANNOTATE_FONT_SIZE) -> ImageFont.FreeTypeFont:
         f"font {config.ANNOTATE_FONT_NAME!r} not found (looked in PIL's search path and "
         f"{[str(d) for d in FONT_DIRS]})"
     )
-
-
-def select_camera(image_time: datetime, instrument_name: str) -> bool:
-    """Which camera a frame must come from.
-
-    Degraded-pointing windows win over the date rule: there the C-kernel record
-    is unrelated to where the camera actually looked, and the wide-angle field
-    covers 253% of the canvas against narrow angle's 34%, so Saturn stays whole
-    rather than being truncated while it drifts (turn 6).
-    """
-    if scale_schedule.in_degraded_window(image_time):
-        return instrument_name == config.DEGRADED_POINTING_CAMERA
-    in_window = config.CAMERA_SWITCH_START <= image_time < config.CAMERA_SWITCH_END
-    wanted = config.INSTRUMENT_WA if in_window else config.INSTRUMENT_NA
-    return instrument_name == wanted
 
 
 # --------------------------------------------------------------------------
@@ -300,6 +293,11 @@ def _place_saturn_centered(row) -> Placement | None:
 
 
 def _place_saturn_centered_scaled(row) -> Placement | None:
+    """The composed geometry, unrotated.
+
+    Consumes `Transform.zoom` and `Transform.center_row/col` (from
+    `FrameSequence.row`); ignores `Transform.rotation_deg`.
+    """
     keys = row.keys()
     if "zoom" not in keys or row["zoom"] is None or row["center_row"] is None:
         return None
@@ -307,7 +305,10 @@ def _place_saturn_centered_scaled(row) -> Placement | None:
 
 
 def _place_saturn_stabilized(row) -> Placement | None:
-    """As saturn_centered_scaled, plus de-rotation so Saturn's pole stands up."""
+    """As saturn_centered_scaled, plus de-rotation so Saturn's pole stands up.
+
+    Consumes every `Transform` field: `zoom`, `rotation_deg`, `center_row/col`.
+    """
     base = _place_saturn_centered_scaled(row)
     if base is None:
         return None
@@ -520,8 +521,9 @@ def dwell_insertion_point(frames: list[sqlite3.Row]) -> int | None:
     code spliced 15 s of closest-approach stills onto the *front* of a
     departure-only clip).
 
-    Straddling also guarantees the returned index is reachable: `select_frames`
-    has already dropped everything strictly inside the window, so the frame at
+    Straddling also guarantees the returned index is reachable: frame selection
+    (`placement.select_rows`) has already dropped everything strictly inside the
+    window, so the frame at
     this index is the first one at or after the window's end.
     """
     before = sum(1 for r in frames if r["image_time"] <= config.DWELL_WINDOW_START)
@@ -534,127 +536,168 @@ def select_frames(
     limit: int | None = None,
     since: str | None = None,
     until: str | None = None,
-) -> list[sqlite3.Row]:
-    """The export frame list: used images, camera- and filter-filtered, time-ordered.
+) -> list[dict]:
+    """The export frame list, with `register` folded into the centre and the
+    hand override **not** applied -- a compatibility wrapper (turn 35).
 
-    Built once and shared by every recipe in a run -- a comparison is only
-    honest if both videos cover exactly the same frames. Every join is a LEFT
-    join (and the optional ones are skipped entirely when the table does not
-    exist) so a missing row never silently drops a frame. histogram_norm is a
-    LEFT join too: a frame that survives every selection rule but has no
-    brightness thresholds is a *loud* failure, because an inner join there meant
-    an interrupted `inv normalize` would quietly shorten the film instead.
+    Frame selection (is_used, camera-by-date, `EXPORT_EXCLUDED_FILTERS`,
+    `since`/`until`, the dwell cut, the unnormalized-frame and nothing-to-export
+    errors, `limit`) now lives in `placement.FrameSequence`; this returns its
+    rows composed `upto="register"`, which is what the old SQL fold
+    (`center_row + COALESCE(register.drow, 0.0)`) returned, to float rounding:
+    the composer adds `(drow * zoom) / zoom`, which can differ from `drow` in
+    the last bit (measured max 1.1e-13 px on the real film). Rows are dicts
+    rather than `sqlite3.Row`s; both support `r["x"]` and `r.keys()`.
 
-    Frames whose filter is in config.EXPORT_EXCLUDED_FILTERS are dropped here
-    rather than upstream: they stay is_used and keep their stage rows.
+    Kept for the parked callers (`experiments/synth_render.py`,
+    `src/analysis/notebook_centering.py`). New code uses `FrameSequence`
+    directly.
     """
-    tables = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    joins, columns = (
-        "",
-        ["product_id", "image_time", "instrument_name", "filter_name", "p01", "p99"],
+    seq = FrameSequence.load(conn, limit=limit, since=since, until=until)
+    return [seq.row(pid, upto="register") for pid in seq]
+
+
+def preview_transform(base_row) -> Transform:
+    """The geometry the annotation tool displays a frame at: a row composed
+    `upto="register"`, with a NULL zoom read as 1 and a NULL rotation as 0.
+
+    The tool's deltas are authored against exactly this, so the save path
+    (delta -> pin), the edit-state path (pin -> delta) and the preview
+    (`effective_geometry`) all build it here -- the conversions invert each
+    other only if they agree on the zoom the delta is in.
+    """
+    return Transform(
+        base_row["zoom"] or 1.0,
+        base_row["rotation_deg"] or 0.0,
+        base_row["center_row"],
+        base_row["center_col"],
     )
-    if "spice_geometry" in tables:
-        joins += " LEFT JOIN spice_geometry USING (product_id)"
-        columns += [
-            "saturn_col",
-            "saturn_row",
-            "has_pointing",
-            "saturn_eq_radius_px",
-            "saturn_polar_radius_px",
-            "pole_pos_angle_deg",
-        ]
-    if "saturn_centered_scaled" in tables:
-        joins += " LEFT JOIN saturn_centered_scaled USING (product_id)"
-        centre = ["center_row", "center_col"]
-        if "register" in tables:
-            # The registration correction is added here rather than written back
-            # into saturn_centered_scaled, which keeps the dependency one-way:
-            # register reads the schedule, the export reads both. Writing it back
-            # would make the two stages depend on each other.
-            joins += " LEFT JOIN register USING (product_id)"
-            centre = [
-                "center_row + COALESCE(register.drow, 0.0) AS center_row",
-                "center_col + COALESCE(register.dcol, 0.0) AS center_col",
-            ]
-        columns += ["zoom", "paste_row", "paste_col", *centre, "centering", "rotation_deg"]
-    rows = conn.execute(
-        f"""
-        SELECT {", ".join(columns)}
-        FROM image_metadata LEFT JOIN histogram_norm USING (product_id){joins}
-        WHERE is_used = 1
-        ORDER BY image_time ASC, product_id ASC
-        """
-    ).fetchall()
-    if not rows:
-        raise RuntimeError("nothing to export: no is_used images")
-
-    selected, unnormalized = [], []
-    for row in rows:
-        if row["image_time"] is None:
-            raise RuntimeError(f"{row['product_id']}: is_used image has no image_time")
-        if row["instrument_name"] not in (config.INSTRUMENT_NA, config.INSTRUMENT_WA):
-            print(
-                f"[export] WARNING: {row['product_id']} has unexpected instrument "
-                f"{row['instrument_name']!r}; skipping"
-            )
-            continue
-        # An unknown (NULL) filter is kept: "unknown" must not mean "drop".
-        if row["filter_name"] in config.EXPORT_EXCLUDED_FILTERS:
-            continue
-        if since and row["image_time"].strftime("%Y-%m-%d") < since:
-            continue
-        if until and row["image_time"].strftime("%Y-%m-%d") >= until:
-            continue
-        # The dwell section replaces the timelapse strictly between its two
-        # endpoints; the endpoints themselves stay as video frames.
-        if config.DWELL_WINDOW_START < row["image_time"] < config.DWELL_WINDOW_END:
-            continue
-        if select_camera(row["image_time"], row["instrument_name"]):
-            # Checked here, after every selection rule, so an unnormalized frame
-            # that was never going to be in the film cannot block the export.
-            if row["p01"] is None or row["p99"] is None:
-                unnormalized.append(row["product_id"])
-            selected.append(row)
-    if unnormalized:
-        raise RuntimeError(
-            f"{len(unnormalized)} frame(s) in the film have no histogram_norm row, "
-            f"e.g. {unnormalized[:5]}. Run `inv normalize` (these would previously "
-            "have been dropped from the video without a word)."
-        )
-    return selected[:limit] if limit else selected
 
 
-def effective_geometry(base_row, override_row: sqlite3.Row | None) -> dict:
-    """`base_row`'s placement (as `select_frames` computed it, or a
-    candidate not-yet-saved edit state shaped the same way), adjusted by
-    `override_row`'s deltas if there is one.
+def effective_geometry(base_row, override_row) -> dict:
+    """`base_row`'s placement adjusted by an override, through
+    `placement.compose` -- the annotation tool's preview path.
 
-    `register_override`'s own home is `annotate.py` (it is a hand-correction
-    table, not a pipeline stage), but this formula lives here: `run_export`
-    applies it too, since a saved correction must show up in the actual
-    film, not just the annotation tool's own preview, and the one-way
-    dependency has to point export -> annotate's data, never the reverse
-    (`annotate.py` imports this function back). One formula, not two that
-    can drift (`KI-33`).
+    `base_row` is a frame composed `upto="register"` (`FrameSequence.row`), or
+    a candidate not-yet-saved edit state shaped the same way. `override_row`
+    is one of:
+
+    * a stored, **pin-form** `register_override` row (it has
+      `pin_center_row`): its absolute centre and rotation/scale deltas, read
+      by `placement.pin_from_row` -- the same read `FrameSequence` does;
+    * the tool's candidate edit, a **delta** (`canvas_drow/dcol` in px at
+      `base_row`'s zoom, plus rotation and scale deltas), made a `Pin` by
+      `placement.pin_from_delta`;
+    * None.
+
+    Either way the pin is applied by `compose`, so the tool's preview and
+    `run_export` share one formula, not two that can drift (`KI-33`).
+
+    A NULL zoom reads as 1 and a NULL rotation as 0, as this function always
+    has. Returns `{center_row, center_col, zoom, rotation_deg}`.
     """
-    zoom = base_row["zoom"] or 1.0
-    center_row = base_row["center_row"]
-    center_col = base_row["center_col"]
-    rotation_deg = base_row["rotation_deg"] or 0.0
+    at = preview_transform(base_row)
+    pin = None
     if override_row is not None:
-        canvas_drow = override_row["canvas_drow"] or 0.0
-        canvas_dcol = override_row["canvas_dcol"] or 0.0
-        center_row = center_row + canvas_drow / max(zoom, 1e-6)
-        center_col = center_col + canvas_dcol / max(zoom, 1e-6)
-        rotation_deg = rotation_deg + (override_row["rotation_delta_deg"] or 0.0)
-        scale_factor = override_row["scale_factor"]
-        zoom = zoom * (scale_factor if scale_factor is not None else 1.0)
+        if "pin_center_row" in override_row.keys():
+            pin = pin_from_row(override_row)
+        else:
+            pin = pin_from_delta(
+                at,
+                override_row["canvas_drow"],
+                override_row["canvas_dcol"],
+                override_row["rotation_delta_deg"],
+                override_row["scale_factor"],
+            )
+    t = compose(at, None, pin, upto="override")
     return {
-        "center_row": center_row,
-        "center_col": center_col,
-        "zoom": zoom,
-        "rotation_deg": rotation_deg,
+        "center_row": t.center_row,
+        "center_col": t.center_col,
+        "zoom": t.zoom,
+        "rotation_deg": t.rotation_deg,
     }
+
+
+# --------------------------------------------------------------------------
+# stale inputs (turn 35 brief §5.4)
+# --------------------------------------------------------------------------
+
+# The pipeline stages each recipe actually consumes. `basic` reads only the
+# brightness thresholds; `saturn_centered` adds SPICE's predicted centre; the
+# scaled recipes read the composed geometry -- base and `register` -- and
+# nothing from spice_geometry directly (spice reaches them through the base,
+# whose own staleness the pipeline handles when the base is rebuilt).
+RECIPE_STAGES = {
+    "basic": ("normalize",),
+    "saturn_centered": ("normalize", "spice"),
+    "saturn_centered_scaled": ("normalize", "saturn_centered_scaled", "register"),
+    "saturn_stabilized": ("normalize", "saturn_centered_scaled", "register"),
+}
+
+# Recipes that compose the geometry layers, so every frame needs a row in each.
+GEOMETRY_RECIPES = {"saturn_centered_scaled", "saturn_stabilized"}
+
+STALE_BANNER = "STALE INPUTS: see stale.txt"
+
+
+class StaleInputs(RuntimeError):
+    """The export's inputs are stale or incomplete; `problems` lists them.
+
+    `inv export` prints them and exits non-zero; `--allow-stale` renders
+    anyway, writing them to `stale.txt` and burning `STALE_BANNER` into every
+    frame.
+    """
+
+    def __init__(self, problems: list[str]):
+        super().__init__(
+            "the export's inputs are stale or incomplete (re-run the stages named, or pass "
+            "--allow-stale to render anyway with a banner on every frame):\n  "
+            + "\n  ".join(problems)
+        )
+        self.problems = problems
+
+
+def input_problems(conn: sqlite3.Connection, seq: FrameSequence, recipes: list[str]) -> list[str]:
+    """Why this render's inputs cannot be trusted, as human-readable lines.
+
+    Read-only (`pipeline.freshness` never dirties). For every stage the
+    recipes consume: a config change since the stage was recorded, stale
+    consumed-input stamps, and pending work -- the last two restricted to the
+    frames in *this* render, so `--limit`/`--since` judge only what they show.
+    For the geometry recipes, also every frame without a base or `register`
+    row. Empty when the render can be trusted.
+    """
+    from voyager_flyby import pipeline
+
+    names: list[str] = []
+    for recipe in recipes:
+        names += [n for n in RECIPE_STAGES[recipe] if n not in names]
+    frames = set(seq)
+    n = len(frames)
+
+    out = []
+    for s in pipeline.freshness(conn, names):
+        if s.kind == "config":
+            out.append(f"{s.stage}: {s.reason} (since its rows were computed)")
+            continue
+        ids = [p for p in s.product_ids if p in frames]
+        if s.product_ids == (pipeline.STAGE_SCOPED,):
+            out.append(f"{s.stage}: {s.reason}")
+        elif ids:
+            out.append(
+                f"{s.stage} [{s.kind}]: {s.reason} -- {len(ids)} of this render's {n} frame(s), "
+                f"e.g. {', '.join(ids[:3])}"
+            )
+    if GEOMETRY_RECIPES & set(recipes):
+        no_base = [pid for pid in seq if seq.transform(pid, upto="base") is None]
+        no_reg = [pid for pid in seq if seq.register_delta(pid) is None]
+        for what, ids in (("saturn_centered_scaled (base)", no_base), ("register", no_reg)):
+            if ids:
+                out.append(
+                    f"{len(ids)} of this render's {n} frame(s) have no {what} row, "
+                    f"e.g. {', '.join(ids[:3])}"
+                )
+    return out
 
 
 def _dir_bytes(path: Path) -> int:
@@ -697,6 +740,7 @@ def _render_dwell_section(
     manifest: FrameManifest | None = None,
     meta: dict | None = None,
     triage: bool = False,
+    banner: str | None = None,
 ) -> int:
     """Emit the held stills. Returns the last output frame index written.
 
@@ -719,8 +763,12 @@ def _render_dwell_section(
                 f"hold  {entry.hold_seconds:g}s  [{entry.stretch}]",
                 f"pid   {entry.product_id}",
             ]
+            colors = [config.ANNOTATE_COLOR] * len(lines)
+            if banner:
+                lines.append(banner)
+                colors.append(config.TRIAGE_FLAG_COLOR)
             bg = config.TRIAGE_ANNOTATE_BG_COLOR if triage else None
-            _annotate(img, font, lines, bg_color=bg)
+            _annotate(img, font, lines, bg_color=bg, colors=colors)
         count = entry.frame_count(config.EXPORT_FRAMERATE)
         for recipe in recipes:
             first = frame_dirs[recipe] / f"image_{index + 1:05d}.png"
@@ -759,7 +807,19 @@ def run_export(
     run_ffmpeg: bool = True,
     dwell_sequence: list[dwell.DwellEntry] | None = None,
     resume: Path | str | None = None,
+    allow_stale: bool = False,
 ) -> Path:
+    """Render the film (PNG frames + manifest, then ffmpeg).
+
+    Refuses stale or incomplete inputs (turn 35 brief §5.4): before anything is
+    written, `input_problems` checks every stage the recipes consume, and any
+    problem raises `StaleInputs`. `allow_stale=True` renders anyway, writing
+    the problems to `<run_dir>/stale.txt` and adding `STALE_BANNER` to every
+    frame's caption (annotation is forced on, as `triage_annotate` does).
+    Every run writes `<run_dir>/override_review.txt` -- `product_id<TAB>reason`
+    per hand override whose rotation/scale delta now sits on a different base
+    (`FrameSequence.override_review`); empty when there are none.
+    """
     recipes = ["basic", "saturn_centered"] if compare else [name]
     for recipe in recipes:
         if recipe not in RECIPES:
@@ -785,30 +845,50 @@ def run_export(
     out_dir = Path(resume) if resume else output_root / f"export_{label}_{stamp}"
     if resume and not out_dir.is_dir():
         raise RuntimeError(f"cannot resume: {out_dir} does not exist")
+
+    # Every layer -- base, `register`, and the hand override (turn 31) -- is
+    # composed by `placement.compose` inside the sequence; the film is the one
+    # caller that asks for `upto="override"`. The `register` stage, the jump
+    # diagnostics and the annotation tool ask for lower layers, because they
+    # must keep seeing the un-annotated geometry they were built against.
+    seq = FrameSequence.load(conn, limit=limit, since=since, until=until)
+    frames = seq.rows  # metadata + base geometry; rendering uses seq.row(..., "override")
+    if not frames:
+        raise RuntimeError("no frames survived the camera-by-date and filter rules")
+
+    # Stale or incomplete inputs stop the render before anything is written.
+    problems = input_problems(conn, seq, recipes)
+    if problems and not allow_stale:
+        raise StaleInputs(problems)
+
     frame_dirs = {r: out_dir / (f"images_{r}" if compare else "images") for r in recipes}
     for d in frame_dirs.values():
         d.mkdir(parents=True, exist_ok=bool(resume))
-
-    frames = select_frames(conn, limit=limit, since=since, until=until)
-    if not frames:
-        raise RuntimeError("no frames survived the camera-by-date and filter rules")
     print(f"[export] {len(frames)} frames, recipes: {', '.join(recipes)}")
 
-    # Hand corrections from the annotation tool (turn 31) apply here, not in
-    # `select_frames` itself: that function is also read internally by the
-    # `register` stage's own chain measurement and by `register_jump`/
-    # `jump_triage`'s diagnostics, which must keep seeing the plain,
-    # un-annotated geometry they were built against -- only the actual
-    # rendered film should prefer `register_override`.
-    overrides: dict = {}
-    if "register_override" in {
-        r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
-    }:
-        overrides = {
-            r["product_id"]: r for r in conn.execute("SELECT * FROM register_override")
-        }
-        if overrides:
-            print(f"[export] {len(overrides)} frame(s) have a hand-corrected register_override")
+    banner = None
+    if problems:
+        (out_dir / "stale.txt").write_text(
+            "This render was made with --allow-stale. Its inputs had these problems:\n"
+            + "".join(f"  {p}\n" for p in problems)
+        )
+        banner = STALE_BANNER
+        if not triage_annotate:
+            annotate = True  # the banner lives in the caption, so force one on
+        print(f"[export] WARNING: rendering with {len(problems)} stale-input problem(s):")
+        for p in problems:
+            print(f"[export]   {p}")
+        print(f"[export] listed in {out_dir / 'stale.txt'}; every frame carries the banner")
+    review = seq.override_review()
+    (out_dir / "override_review.txt").write_text("".join(f"{pid}\t{why}\n" for pid, why in review))
+    if review:
+        print(
+            f"[export] {len(review)} hand override(s) listed for review in "
+            f"{out_dir / 'override_review.txt'}"
+        )
+    pinned = sum(1 for pid in seq if seq.pin(pid) is not None)
+    if pinned:
+        print(f"[export] {pinned} frame(s) have a hand-corrected register_override")
 
     dwell_entries = dwell.load_sequence() if dwell_sequence is None else dwell_sequence
     problems = dwell.validate(dwell_entries, set(triage.dwell_ids()))
@@ -857,7 +937,8 @@ def run_export(
     index = -1  # output frame counter; dwell stills consume several each
     manifest = FrameManifest(out_dir / "frames.csv")
 
-    for position, row in enumerate(frames):
+    for position, pid in enumerate(seq):
+        row = seq.row(pid, upto="override")
         if position == dwell_at:
             index = _render_dwell_section(
                 dwell_entries,
@@ -870,6 +951,7 @@ def run_export(
                 manifest,
                 dwell_meta,
                 triage=triage_annotate,
+                banner=banner,
             )
         index += 1
         keys = row.keys()
@@ -892,16 +974,8 @@ def run_export(
         # resampling must happen in float before the percentile rescale clips.
         v_native = rescale(image, row["p01"], row["p99"])
 
-        override = overrides.get(row["product_id"])
-        has_geometry = "zoom" in row.keys() and row["zoom"] is not None
-        render_row = (
-            {**dict(row), **effective_geometry(row, override)}
-            if override is not None and has_geometry
-            else row
-        )
-
         for recipe in recipes:
-            placement = RECIPES[recipe](render_row)
+            placement = RECIPES[recipe](row)
             is_fallback = placement is None
             if placement is None:
                 placement = place_basic(row)
@@ -944,6 +1018,9 @@ def run_export(
                     f"pid   {row['product_id']}",
                 ]
                 colors = [config.ANNOTATE_COLOR] * len(lines)
+                if banner:
+                    lines.append(banner)
+                    colors.append(config.TRIAGE_FLAG_COLOR)
                 if triage_annotate:
                     # The two failure modes this loop already diagnoses, spelled
                     # out on the frame itself: many "problem frames" a triage
@@ -965,7 +1042,7 @@ def run_export(
                         colors=colors,
                     )
                 else:
-                    _annotate(img, font, lines)
+                    _annotate(img, font, lines, colors=colors)
             img.save(frame_dirs[recipe] / f"image_{index:05d}.png")
 
         if (position + 1) % PROGRESS_EVERY == 0:

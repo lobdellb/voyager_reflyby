@@ -26,7 +26,7 @@ import sqlite3
 from pathlib import Path
 
 from voyager_flyby import config, db
-from voyager_flyby.pipeline import Stage
+from voyager_flyby.pipeline import LOCATION_REASON, Stage, all_products_pending
 
 
 def load_labels(path: Path) -> dict[str, dict]:
@@ -45,9 +45,20 @@ def bad_ids(labels: dict[str, dict]) -> set[str]:
 class QcStage(Stage):
     name = "qc"
     depends_on = ("ingest",)
+    table = None  # mutates image_metadata's QC columns; no table of its own
+    config_exclude = {
+        # The labels file's *contents* are the real input and are not
+        # fingerprinted: edit it, then `inv mark-dirty qc`, as before turn 35.
+        "IMAGE_QUALITY_LABELS_JSON": LOCATION_REASON,
+    }
 
     def __init__(self, labels_json: Path | None = None):
         self.labels_json = Path(labels_json) if labels_json else config.IMAGE_QUALITY_LABELS_JSON
+
+    def pending(self, conn: sqlite3.Connection) -> set[str]:
+        """Every image_metadata row not yet recorded done -- not is_used minus
+        done, since this stage is what *sets* is_used."""
+        return all_products_pending(conn, self.name)
 
     def run(self, conn: sqlite3.Connection) -> None:
         labels = load_labels(self.labels_json)

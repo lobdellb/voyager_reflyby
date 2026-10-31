@@ -302,7 +302,7 @@ def test_no_cog_means_every_derived_column_is_null_and_propagates():
 
 
 def test_an_excluded_frame_in_register_never_appears():
-    """A `register` row for a product `export.select_frames` would not select
+    """A `register` row for a product the film's frame selection would not select
     (here: `is_used = 0`, an orphan row per the project's own documented
     behavior) must not appear in `register_jump` -- it must walk the frame
     list `register` itself chained over, never a naive re-query against
@@ -395,6 +395,34 @@ def test_the_stage_is_resumable():
     updated = dict(conn.execute("SELECT product_id, e FROM register_jump").fetchall())
     assert updated["R2"] == pytest.approx(9999.0)
     assert updated["R1"] == pytest.approx(0.0), "untouched row must be unaffected"
+
+
+def test_each_row_stamps_the_inputs_it_combined():
+    """Turn 35: the `register` offset and base zoom behind each `e` are
+    recorded, so a `register` re-run (or a base rebuilt under it) marks the
+    row stale instead of leaving a ranking that mixes two scales (`KI-45`)."""
+    from voyager_flyby import pipeline
+
+    frames = [
+        dict(product_id="S1", zoom=1.5, center_row=0.0, center_col=0.0, cog_row=0.0,
+             cog_col=0.0, canvas_drow=0.0, canvas_dcol=0.0, status="seeded", chain_id=1),
+        dict(product_id="S2", zoom=2.0, center_row=0.0, center_col=0.0, cog_row=0.0,
+             cog_col=0.0, canvas_drow=7.0, canvas_dcol=-3.0, shift_drow=7.0, shift_dcol=-3.0,
+             status="chained", chain_id=1),
+    ]  # fmt: skip
+    conn = _build_db(frames)
+    stage = RegisterJumpStage()
+    stage.run(conn)
+    rows = {r["product_id"]: r for r in conn.execute("SELECT * FROM register_jump")}
+    assert (rows["S2"]["in_register_canvas_drow"], rows["S2"]["in_register_canvas_dcol"]) == (
+        7.0,
+        -3.0,
+    )
+    assert rows["S2"]["in_base_zoom"] == 2.0
+    assert pipeline.stamp_report(conn, stage) == (set(), [])
+
+    conn.execute("UPDATE register SET canvas_drow = 8.0 WHERE product_id = 'S2'")
+    assert pipeline.stamp_report(conn, stage)[0] == {"S2"}
 
 
 def test_a_stale_table_shape_fails_immediately():

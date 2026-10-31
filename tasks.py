@@ -2,7 +2,10 @@
 
 Stage tasks declare and run their dependencies via the pipeline dependency
 graph (pipeline.run_with_deps): running `inv normalize` first runs ingest and
-qc, each a cheap no-op when already complete. Notebook tasks only launch the
+qc, each a cheap no-op when already complete. Since turn 35 that path also
+auto-dirties on a config change or a stale consumed-input stamp, and will not
+start an expensive stage with pending work without --yes (`pipeline.run_stages`);
+there is no other way to run a stage. Notebook tasks only launch the
 notebook; they do not force a (possibly hours-long) pipeline run first — run
 the stage task yourself if its data is missing.
 """
@@ -10,104 +13,152 @@ the stage task yourself if its data is missing.
 from invoke import task
 
 
-def _connect():
+def _connect(db_path=None):
+    """The cache DB, or another database file (`--db PATH`) where a task offers it."""
     from voyager_flyby import db
 
-    return db.connect()
+    return db.connect(db_path)
 
 
-def _run_stage(name: str) -> None:
+def _gated(fn) -> None:
+    """Run `fn()`, turning the pipeline's expensive-stage gate into a clean
+    non-zero exit (no traceback) that says why and how to proceed."""
+    from invoke import Exit
+
     from voyager_flyby import pipeline
 
-    pipeline.run_with_deps(_connect(), name)
+    try:
+        fn()
+    except pipeline.NeedsConfirmation as e:
+        raise Exit(f"[pipeline] not started:\n{e}", code=1) from None
+
+
+def _run_stage(name: str, yes: bool = False, db_path=None) -> None:
+    """`pipeline.run_with_deps` for one stage: config auto-dirty, stamp
+    dirtying, then the expensive gate (`--yes` to pass it)."""
+    from voyager_flyby import pipeline
+
+    conn = _connect(db_path)
+    _gated(lambda: pipeline.run_with_deps(conn, name, yes=yes))
+
+
+# Every stage task takes --yes (start an expensive stage that has pending
+# work; without it the task explains what is pending and exits non-zero) and
+# --db PATH (run against another database, e.g. a scratch copy). Before any
+# stage runs, a config change since a stage last recorded its fingerprint
+# dirties it (with cascade), and rows whose consumed-input stamps no longer
+# match their upstream are dirtied (turn 35).
 
 
 @task
-def ingest(c):
-    """Run the ingest stage (PDS archives -> image_metadata + pickles)."""
-    _run_stage("ingest")
+def ingest(c, yes=False, db=None):
+    """Run the ingest stage (PDS archives -> image_metadata + pickles). Expensive."""
+    _run_stage("ingest", yes, db)
 
 
 @task
-def qc(c):
+def qc(c, yes=False, db=None):
     """Run QC (sets is_hand_flagged_bad / is_saturn_target / is_used)."""
-    _run_stage("qc")
+    _run_stage("qc", yes, db)
 
 
 @task
-def opus(c):
-    """Run OPUS geometry fetch + parse-and-load."""
-    _run_stage("opus")
+def opus(c, yes=False, db=None):
+    """Run OPUS geometry fetch + parse-and-load. Expensive (network)."""
+    _run_stage("opus", yes, db)
 
 
 @task
-def horizons(c):
-    """Run Horizons state fetch + parse-and-load."""
-    _run_stage("horizons")
+def horizons(c, yes=False, db=None):
+    """Run Horizons state fetch + parse-and-load. Expensive (network)."""
+    _run_stage("horizons", yes, db)
 
 
 @task
-def normalize(c):
-    """Run the low-fi histogram normalizer."""
-    _run_stage("normalize")
+def normalize(c, yes=False, db=None):
+    """Run the low-fi histogram normalizer. Expensive."""
+    _run_stage("normalize", yes, db)
 
 
 @task
-def cog(c):
-    """Run the center-of-gravity stage."""
-    _run_stage("cog")
+def cog(c, yes=False, db=None):
+    """Run the center-of-gravity stage. Expensive."""
+    _run_stage("cog", yes, db)
 
 
 @task
-def spice(c):
+def spice(c, yes=False, db=None):
     """Run the SPICE geometry stage (kernel capture + per-image geometry)."""
-    _run_stage("spice")
+    _run_stage("spice", yes, db)
 
 
 @task(name="saturn-centered-scaled")
-def saturn_centered_scaled(c):
-    """Run the scale-continuity stage (per-frame zoom + paste offset)."""
-    _run_stage("saturn_centered_scaled")
+def saturn_centered_scaled(c, yes=False, db=None):
+    """Run the scale-continuity stage (per-frame zoom + paste offset). Expensive."""
+    _run_stage("saturn_centered_scaled", yes, db)
 
 
 @task
-def register(c):
-    """Run frame-to-frame registration (residual pointing correction)."""
-    _run_stage("register")
+def register(c, yes=False, db=None):
+    """Run frame-to-frame registration (residual pointing correction). Expensive (~46 min).
+
+    Resumes from the first film frame without a pipeline_state row and
+    recomputes from there to the end (the chain carries state forward).
+    """
+    _run_stage("register", yes, db)
 
 
 @task(name="register-jump")
-def register_jump(c):
+def register_jump(c, yes=False, db=None):
     """Run the register-jump stage (persists e/delta_e/attribution per frame).
 
     Pure arithmetic over register/saturn_centered_scaled/image_cog -- no image
     loads, seconds for the whole archive. Feeds `inv register-jump-triage`.
+    Runs `register` first, so it is gated behind `--yes` while `register` has
+    pending work.
     """
-    _run_stage("register_jump")
+    _run_stage("register_jump", yes, db)
 
 
 @task(name="run-all")
-def run_all(c):
-    """Run every stage in dependency order (ingest through register).
+def run_all(c, yes=False, db=None):
+    """Run every stage in dependency order (ingest through register_jump).
 
     Each stage runs exactly ONCE. Calling run_with_deps per stage instead would
     re-run every upstream stage for each downstream one -- ingest seven times over
     -- and a completed stage is only *nearly* free: ingest still re-verifies every
     archive against the database, which is minutes of work to conclude there is
     nothing to do.
+
+    Goes through the same config auto-dirty, stamp dirtying and expensive gate
+    as every stage task (`pipeline.run_all`): without --yes it starts nothing
+    while any expensive stage has pending work, and names them all.
     """
     from voyager_flyby import pipeline
 
-    conn = _connect()
-    stages = pipeline.registry()
-    order: list[str] = []
-    for name in stages:
-        for dep in pipeline.dependency_order(stages, name):
-            if dep not in order:
-                order.append(dep)
-    for name in order:
-        print(f"[pipeline] running stage: {name}")
-        stages[name].run(conn)
+    conn = _connect(db)
+    _gated(lambda: pipeline.run_all(conn, yes=yes))
+
+
+@task(name="backfill-register-state")
+def backfill_register_state(c, db=None):
+    """One-off (turn 35): give `register` the pipeline_state rows it never kept.
+
+    Inserts a completion row for every `register` row with a status (they were
+    computed; whether they are still valid is the consumed-input stamps' job,
+    and `inv status` will report them stale on a database with `KI-45`), and
+    deletes the dead `limb_fit` stage's rows. Idempotent; runs no stage.
+    --db PATH works on another database (try a scratch copy first).
+    """
+    from voyager_flyby import config
+    from voyager_flyby.stages.register import backfill_state
+
+    path = db or config.DB_PATH
+    report = backfill_state(_connect(path))
+    print(
+        f"[backfill-register-state] {path}: {report['register_rows_inserted']} register "
+        f"completion row(s) inserted, {report['limb_fit_rows_deleted']} limb_fit row(s) deleted"
+    )
 
 
 # Stages whose output depends on qc's verdicts, and the tables they own. Dropping
@@ -171,6 +222,8 @@ def export(
     since=None,
     until=None,
     resume=None,
+    allow_stale=False,
+    db=None,
 ):
     """Run the untracked export: PNG frames + video.
 
@@ -199,19 +252,36 @@ def export(
     cannot hold the process that long.
 
     Frames whose filter is in config.EXPORT_EXCLUDED_FILTERS never appear.
-    """
-    from voyager_flyby.export import run_export
 
-    run_export(
-        name,
-        annotate=annotate,
-        triage_annotate=triage,
-        compare=compare,
-        limit=int(limit) if limit is not None else None,
-        since=since,
-        until=until,
-        resume=resume,
-    )
+    Refuses stale or incomplete inputs (turn 35): a config change since a
+    consumed stage was computed, stale consumed-input stamps, pending work, or
+    a frame missing a base/register row -- it prints the list and exits
+    non-zero before writing anything. --allow-stale renders anyway, writing
+    the list to stale.txt in the run directory and burning
+    "STALE INPUTS: see stale.txt" into every frame (annotation forced on).
+    Every run writes override_review.txt (hand overrides whose rotation/scale
+    delta now sits on a changed base; empty when none). Runs no stage and
+    dirties nothing. --db PATH reads another database (e.g. a scratch copy).
+    """
+    from invoke import Exit
+
+    from voyager_flyby.export import StaleInputs, run_export
+
+    try:
+        run_export(
+            name,
+            annotate=annotate,
+            triage_annotate=triage,
+            compare=compare,
+            limit=int(limit) if limit is not None else None,
+            since=since,
+            until=until,
+            resume=resume,
+            conn=_connect(db) if db else None,
+            allow_stale=allow_stale,
+        )
+    except StaleInputs as e:
+        raise Exit(f"[export] refused: {e}", code=1) from None
 
 
 @task(name="bad-image-triage")
@@ -250,8 +320,12 @@ def register_jump_triage(c, out=None):
     like a jump (`KI-32`) -- that's the whole point of the percentile split
     rather than a fixed px cutoff.
 
-    Depends on `register_jump` (and, transitively, everything it depends on).
-    Writes nothing back to the database.
+    Depends on `register_jump` (and, transitively, everything it depends on),
+    brought up to date through the pipeline gate first -- so while `register`
+    is stale (`KI-45`) this exits until `inv register --yes` has run. There is
+    no --allow-stale (`KI-53`). Frames are placed from `FrameSequence` rows
+    composed `upto="register"` (no hand override). Writes nothing back to the
+    database.
     """
     from pathlib import Path
 
@@ -279,8 +353,10 @@ def attribution_eval(c, out=None, n=None):
     percentile. Writes output/attribution_evaluation/{bucket}/{product_id}.png
     plus an index.csv.
 
-    Depends on `register_jump` (and, transitively, everything it depends on).
-    Writes nothing back to the database.
+    Depends on `register_jump` (and, transitively, everything it depends on),
+    brought up to date through the pipeline gate first -- so while `register`
+    is stale (`KI-45`) this exits until `inv register --yes` has run. There is
+    no --allow-stale (`KI-53`). Writes nothing back to the database.
     """
     from pathlib import Path
 
@@ -298,51 +374,204 @@ def attribution_eval(c, out=None, n=None):
 
 
 @task(name="annotate-jumps")
-def annotate_jumps(c, port=None):
+def annotate_jumps(c, port=None, allow_stale=False):
     """Launch the browser-based jump-correction annotation tool.
 
     Ensures register_jump is current (cheap, no image I/O), then serves the
     tool at http://127.0.0.1:<port>/ until Ctrl-C. Open a browser to it
     yourself; this task does not launch one. Saves land in `register_override`
-    (not derived, so `inv reset-derived` never touches it -- see KNOWN_ISSUES
-    KI-44 for why that table has no checked-in backup yet).
+    (not derived, so `inv reset-derived` never touches it; its checked-in
+    backup is `inv export-overrides`, KI-44).
+
+    "Current" goes through the pipeline gate: while `register` is stale
+    (`KI-45`) and so pending, this exits until `inv register --yes` has run.
+    --allow-stale skips that gate (no stage runs, nothing is dirtied) and
+    serves the tool over whatever register_jump holds, with a warning.
+
+    Saves are stored as pins (absolute source-px centres) with the geometry
+    they were authored against; the tool itself still edits deltas. Always
+    serves the real cache DB: there is no --db (`KI-53`).
     """
     from voyager_flyby import config
     from voyager_flyby.annotate_server import create_app
 
-    _run_stage("register_jump")
+    if allow_stale:
+        print(
+            "[annotate-jumps] WARNING: --allow-stale: register_jump was NOT brought up to "
+            "date; the ranking and geometry shown may be computed from stale inputs "
+            "(see `inv status`)."
+        )
+    else:
+        _run_stage("register_jump")
     app = create_app(_connect)
     app.run(port=port or config.REGISTER_ANNOTATE_PORT, debug=False)
 
 
 @task(name="export-overrides")
-def export_overrides(c, path=None):
+def export_overrides(c, path=None, db=None):
     """Dump `register_override` (hand corrections) to data/inputs/register_overrides.json.
 
-    The checked-in backup for KI-44. Commit the file; restore with
-    `inv import-overrides`.
+    The checked-in backup for KI-44, in format 2: each override's pin
+    (absolute source-px centre), rotation/scale deltas and authored-against
+    stamps, plus a read-only `context` block. Commit the file; restore with
+    `inv import-overrides`. --path writes elsewhere; --db PATH reads another
+    database (e.g. a scratch copy). Refuses a table still in the
+    pre-turn-35 delta form: run `inv migrate-overrides` first.
     """
     from pathlib import Path
 
     from voyager_flyby import annotate, config
 
     path = Path(path) if path else config.REPO_ROOT / "data" / "inputs" / "register_overrides.json"
-    conn = _connect()
+    conn = _connect(db)
     n = annotate.export_overrides(conn, path)
     print(f"[export-overrides] {n} override(s) -> {path}")
 
 
 @task(name="import-overrides")
-def import_overrides(c, path=None):
-    """Upsert hand corrections from data/inputs/register_overrides.json into the DB."""
+def import_overrides(c, path=None, db=None):
+    """Upsert hand corrections from data/inputs/register_overrides.json into the DB.
+
+    Accepts format 2 (pins) directly, and format 1 (the pre-turn-35 delta
+    form) by converting each delta to a pin with that file's own `context`.
+    All or nothing. --path reads another file; --db PATH writes another
+    database (e.g. a scratch copy).
+    """
     from pathlib import Path
 
     from voyager_flyby import annotate, config
 
     path = Path(path) if path else config.REPO_ROOT / "data" / "inputs" / "register_overrides.json"
-    conn = _connect()
+    conn = _connect(db)
     n = annotate.import_overrides(conn, path)
     print(f"[import-overrides] {n} override(s) <- {path}")
+
+
+@task(name="migrate-overrides")
+def migrate_overrides(c, db=None):
+    """One-off (turn 35): convert `register_override` from deltas to pins.
+
+    Each override's pin is the frame's composed final centre computed before
+    the migration, its stamps the frame's current base and `register` values.
+    One transaction: the new table is verified against the pre-migration
+    geometry (row count, every pin, every film frame's final transform, to
+    1e-9) before the old one is dropped, and re-verified through the real
+    reader after the swap; any failure rolls back and leaves the old table
+    untouched. Idempotent: a table already in pin form is reported and left
+    alone. Runs no stage. --db PATH migrates another database (try a scratch
+    copy first). Take `inv export-overrides` before, and again after (v2).
+    """
+    from voyager_flyby import annotate, config
+
+    path = db or config.DB_PATH
+    conn = _connect(path)
+    report = annotate.migrate_overrides_to_pins(conn)
+    if report["status"] == "already":
+        print(
+            f"[migrate-overrides] {path}: already in pin form "
+            f"({report['rows']} rows); nothing to do"
+        )
+    elif report["status"] == "absent":
+        print(f"[migrate-overrides] {path}: no register_override table; nothing to do")
+    else:
+        print(
+            f"[migrate-overrides] {path}: {report['rows']} override(s) migrated to pins "
+            f"({report['overrides_in_film']} in the film); verified "
+            f"{report['film_frames_checked']} film frames: max pin change "
+            f"{report['max_pin_change']:.3g}, max final-transform change "
+            f"{report['max_film_change']:.3g}"
+        )
+
+
+def _connect_readonly(path):
+    """A read-only connection (SQLite `mode=ro`), typed like `db.connect`'s.
+
+    For tools that must never write: unlike `db.connect` it does not create the
+    file, its directory or `pipeline_state`.
+    """
+    import sqlite3
+    from pathlib import Path
+
+    from voyager_flyby import db  # noqa: F401 -- importing it registers the TIMESTAMP converter
+
+    path = Path(path).resolve()
+    if not path.exists():
+        raise SystemExit(f"no database at {path}")
+    conn = sqlite3.connect(
+        f"file:{path}?mode=ro",
+        uri=True,
+        detect_types=sqlite3.PARSE_DECLTYPES | sqlite3.PARSE_COLNAMES,
+    )
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _snapshot_path(tag_or_path: str):
+    """`data/cache/golden/geometry_<tag>.json`, or the argument itself if it is a path."""
+    from pathlib import Path
+
+    from voyager_flyby import config
+
+    if tag_or_path.endswith(".json") or "/" in tag_or_path:
+        return Path(tag_or_path)
+    return config.REPO_ROOT / "data" / "cache" / "golden" / f"geometry_{tag_or_path}.json"
+
+
+@task(name="geometry-snapshot")
+def geometry_snapshot(c, tag=None, db=None, force=False):
+    """Write every film frame's per-layer geometry to data/cache/golden/geometry_<tag>.json.
+
+    Layers: base (saturn_centered_scaled) -> after_register -> final (with the
+    hand override), composed by `placement.FrameSequence` -- the turn-step
+    check of brief §5.5: snapshot before and after a change, then
+    `inv geometry-diff`. --db PATH reads another database (e.g. a scratch
+    copy). Opens the database read-only and deliberately runs no stage first:
+    a snapshot records what is there, and must never start `register`.
+    Refuses to overwrite an existing snapshot unless --force, so a golden
+    file cannot be clobbered by a mistyped tag.
+    """
+    import json
+
+    from voyager_flyby import config, placement
+
+    if not tag:
+        raise SystemExit("geometry-snapshot needs --tag T")
+    out = _snapshot_path(tag)
+    if out.exists() and not force:
+        raise SystemExit(f"{out} exists; pass --force to overwrite it")
+    conn = _connect_readonly(db or config.DB_PATH)
+    records = placement.snapshot(conn)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with open(out, "w") as f:
+        json.dump(records, f)
+    print(f"[geometry-snapshot] {len(records)} frames -> {out}")
+
+
+@task(name="geometry-diff", positional=["a", "b"])
+def geometry_diff(c, a, b, tol=1e-6, expect_none=False):
+    """Compare two geometry snapshots (tags or .json paths), per layer and field.
+
+    Reports frames only in one snapshot, frames whose relative order changed,
+    and for base / after_register / final x zoom / rotation_deg / center_row /
+    center_col how many frames moved by more than --tol (default 1e-6), with
+    the largest changes. --expect-none exits non-zero on any difference: the
+    form a plan's "expected diff: none" is checked in.
+    """
+    import json
+
+    from invoke import Exit
+
+    from voyager_flyby import placement
+
+    path_a, path_b = _snapshot_path(a), _snapshot_path(b)
+    with open(path_a) as f:
+        snap_a = json.load(f)
+    with open(path_b) as f:
+        snap_b = json.load(f)
+    report = placement.diff(snap_a, snap_b, tol=float(tol))
+    print(placement.format_diff(report, a, b))
+    if expect_none and placement.has_differences(report):
+        raise Exit("[geometry-diff] differences found, and --expect-none was given", code=1)
 
 
 @task(name="dwell-options")
@@ -630,7 +859,13 @@ def test(c, integration=False, cov=False):
 
 @task(name="mark-dirty", positional=["stage"])
 def mark_dirty(c, stage, product=None, cascade=False):
-    """Delete pipeline_state rows so work is redone (optionally one product / cascading)."""
+    """Delete pipeline_state rows so work is redone (optionally one product / cascading).
+
+    For what the automatic checks cannot see -- chiefly an edit to a data file
+    a stage reads, e.g. `inv mark-dirty qc` after editing
+    image_quality_labels.json (`KI-47`). Config edits, VERSION bumps and stale
+    stamps dirty on their own at the next stage task.
+    """
     from voyager_flyby import pipeline
 
     deleted = pipeline.mark_dirty(_connect(), stage, product_id=product, cascade=cascade)
@@ -639,46 +874,59 @@ def mark_dirty(c, stage, product=None, cascade=False):
 
 
 @task
-def status(c):
-    """Per-stage counts of done vs pending."""
-    from voyager_flyby import db
+def status(c, db=None):
+    """Per-stage done/pending counts, SPICE coverage, and a freshness report.
 
-    conn = _connect()
+    Freshness (turn 35): per stage, a config change since its fingerprint was
+    recorded, stale consumed-input stamps, and pending work; plus which stages
+    have no config baseline yet, and the hand-override review count. Strictly
+    read-only: the database is opened with SQLite `mode=ro`, so this can never
+    dirty, record or create anything. --db PATH reads another database.
+    """
+    from voyager_flyby import config, pipeline
+    from voyager_flyby import db as dbmod
+
+    conn = _connect_readonly(db or config.DB_PATH)
+    stages = pipeline.registry()
     tables = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
 
-    def count(sql: str) -> int:
-        return conn.execute(sql).fetchone()[0]
-
-    total = count("SELECT COUNT(*) FROM image_metadata") if "image_metadata" in tables else 0
-    used = (
-        count("SELECT COUNT(*) FROM image_metadata WHERE is_used = 1")
-        if "image_metadata" in tables
-        else 0
-    )
-    inputs = {
-        "ingest": total,
-        "qc": total,
-        "opus": total,
-        "horizons": 1,
-        "normalize": used,
-        "cog": used,
-        "spice": used,
-        "saturn_centered_scaled": used,
-        "register": used,
-    }
-    print(f"{'stage':<10} {'done':>8} {'pending':>8}")
-    for stage, n_input in inputs.items():
-        done = len(db.done_ids(conn, stage))
-        print(f"{stage:<10} {done:>8} {max(n_input - done, 0):>8}")
+    fresh = pipeline.freshness(conn, stages=stages)
+    pending = {s.stage: set(s.product_ids) for s in fresh if s.kind == "pending"}
+    print(f"{'stage':<24} {'done':>8} {'pending':>8}  expensive")
+    for n, s in stages.items():
+        done = len(dbmod.done_ids(conn, n)) if "pipeline_state" in tables else 0
+        p = pending.get(n, set())
+        shown = "all" if p == {pipeline.STAGE_SCOPED} else str(len(p))
+        print(f"{n:<24} {done:>8} {shown:>8}  {'yes' if s.expensive else ''}")
     print(
         "\nnote: ingest 'pending' counts against products discovered so far; "
-        "archives not yet scanned contribute nothing until read."
+        "archives not yet scanned contribute nothing until read. register and "
+        "register_jump count film frames."
     )
     if "spice_geometry" in tables:
         from voyager_flyby.stages.spice import coverage_summary
 
         print()
         print(coverage_summary(conn))
+
+    print("\nfreshness (read-only; `inv <stage>` dirties and re-runs, `inv export` refuses):")
+    for s in fresh:
+        print(f"  {pipeline.format_stale(s)}")
+    if not [s for s in fresh if s.kind != "pending"]:
+        print("  no config or stamp mismatches")
+    no_baseline = [n for n in stages if not dbmod.recorded_config(conn, n)]
+    if no_baseline:
+        print(
+            f"  no config baseline yet (recorded the first time a stage task runs): "
+            f"{', '.join(no_baseline)}"
+        )
+    try:
+        from voyager_flyby.placement import FrameSequence
+
+        review = FrameSequence.load(conn).override_review()
+        print(f"  hand overrides listed for review: {len(review)}")
+    except Exception as e:  # a status report must not die on a half-built database
+        print(f"  hand overrides listed for review: unavailable ({e})")
 
 
 def _notebook(c, stage: str) -> None:

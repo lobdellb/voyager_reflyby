@@ -101,20 +101,35 @@ Guiding principles:
 - **No cross-stage parallelism.** Simplicity > throughput.
 - Each stage gets a **diagnostic Marimo notebook** launchable via its own
   `invoke` task.
+- **Stale inputs are loud.** A stage records what it consumed (its config
+  values, and for the geometry layers the upstream values on every row), dirties
+  itself when that changes, and the export refuses to render on a mismatch
+  (*Stale inputs* below).
+- **No side doors.** A stage's table is written only by that stage's own `run`,
+  invoked through its stage task (or `inv run-all`). Nothing recomputes a stage
+  by `DELETE FROM <table>` plus a hand-called `run()`, no script writes a stage
+  table, and nothing bypasses `db.mark_done`. Every stage, `register` included,
+  keeps `pipeline_state` rows, so `mark-dirty` and `--cascade` reach all of them.
 
 ### Stages, tables, dependencies
 
-| Stage       | Task            | Table(s)                                      | `depends_on`         |
-| ----------- | --------------- | --------------------------------------------- | -------------------- |
-| `ingest`    | `inv ingest`    | `image_metadata` + `data/cache/images/*.pkl`  | —                    |
-| `qc`        | `inv qc`        | mutates `image_metadata` (adds QC columns)    | `ingest`             |
-| `opus`      | `inv opus`      | `opus_geometry`                               | `ingest`             |
-| `horizons`  | `inv horizons`  | `horizons_state`                              | `ingest`             |
-| `normalize` | `inv normalize` | `histogram_norm`                              | `ingest`, `qc`       |
-| `cog`       | `inv cog`       | `image_cog`                                   | `ingest`, `qc`       |
-| `spice`     | `inv spice`     | `spice_geometry`, `spice_kernels`             | `ingest`, `qc`       |
-| `saturn_centered_scaled` | `inv saturn-centered-scaled` | `saturn_centered_scaled` | `ingest`, `qc`, `spice` |
-| `register`  | `inv register`  | `register`                                    | `ingest`, `qc`, `spice`, `saturn_centered_scaled` |
+| Stage       | Task            | Table(s)                                      | `depends_on`         | Expensive |
+| ----------- | --------------- | --------------------------------------------- | -------------------- | --------- |
+| `ingest`    | `inv ingest`    | `image_metadata` + `data/cache/images/*.pkl`  | —                    | yes (~90 min) |
+| `qc`        | `inv qc`        | mutates `image_metadata` (adds QC columns)    | `ingest`             | |
+| `opus`      | `inv opus`      | `opus_geometry`                               | `ingest`             | yes (network) |
+| `horizons`  | `inv horizons`  | `horizons_state`                              | `ingest`             | yes (network) |
+| `normalize` | `inv normalize` | `histogram_norm`                              | `ingest`, `qc`, `spice` | yes (~9 min) |
+| `cog`       | `inv cog`       | `image_cog`                                   | `ingest`, `qc`       | yes (~47 min) |
+| `spice`     | `inv spice`     | `spice_geometry`, `spice_kernels`             | `ingest`, `qc`       | |
+| `saturn_centered_scaled` | `inv saturn-centered-scaled` | `saturn_centered_scaled` | `ingest`, `qc`, `spice` | yes (~15 min) |
+| `register`  | `inv register`  | `register`                                    | `ingest`, `qc`, `spice`, `normalize`, `cog`, `saturn_centered_scaled` | yes (~46 min) |
+| `register_jump` | `inv register-jump` | `register_jump`                       | `register`           | |
+
+`register` declares `cog` because it reads `image_cog` (the drag target and the
+correlator's anchor), and `normalize` because the film's frame list, which it
+chains over, refuses a frame without a `histogram_norm` row. Both are declared
+so that a change in either cascades to it.
 
 Every per-image table is keyed by `product_id` (from PVL `PRODUCT_ID`, e.g.
 `C1636936_GEOMED`). `product_id` is the join key across the whole database.
@@ -156,6 +171,203 @@ Rules:
 - Absent data on disk overrides "done": if `pipeline_state` says ingest is done
   for a `product_id` but the pickle is missing, that `product_id` is treated as
   pending. Same principle for OPUS raw JSON files.
+- `inv mark-dirty` is for what the automatic checks below cannot see — chiefly
+  an edit to a data file a stage reads (`KI-47`). A config edit, a `VERSION`
+  bump or a stale stamp dirties without it.
+
+### Stale inputs: fingerprints, stamps and the expensive gate
+
+All of this lives in `pipeline.py` and is applied by the one function that runs
+stages, `pipeline.run_stages`.
+
+**The `Stage` interface.** Beyond `name`, `depends_on` and `run(conn)`, each
+stage class sets:
+
+| attribute | meaning |
+|---|---|
+| `table` | its output table (`None` for `qc`, which mutates `image_metadata`) |
+| `VERSION` | an integer, bumped by hand when a code change alters the output (default 1); part of the config fingerprint, so a bump dirties the stage |
+| `expensive`, `cost` | gate the stage behind `--yes` when it has pending work; `cost` is the estimate the gate prints |
+| `config_exclude` | `{key: one-line reason}` for derived config keys whose value cannot affect the output (*Runtime config*) |
+| `stamps` | `{own column: (upstream table, column)}` — per-row consumed inputs |
+| `chained` | each row depends on the previous film frame's row, so stamp-dirtying runs from the earliest stale frame to the end |
+| `pending(conn)` | product ids still to do; default `is_used` minus done. `{""}` means "the stage as a whole" (never run, or its input does not exist yet) |
+| `scope(conn)` | product ids whose stamps matter; default every row |
+
+`pending` is overridden where the default is wrong: `ingest` and `opus` count
+every discovered product without both a completion row and its file on disk;
+`qc` counts every `image_metadata` row not yet done (it is what sets
+`is_used`); `horizons` is `{""}` unless its stage-scoped row exists and the raw
+file is on disk; `register` and `register_jump` count **film frames**
+(`placement.FrameSequence`'s list) without a completion row, and `{""}` while
+that list cannot be built. Their `scope` is also the film's frames, so an
+orphan row for a frame since dropped from the film is never checked.
+
+**Config fingerprints.** A stage's fingerprint is `repr(value)` of every config
+key its code can read (derived, not declared — *Runtime config*), minus
+`config_exclude`, plus `__VERSION__`. It is recorded in:
+
+```sql
+CREATE TABLE IF NOT EXISTS stage_config (
+  stage        TEXT NOT NULL,
+  key          TEXT NOT NULL,
+  value_repr   TEXT NOT NULL,
+  recorded_at  TIMESTAMP NOT NULL,
+  PRIMARY KEY (stage, key)
+);
+```
+
+The table is created lazily, by `db.record_config` the first time a fingerprint
+is written; reading it (`db.recorded_config`) never creates it, so a read-only
+connection works on a database that has none.
+
+- **Bootstrap.** A stage with nothing recorded records its current fingerprint
+  the first time a stage task sees it and is **not** dirtied. Rows that were
+  already stale at that point are the stamps' job.
+- **Auto-dirty.** Any difference — a changed value, a key newly read, a key no
+  longer read — deletes every `pipeline_state` row of the stage **and of every
+  stage that transitively depends on it** (stage-wide, `KI-46`), and records the
+  new fingerprint **in the same transaction**, so an interrupted re-run is not
+  dirtied again. It prints the keys with old and new values and the cascade, e.g.
+  `[pipeline] saturn_centered_scaled: dirtied because SCALE_REGIME_B_START changed
+  … → … (cascade: register, register_jump)`.
+
+**Consumed-input stamps.** A stage that consumes another layer's geometry
+stores, per row, the upstream values it used:
+
+| stage | stamp column | compared with |
+|---|---|---|
+| `register` | `zoom_used` | `saturn_centered_scaled.zoom` |
+| `register` | `in_base_center_row`, `in_base_center_col` | `saturn_centered_scaled.center_row`, `center_col` |
+| `register_jump` | `in_register_canvas_drow`, `in_register_canvas_dcol` | `register.canvas_drow`, `canvas_dcol` |
+| `register_jump` | `in_base_zoom` | `saturn_centered_scaled.zoom` |
+
+A row is stale when a stamp is NULL — including when the stamp column has not
+been added to an existing table yet — or differs from the current upstream value
+by more than `pipeline.STAMP_TOL = 1e-9`. Only rows that have an upstream row,
+and that are in the stage's `scope`, are compared. Dirtying a stale row deletes
+its completion row and, by product, its dependents'; for a `chained` stage
+everything from the earliest stale film frame to the end of the film is
+dirtied. Stamps exist only on the geometry layers (`KI-55`). The hand override
+carries its own authored-against stamps (*Jump-correction annotation tool*);
+those put a frame on a review list rather than dirtying anything.
+
+**`run_stages(order, yes)`**, the only way a stage runs:
+
+1. Reconcile config for every stage in `order` (bootstrap or auto-dirty).
+2. Dirty every stale-stamped row.
+3. **The expensive gate, up front.** Without `yes`, every expensive stage in
+   `order` that has pending work is collected, and if there are any,
+   `NeedsConfirmation` is raised naming **all** of them, with why each is pending
+   and its cost, before anything runs. The task layer prints it and exits 1
+   without a traceback (`inv <stage> --yes` passes it). A cheap stage with
+   pending work just runs.
+4. Run each stage in order, re-checking its stamps and the gate just before it,
+   since an upstream stage that just ran may have changed what it consumes.
+
+Steps 1 and 2 write before the gate, so a gated call that starts nothing has
+still recorded its dirt (`KI-51`). `run_with_deps(name)` runs a stage's
+dependency chain through it; `run_all` runs every stage exactly once, in
+dependency order, through it. Every stage task and `inv run-all` use one or the
+other.
+
+**`freshness(conn, names)`** reports the same conditions as a list of
+`Stale(stage, kind, product_ids, reason)`, `kind` one of `config`, `stamp`,
+`pending`. It is **read-only** — it never dirties, records or creates anything
+— and is what `inv status` (on a `mode=ro` connection) and `inv export` call.
+
+### Geometry model
+
+A frame's placement is a `placement.Transform` — `(zoom, rotation_deg,
+center_row, center_col)`. The source pixel at `center_*` lands at the canvas
+centre; `zoom` magnifies and `rotation_deg` rotates about that centre. It is
+built from three kinds of layer, applied in one fixed order written down once,
+in `placement.LAYER_ORDER = ("base", "register", "override")`:
+
+1. **base** (absolute) — `saturn_centered_scaled`: the SPICE prediction plus
+   the scale schedule, giving `zoom0`, `rot0` and `center0`. Scaling is part of
+   the base, immediately following SPICE.
+2. **register** (translation delta) — a delta in **canvas px at base zoom**,
+   converted once, inside the composer, by `center += delta / max(zoom0, 1e-6)`.
+   Row positive = down, col positive = right. Translations commute.
+   `register` measures on an unrotated, zoom-only view and its shift moves the
+   pivot before rotation, so the rotation pivot is the registered Saturn centre,
+   not a fixed canvas point. `register` runs before the hand override and never
+   sees it: a hand fix at frame N does not carry to frame N+1 (`KI-43`).
+3. **override** (a `placement.Pin`) — the hand correction. What a human approves
+   in the annotation tool is "this source pixel sits at the canvas centre", so
+   the translation is an **absolute** pin in source px (`pin_center_row/col`).
+   Where a pin exists it *is* the centre, whatever base and `register` say
+   beneath it, so a `register` re-run cannot move a frame the user has placed.
+   Rotation and scale stay **deltas on the base** (`rot = rot0 +
+   rotation_delta_deg`, `zoom = zoom0 * scale_factor`), applied once, last, about
+   the centre: they come from the schedule, and an absolute zoom would freeze the
+   frame's size so that a later schedule change made it pop against its
+   neighbours. A NULL base rotation counts as 0 when a pin applies and passes
+   through untouched otherwise.
+
+Worked example (frame 4223, `C3455607_GEOMED`):
+
+| step | value |
+|---|---|
+| base | zoom 4.44584, rot 19.8269°, centre (499.5, 499.5) |
+| + `register` `drow,dcol` = (46.2135, −9.2386) source px | centre (545.7135, 490.2614) |
+| + the tool's canvas delta (10, 10) / 4.44584 = (2.2493, 2.2493) | centre (547.9628, 492.5107) |
+| → stored **pin** | `pin_center` = (547.9628, 492.5107) |
+| rotation delta −2.5° | rot 17.3269° |
+| scale factor 1.00802 | zoom 4.48152 |
+
+(This frame is one of the `KI-45` frames: its `register.canvas_drow` is 232.39,
+which is `drow` × the *old* zoom 5.029, not × 4.446.)
+
+**`placement.compose(base, register_delta, pin, upto="override")`** is the one
+formula — pure, no DB. `upto` names the last layer applied; an unknown layer
+raises.
+
+**`placement.FrameSequence.load(conn, *, limit, since, until)`** builds the
+film's frame list once (`placement.select_rows`; the selection rules are under
+*Export & compilation*) and loads each layer once into `{product_id: value}`:
+
+- base — `saturn_centered_scaled` (a row with a NULL zoom or centre gives no
+  base, and the frame's transform is `None`);
+- register — **`(drow * base.zoom, dcol * base.zoom)`, not
+  `canvas_drow/dcol`**, because on the `KI-45` rows `canvas_*` was scaled at a
+  zoom that is no longer the base zoom, and the film has always been built from
+  the source-px columns. Once `register` is re-run `canvas_drow == drow *
+  zoom_used == drow * base.zoom`, and the adapter can switch to `canvas_*` with
+  an expected geometry diff of none;
+- override — a direct read of `register_override`'s pin columns (a table still in
+  the old delta form raises, naming `inv migrate-overrides`).
+
+Iterating it yields product ids in film order. `rows` holds per-frame metadata
+with **base** geometry; `transform(pid, upto)` returns the composed `Transform`
+(or `None` without a base); `row(pid, upto)` returns the metadata dict with the
+geometry fields replaced by the composed values; `window(pid, before, after,
+upto)` is the one standard way to get neighbouring frames, clipped at the ends;
+`index(pid)` is `None` for a frame not in the sequence, and every other lookup
+raises `KeyError` for one. `override_review()` lists hand overrides that need a
+human look (*Jump-correction annotation tool*).
+
+Each caller asks for the layer it was built against: the `register` stage
+`upto="base"` (it produces the next layer and must never read its own output
+back), `jump_triage` and the annotation tool `upto="register"` (the
+un-annotated geometry `register_jump` measured and the tool overlays its edit
+on), and `run_export` `upto="override"`. `placement` must not import `export`
+and no stage imports `export` (both enforced by tests), which keeps `register`'s
+derived config keys free of export-only keys.
+
+`export.select_frames(conn, limit, since, until)` survives only as a
+compatibility wrapper for parked code (`experiments/synth_render.py`,
+`src/analysis/notebook_centering.py`; `KI-52`). It returns `[seq.row(pid,
+upto="register") for pid in seq]` as dicts, not `sqlite3.Row`s (both support
+`r["x"]` and `r.keys()`). That reproduces the SQL fold it replaced
+(`center_row + COALESCE(register.drow, 0)`) to float rounding — the composer adds
+`(drow * zoom) / zoom`, which can differ from `drow` in the last bit (measured
+max 1.1e-13 px on the real film) — not bit-exactly. New code uses
+`FrameSequence`.
+
+`placement.snapshot(conn)` and `placement.diff(a, b, tol)` are the turn-step
+check behind `inv geometry-snapshot` / `inv geometry-diff` (*Invoke tasks*).
 
 ### Storage
 
@@ -163,7 +375,17 @@ Rules:
 - Schema: hand-written `CREATE TABLE IF NOT EXISTS` in each stage's setup. When
   a schema needs to change, drop the tables and re-run — no migration tool.
   Indexes are `CREATE INDEX IF NOT EXISTS` alongside them; adding one changes no
-  stored value, so it needs neither a drop nor a dirty.
+  stored value, so it needs neither a drop nor a dirty. **Appending a nullable
+  column is the same kind of exception**: `db.ensure_columns(conn, table, {col:
+  type})` adds any missing column in place (`ALTER TABLE … ADD COLUMN`). It is
+  used for the consumed-input stamp columns; the stage's `COLUMNS` string lists
+  them **at the end**, where `ALTER` appends them, so `db.assert_schema` stays an
+  exact match. A stage calls it from its own `run`, so until the stage next runs
+  the column is absent, and its rows read as having no stamp (stale). The one
+  non-derived table, `register_override`, changed shape once through a verified
+  one-off migration (`inv migrate-overrides`), not a drop.
+- `stage_config` holds each stage's recorded config fingerprint (*Stale
+  inputs*). `data/cache/golden/geometry_<tag>.json` holds geometry snapshots.
 - Timestamps: SQLite `TIMESTAMP` column affinity + `detect_types=sqlite3.PARSE_DECLTYPES`
   on the connection. Written as Python `datetime.datetime` (UTC-aware), read back
   as `datetime.datetime`.
@@ -192,9 +414,48 @@ All tunables live in `src/voyager_flyby/config.py` (a Python module, not
 TOML/YAML). Rule: if it's tunable, it belongs there, not scattered across
 modules. Paths are absolute, resolved from `REPO_ROOT`.
 
-Changing a config value that a stage's outputs depend on does **not** auto-dirty
-that stage. The operator dirties explicitly (`inv mark-dirty normalize` after
-editing `NORMALIZE_PERCENTILES`).
+**Changing a config value auto-dirties every stage whose output can depend on
+it**, with cascade, the next time a stage task or `inv run-all` runs (*Stale
+inputs*). `inv status` reports the change and `inv export` refuses on it; neither
+dirties.
+
+**The key set is derived from the code, not declared.**
+`configscan.config_keys(module)` walks the AST of the stage's module and,
+transitively, every `voyager_flyby` module it imports — including imports inside
+functions — and collects every attribute load `config.NAME` on a name bound to
+the config module (`from voyager_flyby import config [as x]`, `import
+voyager_flyby.config as x`) and every name imported by `from voyager_flyby.config
+import NAME`. Three modules are not followed: `config` itself (it defines the
+keys), `db` (connection plumbing; reads only `DB_PATH`), and `pipeline` (its
+`registry()` imports every stage, which would merge every stage's set into every
+other's). A code edit that starts reading a new key therefore changes the
+fingerprint and dirties the stage, which is intended: a new dependency can change
+the output. Values, not names, are compared, so an alias such as
+`SCALE_REGIME_B_START = CAMERA_SWITCH_START` is harmless. A derived key that
+`config` does not define is skipped. Dynamic access (`getattr(config, name)`) is
+invisible to the scan; no stage-reachable code uses it (`KI-49`).
+
+Derived key counts today (after exclusions): `ingest` 3, `qc` 0, `opus` 0,
+`horizons` 4, `normalize` 10, `cog` 5, `spice` 13, `saturn_centered_scaled` 21,
+`register` 36, `register_jump` 38. The sets are wider than strictly necessary
+(`KI-48`).
+
+**`config_exclude`** names keys whose value cannot shape a stage's output, each
+with a one-line reason; a test requires every excluded key to be in that stage's
+derived set (no dead exclusions). Today they are the **file-system location
+keys** — `IMAGES_DIR`, `SOURCE_FILES_DIR`, `EXTERNAL_DIR`, `SPICE_DIR`,
+`IMAGE_QUALITY_LABELS_JSON` — all with `pipeline.LOCATION_REASON`: a stage's
+output depends on what is *at* the path, which its own completion rows track, not
+on the path string, and since paths are absolute, including them would dirty (and
+cascade from) the stage whenever the repo or cache moved. Plus `SPICE_NAIF_BASE`
+on `spice` (the download mirror; `SPICE_KERNELS` names the files). The
+consequence is that the **contents** of a data file a stage reads are not
+fingerprinted: after editing `image_quality_labels.json`, run `inv mark-dirty qc`
+(`KI-47`).
+
+**`VERSION`** is the stage's hand-bumped code version, in the fingerprint as
+`__VERSION__`. Bump it when a code change alters a stage's output; the geometry
+diff (*Invoke tasks*) is the backstop when nobody does (`KI-50`).
 
 ### Sub-package layout
 
@@ -204,7 +465,12 @@ src/voyager_flyby/
 ├── db.py               # connection, CREATE TABLE IF NOT EXISTS,
 │                       #   timestamp adapters, pipeline_state helpers,
 │                       #   Horizons interpolation helper
-├── pipeline.py         # Stage base class, dependency graph, dirty-tracking
+├── pipeline.py         # Stage base class, dependency graph, dirty-tracking,
+│                       #   config fingerprints, stamps, freshness, the gate
+├── configscan.py       # derives a stage's config key set by AST walk
+├── placement.py        # the geometry model: Transform, Pin, compose,
+│                       #   FrameSequence (film frame list + layers),
+│                       #   snapshot/diff; must not import export
 ├── stages/
 │   ├── ingest.py
 │   ├── qc.py
@@ -213,7 +479,9 @@ src/voyager_flyby/
 │   ├── normalize.py
 │   ├── cog.py
 │   ├── spice.py
-│   └── saturn_centered_scaled.py
+│   ├── saturn_centered_scaled.py
+│   ├── register.py
+│   └── register_jump.py
 ├── spice_geom.py       # pure geometry maths (numpy only, kernel-free)
 ├── scale_schedule.py   # scale/centre/rotation maths
 │                       #   (numpy only, no DB, Pillow or SPICE)
@@ -227,6 +495,9 @@ src/voyager_flyby/
 │                       #   global phase correlation, agreement-selected
 │                       #   peak, the drag's rate (numpy + PIL only)
 ├── export.py           # untracked export recipes and rendering
+├── annotate.py         # annotation tool logic: register_override (pins),
+│                       #   migration, backup (Flask-free)
+├── annotate_server.py  # the tool's Flask app
 ├── triage.py           # bad-image review sheets (stretches, stats, classes)
 ├── dwell.py            # the dwell sequence: which stills, held how long
 └── io/
@@ -329,7 +600,10 @@ mis-keyed file is visible in the log instead of silently flagging nothing.
 
 QC runs over every `image_metadata` row each time it is marked dirty — the whole
 table is cheap. Inserts one `pipeline_state('qc', product_id, now)` row per
-processed row.
+processed row. Its config fingerprint is `__VERSION__` alone: it reads no other
+config key, and the labels file's path is excluded as a location, so **an edit
+to the labels file is not detected** — run `inv mark-dirty qc` after one
+(`KI-47`).
 
 Current counts: 17,364 products, of which 14,572 are Saturn-targeted and 104 are
 flagged bad, leaving **14,468 `is_used`**. The labels file covers 263 products
@@ -516,10 +790,12 @@ shared with `triage.stretch_pipeline` so the stage and the panel claiming to
 show what the stage does cannot drift.
 
 Config values (percentiles, border margin, floor, minimum fraction) live in
-`config.py`. **The operator manually dirties this stage after editing them**
-(`inv mark-dirty normalize`). Nothing in the stage graph depends on `normalize`,
-so no cascade is needed; the export is untracked and simply reads the new
-thresholds.
+`config.py`. Editing one dirties this stage automatically, and the cascade
+reaches `register` (and `register_jump`), which declares `normalize` because the
+film's frame list refuses unnormalized frames — so a threshold edit also queues a
+full `register` re-run, although `register` does not read the thresholds
+(`KI-46`). The export reads the new thresholds once they are recomputed, and
+refuses while `normalize` has pending work.
 
 
 ### Center of gravity
@@ -589,8 +865,9 @@ independently of the spacecraft's motion, so trajectory alone is not enough.
 presence. Each kernel gets a `spice_kernels` row — filename, URL, bytes, sha256,
 fetched_at — so a result is traceable to its inputs. Kernels are versioned files
 that NAIF can supersede; if one changes on disk the stage warns and points at
-`inv mark-dirty spice`, but does not auto-dirty (consistent with the rule that
-config changes never auto-dirty either).
+`inv mark-dirty spice`, but does not auto-dirty: a file's contents are not
+fingerprinted (`KI-47`). Editing the `SPICE_KERNELS` list itself is a config
+change and does auto-dirty.
 
 The two that do the real work are the **C-kernels** `vg1_sat_qmw_na.bc` and
 `vg1_sat_qmw_wa.bc`: reconstructed camera pointing, one record per shutter
@@ -852,7 +1129,8 @@ the single fact that the prediction is not being used — and a future reason to
 distrust it inherits the behaviour. Inside a degraded window the window wins,
 since the pointing there is already refused for a reason covering the whole span.
 
-The camera rule is untouched: `export.select_camera` keys on the time window and
+The camera rule is untouched: `placement.select_camera` (re-exported as
+`export.select_camera`) keys on the time window and
 never reads `centering`, which is exactly the separation `KI-16` asked for —
 reusing `DEGRADED_POINTING_WINDOWS` would have forced wide angle on
 narrow-angle frames with no wide-angle counterpart and dropped them rather than
@@ -882,10 +1160,10 @@ Pillow or SPICE), so it unit-tests without fixtures.
 
 ### Frame-to-frame registration
 
-**Depends on:** `ingest`, `qc`, `spice`, `saturn_centered_scaled`
+**Depends on:** `ingest`, `qc`, `spice`, `normalize`, `cog`, `saturn_centered_scaled`
 **Populates:** `register` (one row per **rendered** frame — the chain runs over
-`export.select_frames`, so the camera rule, the filter exclusions and the dwell
-cut all apply)
+`placement.FrameSequence`'s film frame list, so the camera rule, the filter
+exclusions and the dwell cut all apply)
 
 Each frame is aligned to **the frame before it**, so consecutive frames match by
 construction. That is where smoothness comes from, and it survives a mediocre
@@ -1035,12 +1313,24 @@ which is invisible, where a fast drag would turn it into motion. The drag runs o
 every frame including refused ones, so an offset that is being carried rather
 than measured is still being pulled and cannot run away.
 
-**The stage is sequential and resumable.** Frame N+1's search starts from frame
-N's corrected position, so the measurement cannot be split into "measure
-everything, then resolve"; instead the chain state is checkpointed. It commits
-every 200 frames and resumes from the last committed frame, reading
-`(offset, chain_id)` back out of the table. A full sweep is **~75 minutes** over
-9,168 frames.
+**The stage is sequential and resumable through `pipeline_state`.** Frame N+1's
+search starts from frame N's corrected position, so the measurement cannot be
+split into "measure everything, then resolve"; instead the chain state is
+checkpointed. Each frame's row is written together with its `db.mark_done` row
+and its stamps, committed every 200 frames. A run resumes at the **first film
+frame without a completion row** and recomputes everything after it, done or not,
+because the chain carries state forward; it reconstructs `(offset, chain_id)`
+from the previous frame's stored row (stepping back further if that frame has
+none). Dirtying one frame therefore re-runs the rest of the film, and the
+pipeline's stamp check dirties a `chained` stage from the earliest stale frame to
+the end anyway. A full sweep is ~46 minutes over 8,808 frames (it was ~75 over
+9,168 on an earlier machine); the stage is `expensive`, so it never starts
+without `--yes`.
+
+**Each row stamps the base geometry it was measured against** — `zoom_used`
+(predating the stamps), `in_base_center_row` and `in_base_center_col`, the raw
+`saturn_centered_scaled` values. A schedule recompute that changes any of them
+makes the row stale (`KI-45`).
 
 **Current result, at γ=0.25 plus the turn-21 clamp and CoG prior (`KI-35`).**
 8,808 rendered frames (down from 9,168 — the moved camera cutover trims a
@@ -1106,29 +1396,37 @@ localized episode at frames 05143–05419 of a later render) is a *sustained*
 loss of lock, not an isolated jump — the applied offset balloons early in the
 segment and does not recover for the rest of it.
 
-**The export applies the correction in its own query** (`center_row +
-COALESCE(register.drow, 0)`), rather than the schedule writing it back. That
-keeps the dependency one-way — `register` reads the schedule, the export reads
-both — where writing it back would make the two stages depend on each other. A
-frame with no `register` row renders exactly as it did before the stage existed,
-which is why a failure here can never be worse than not having it.
+**The correction is applied by the composer** (`placement.compose`, *Geometry
+model*), rather than the schedule writing it back. That keeps the dependency
+one-way — `register` reads the schedule, the composer reads both — where writing
+it back would make the two stages depend on each other. A frame with no
+`register` row composes exactly as it did before the stage existed, which is why
+a failure here can never be worse than not having it. (`inv export` nevertheless
+refuses a render in which a frame lacks one, unless `--allow-stale`.)
 
-For the same reason the stage reads its centre from `saturn_centered_scaled`
-**directly** rather than from `export.select_frames`, whose query already adds
-`register.drow` — otherwise a re-run over a populated table would add the offset
-on top of itself. `select_frames` is used only for *which* frames, in *what*
-order.
+For the same reason the stage reads its frames from `FrameSequence` composed
+`upto="base"` — the schedule's own centre — so a re-run over a populated table
+never adds the offset on top of itself. `RegisterStage.frames(conn)` is that
+list, with `image_cog`'s `cog_row/col` joined on; `register_jump` reuses it.
+
+The composer's `register` adapter reads **`drow * base.zoom`**, not
+`canvas_drow`, until the `KI-45` re-run (*Geometry model*).
 
 | column | space | meaning |
 |---|---|---|
-| `drow`, `dcol` | source px | **what the export adds.** `canvas_d* / zoom` |
+| `drow`, `dcol` | source px | **what the composer applies** (as `drow * base.zoom` canvas px). `canvas_d* / zoom` |
 | `canvas_drow`, `canvas_dcol` | canvas px | the running offset itself |
 | `shift_drow`, `shift_dcol` | canvas px | this frame's measured step; NULL when refused |
 | `agreement` | — | correlation coefficient at the chosen shift |
 | `candidate_rank` | — | which peak won; 0 is the global maximum. **The diagnostic that says whether the selector is doing work or is decoration** |
-| `zoom_used`, `work_px` | — | the zoom and array size this frame was measured at |
+| `zoom_used`, `work_px` | — | the zoom and array size this frame was measured at; `zoom_used` is also a stamp (vs `saturn_centered_scaled.zoom`) |
 | `chain_id` | — | increments on every break |
 | `status` | — | `seeded` \| `chained` \| `unmatched` |
+| `in_base_center_row`, `in_base_center_col` | source px | stamps: the base centre this row was measured against. Appended by `db.ensure_columns`, hence last |
+
+`inv backfill-register-state` was the one-off that gave the rows computed before
+`register` kept completion rows a `pipeline_state` row each (and deleted the dead
+`limb_fit` stage's rows).
 
 The maths lives in `voyager_flyby.register` (numpy and PIL only — no DB and no
 SPICE, so it unit-tests without fixtures).
@@ -1181,6 +1479,19 @@ range.
 | `shift_px` | `hypot(shift_drow, shift_dcol)`; `NULL` unless `register.status = 'chained'` |
 | `dtarget_px` | `hypot` of the CoG target's frame-to-frame movement; `NULL` alongside `delta_e` |
 | `attribution` | `correlator` \| `anchor` \| `both` \| `n/a` (chain seed, or no CoG) |
+| `in_register_canvas_drow`, `in_register_canvas_dcol` | stamps: the `register` offset combined into `e` |
+| `in_base_zoom` | stamp: the `saturn_centered_scaled.zoom` combined into `e` |
+
+The three stamp columns are appended by `db.ensure_columns`, hence last. `e`
+mixes `register`'s canvas offset with a drag target at the base zoom, so a
+change to either makes the row stale. The stage is `chained` — a row's `delta_e`
+is its `e` minus the previous frame's, so a recomputed frame invalidates the next
+one even when that one's own stamps still match — and cheap, so it re-runs
+without `--yes`. Its `pending` and stamp `scope` are the film's frames. Because
+it depends on `register`, any call that brings it up to date first passes
+`register` through the expensive gate: while `register` is stale (`KI-45`),
+`inv register-jump` and everything that depends on it is blocked until
+`inv register --yes` has run.
 
 No image loads — everything is arithmetic over already-stored tables, so a
 full run is a fraction of a second over the whole archive. That makes
@@ -1203,9 +1514,41 @@ for the rendered output this feeds.
 ### Export & compilation
 
 **`inv export [--name RECIPE] [--no-annotate] [--triage] [--compare] [--limit N]
-[--since D] [--until D] [--resume DIR]`**
+[--since D] [--until D] [--resume DIR] [--allow-stale] [--db PATH]`**
 
-Not tracked in the DB. Overwrite-safe by output-path timestamping.
+Not tracked in the DB. Overwrite-safe by output-path timestamping. Runs no stage
+and dirties nothing; `--db PATH` reads another database (e.g. a scratch copy).
+
+**Placement comes from the geometry model.** `run_export` loads
+`FrameSequence.load(conn, limit, since, until)` once and renders each frame from
+`seq.row(pid, upto="override")` — base, `register` and the hand override composed
+by `placement.compose` (*Geometry model*). There is no SQL fold of `register`
+and no separate override merge in the export.
+
+**Stale or incomplete inputs stop the render before anything is written** —
+before the run directory exists, so a refused export leaves nothing behind.
+`export.input_problems(conn, seq, recipes)` calls `pipeline.freshness`
+(read-only) for the stages the chosen recipes consume, `export.RECIPE_STAGES`:
+
+| recipe | stages checked |
+|---|---|
+| `basic` | `normalize` |
+| `saturn_centered` | `normalize`, `spice` |
+| `saturn_centered_scaled` | `normalize`, `saturn_centered_scaled`, `register` |
+| `saturn_stabilized` | `normalize`, `saturn_centered_scaled`, `register` |
+
+A config change is reported whole; stale stamps and pending work are counted only
+over **this render's frames**, so `--limit`/`--since` judge only what they show.
+For the two geometry recipes every frame must also have a base and a `register`
+row. Any problem raises `StaleInputs`; `inv export` prints the list and exits 1.
+**`--allow-stale`** renders anyway: it writes the list to `<run_dir>/stale.txt`,
+prints it, and burns `STALE INPUTS: see stale.txt` into every frame's caption,
+forcing annotation on (as `--triage` does). While `register` is stale (`KI-45`)
+every scaled or stabilized export needs it.
+
+**Every run writes `<run_dir>/override_review.txt`** — `product_id<TAB>reason`
+per entry of `FrameSequence.override_review()`, empty when there are none — and
+prints how many frames in this render carry a hand-corrected pin.
 
 **`--resume DIR`** re-enters an existing run directory and renders only the
 frames whose PNGs are missing, then encodes. It is a *restart, not a
@@ -1226,12 +1569,12 @@ canvas. Frame selection, ordering, the camera-by-date filter, brightness
 rescale, annotation and encoding are shared, which is what makes comparing two
 recipes meaningful.
 
-| Recipe | Placement |
-|---|---|
-| `basic` | source-centered; every frame lands at the same canvas coordinates |
-| `saturn_centered` | pasted so the SPICE-predicted Saturn centre lands at the canvas centre: offset `(canvas/2 − saturn_row, canvas/2 − saturn_col)`, rounded to int |
-| `saturn_centered_scaled` | as above, **and** resampled by the `saturn_centered_scaled` stage's `zoom` so apparent size is continuous across the camera transitions. Inside a degraded-pointing window it selects wide angle and places source-centred |
-| `saturn_stabilized` | as above, **and** rotated by the stage's `rotation_deg`, which holds Saturn's pole at its leg's constant target angle (47.5° inbound, 248.5° outbound) so the tilt is fixed and the wobble is gone |
+| Recipe | Placement | `Transform` fields used |
+|---|---|---|
+| `basic` | source-centered; every frame lands at the same canvas coordinates | none |
+| `saturn_centered` | pasted so the SPICE-predicted Saturn centre lands at the canvas centre: offset `(canvas/2 − saturn_row, canvas/2 − saturn_col)`, rounded to int | none (reads `spice_geometry` directly) |
+| `saturn_centered_scaled` | the composed centre at the canvas centre, **and** resampled by the composed `zoom` so apparent size is continuous across the camera transitions. Inside a degraded-pointing window it selects wide angle and places source-centred | `zoom`, `center_row/col`; ignores `rotation_deg` |
+| `saturn_stabilized` | as above, **and** rotated by the composed `rotation_deg`, which holds Saturn's pole at its leg's constant target angle (47.5° inbound, 248.5° outbound) so the tilt is fixed and the wobble is gone | all four |
 
 `saturn_centered` **clips at the canvas edges**. Large shifts near closest
 approach push the source partly or wholly off-canvas (~3.9% of frames); the
@@ -1471,6 +1814,8 @@ output/export_{recipe}_{yyyyMMdd_hhmmss}/
 │   ├── image_00000.png
 │   └── ...
 ├── frames.csv
+├── override_review.txt   # every run; empty when nothing needs review
+├── stale.txt             # only with --allow-stale and a problem to report
 └── video.mp4
 
 output/export_compare_{yyyyMMdd_hhmmss}/       # --compare
@@ -1500,7 +1845,8 @@ frames are written, so a run that dies part-way still leaves a usable record.
 `{yyyyMMdd_hhmmss}` is the wall-clock UTC instant `inv export` was invoked.
 Frame numbers are zero-padded to 5 digits, starting at `00000`.
 
-**Shared by every recipe:**
+**Shared by every recipe** (steps 1–4 are `placement.select_rows`, the frame list
+`FrameSequence` is built from):
 
 1. Query `image_metadata LEFT JOIN histogram_norm USING (product_id)` where
    `is_used = 1`. Every join is a LEFT join, so a missing row never silently
@@ -1541,8 +1887,8 @@ Frame numbers are zero-padded to 5 digits, starting at `00000`.
    {EXPORT_FFMPEG_ARGS} video.mp4`.
 
 **The dwell section.** Between `DWELL_WINDOW_START` (1980-11-12 09:55:46) and
-`DWELL_WINDOW_END` (1980-11-15 08:19:47) the timelapse stops: `select_frames`
-drops everything strictly inside the window, and the frames listed in
+`DWELL_WINDOW_END` (1980-11-15 08:19:47) the timelapse stops: frame selection
+(`placement.select_rows`) drops everything strictly inside the window, and the frames listed in
 `data/inputs/dwell_sequence.json` are played instead, each held for its own
 `hold_seconds` (defaulting to `config.DWELL_HOLD_SECONDS`, 3.0 s). The section
 has no fixed duration — it is that hold times however many stills are enabled.
@@ -1584,9 +1930,10 @@ window the section plays in, so enabling one makes the film jump in time
 (`KI-19`).
 
 **Named recipes only.** No `--through-stage` flag; adding a new export shape means
-adding a new named recipe. `--no-annotate`, `--triage`, `--compare`, `--limit`
-and `--resume` are not export shapes — they turn off / restyle the default
-annotation, run two existing recipes, truncate, and finish an interrupted run
+adding a new named recipe. `--no-annotate`, `--triage`, `--compare`, `--limit`,
+`--resume`, `--allow-stale` and `--db` are not export shapes — they turn off /
+restyle the default annotation, run two existing recipes, truncate, finish an
+interrupted run, override the stale-input refusal, and read another database
 respectively.
 
 
@@ -1697,9 +2044,9 @@ worth a human looking at, rather than reviewed one by one.
 
 Each overlay is the **prior frame in the red channel and the current
 (jump-side) frame in green**, summed into one composite — both placed
-exactly as `export` would place them (`export.place_on_canvas`, the same
-corrected centre/zoom/rotation `export.select_frames` carries), not a raw
-source crop. Aligned content reads yellow; misaligned content separates into
+exactly as `export` would place them (`export.place_on_canvas`, with the
+centre/zoom/rotation of `FrameSequence` rows composed `upto="register"` — the
+un-overridden geometry `register_jump` measured), not a raw source crop. Aligned content reads yellow; misaligned content separates into
 red/green fringing, visible at a glance without comparing two separate
 panels. Captioned with the frame number, `delta_e`, `attribution`,
 `shift_px` and `agreement`.
@@ -1719,7 +2066,10 @@ decile actually look like real jumps, does the best half actually look
 stable — not an exhaustive review; finding the real cutoff for a hand
 correction is the point of browsing them, not a number this tool decides.
 
-Untracked, not a stage, and it writes nothing back to the database.
+Untracked, not a stage, and it writes nothing back to the database. It brings
+`register_jump` up to date first through the pipeline, so while `register` is
+stale (`KI-45`) it is blocked, and it has no `--allow-stale` (`KI-53`); the same
+holds for `inv attribution-eval` below.
 
 The ranked-and-joined query (`register_jump` joined to `register` for
 `agreement`/`candidate_rank`/`status`, ordered by `delta_e` descending) is
@@ -1745,13 +2095,16 @@ loop as `register-jump-triage`, just fed a different bucketing.
 
 ### Jump-correction annotation tool
 
-**`inv annotate-jumps [--port N]`** serves a local browser page, at
+**`inv annotate-jumps [--port N] [--allow-stale]`** serves a local browser page, at
 `http://127.0.0.1:5057/` by default (`REGISTER_ANNOTATE_PORT`), for
 hand-correcting the frames `register_jump` flags — the tool `KI-32`'s
 resolution was pointed at (turn 29/30's finding that further correlator work
 was not expected to close it). Ensures `register_jump` is current first,
-same as `inv register-jump-triage`; writes nothing else to the database
-until a frame is explicitly saved.
+same as `inv register-jump-triage`, through the pipeline — so while `register`
+is stale (`KI-45`) it exits at the expensive gate. `--allow-stale` skips that
+step (no stage runs, nothing is dirtied) and serves the tool over whatever
+`register_jump` holds, with a warning. It writes nothing else to the database
+until a frame is explicitly saved. It has no `--db` (`KI-53`).
 
 **Selection.** The page's top bar sets a lower/upper `delta_e` percentile
 bound (default 0–10%, `REGISTER_ANNOTATE_DEFAULT_LOWER_PCT`/`_UPPER_PCT`,
@@ -1765,8 +2118,9 @@ only.
 **Two panels**, both built from the current frame and its predecessor:
 
 - **left — overlay**: the predecessor (`prior.png`, red channel) at its own
-  **saved-effective** position (`register_override` applied if one exists
-  for it, else `register`'s own value — brief §E: always the most current
+  **saved-effective** position (its stored pin applied through
+  `effective_geometry`'s pin path if it has one, else `register`'s own
+  value — brief §E: always the most current
   known position, so fixing a run in order does not compound the very
   discontinuity being removed, and this panel does **not** change while the
   current frame's edit state is adjusted) and the current frame
@@ -1810,48 +2164,90 @@ radius-bounded search using the same primitives (`correlation_surface`,
 shortlist, since a window this small has one basin and the human has
 already placed it roughly right. Rotation/scale are not auto-refined.
 
-**Save** (`POST /api/frame/<id>/save`) upserts `register_override`:
+**`register_override` stores a pin** (*Geometry model*):
 
 | column | meaning |
 |---|---|
-| `canvas_drow`/`canvas_dcol` | translation, canvas px, **added to** `register`'s own corrected centre (divided by `zoom` first — see below) |
-| `rotation_delta_deg` | **added to** `saturn_centered_scaled.rotation_deg` |
-| `scale_factor` | **multiplies** `saturn_centered_scaled.zoom` |
+| `pin_center_row`/`pin_center_col` | REAL NOT NULL. **Absolute** centre, source px: the source pixel placed at the canvas centre, whatever base and `register` say beneath it |
+| `rotation_delta_deg` | REAL NOT NULL. **Added to** the base `rotation_deg` |
+| `scale_factor` | REAL NOT NULL. **Multiplies** the base `zoom` |
 | `auto_refined` | whether auto-register ran before this save |
 | `e_at_flag`/`delta_e_at_flag`/`attribution_at_flag` | `register_jump`'s numbers at save time, so a later look stays legible (`KI-17`) |
+| `authored_base_zoom`, `authored_base_rotation_deg`, `authored_base_center_row`, `authored_base_center_col` | stamps: the `saturn_centered_scaled` row it was authored against |
+| `authored_register_drow`, `authored_register_dcol` | stamps: the `register` `drow/dcol` (source px) it was authored against |
 | `updated_at` | ISO timestamp |
 
-`export.effective_geometry(base_row, override_row)` is the one place this
-arithmetic happens — the annotation server's rendering, its ellipse
-endpoint, and `run_export`'s real film all go through it (`KI-33`). It is
-additive **deltas on top of** the upstream value, the same one-way-dependency
-idiom `export.select_frames` already uses for `register` on top of
-`saturn_centered_scaled` (`center_row + COALESCE(register.drow, 0.0)`): a
-frame's effective geometry is always "upstream value plus an optional
-correction," and nothing upstream has to know `register_override` exists.
-It lives in `export.py` rather than `annotate.py` (which defines
-`register_override` itself) specifically so `run_export` can call it
-without `export` importing `annotate` back — `annotate.py` re-exports the
-name (`from voyager_flyby.export import effective_geometry`) so its own
-call sites are unchanged.
+The stamps are read **raw** from `saturn_centered_scaled` and `register`
+(`annotate.authored_stamps`, NULLs included). They are an audit trail, and they
+drive the review list.
 
-**`run_export` applies `register_override` by default**, in its own frame
-loop rather than inside the shared `select_frames` — `select_frames` is
-also read internally by the `register` stage's own chain measurement and
-by `register_jump`/`jump_triage`'s diagnostics, which must keep seeing the
-plain, un-annotated geometry they were built against; only the actual
-rendered film prefers the hand-corrected position. For each frame with a
-`register_override` row, `run_export` computes the effective center/zoom/
-rotation before dispatching to the recipe's placement function — a no-op
-for the far more common case of no override. `register.py` itself is
-unchanged.
+**The tool still edits in deltas** — a canvas translation at the displayed zoom
+plus rotation and scale deltas — on top of the frame composed `upto="register"`
+(`annotate.frame_context`), and converts at the edges:
+
+- **Save** (`POST /api/frame/<id>/save`) receives the delta, as it always has;
+  `annotate.save_from_delta` turns it into a pin against the geometry the tool is
+  displaying (`placement.pin_from_delta` of `export.preview_transform(current)`:
+  `pin = centre + canvas_d / zoom`, NULL zoom read as 1) and upserts the full row
+  with the stamps. A save always replaces the row rather than composing with it
+  (the frontend tracks the total correction). The response is the stored row
+  plus the `edit_state` it converts back to (the frontend does not read it). A
+  frame not in the film's frame list gets a 404.
+- **Edit state** (`annotate_server._edit_state(override, current)`) turns a
+  stored pin back into the delta the frontend edits, against the same displayed
+  geometry (`placement.delta_from_pin`: `canvas_d = (pin − centre) * zoom`) —
+  the exact inverse of the save. If `register` has moved under a pinned frame
+  since the save, the delta shown is whatever now places the frame at its pin.
+- **Readers of a stored row** — `prior.png` and auto-register's prior frame — go
+  through `export.effective_geometry`'s pin path.
+
+`export.effective_geometry(base_row, override_row)` is a thin wrapper over
+`placement.compose`: given a pin-form row it reads the pin with
+`placement.pin_from_row` (the same read `FrameSequence` does); given the tool's
+candidate delta it builds a `Pin` with `placement.pin_from_delta`; either way the
+pin is applied by `compose`, so the tool's preview and the film share one formula
+(`KI-33`). It lives in `export.py` so the export never imports `annotate`, and
+`annotate.py` re-exports it.
+
+**`run_export` applies the pins** through `FrameSequence` (`upto="override"`);
+the `register` stage, `register_jump` and `jump_triage` ask for lower layers and
+never see them. **`FrameSequence.override_review()`** lists, in film order,
+`(product_id, reason)` for an override whose rotation delta is non-zero and
+whose `authored_base_rotation_deg` differs from the current base rotation by
+more than 1e-9, or whose scale factor is not 1 and whose `authored_base_zoom`
+differs from the current base zoom by more than 1e-9 (a NULL stamp against a
+recorded base counts as changed); and an override on a film frame with **no
+base**, which the composer cannot apply. A pure translation pin never needs
+review: it is absolute. The pin still applies either way — this is a list for a
+human, not a refusal. It is written to every export's `override_review.txt` and
+counted by `inv status`.
+
+**The old delta-form table is refused everywhere.** Before pins, the table stored
+`canvas_drow/dcol` on top of base + `register`. `placement.override_shape` tells
+the two forms apart by their defining column, and every reader
+(`FrameSequence.load`, `annotate.ensure_schema` and so every tool path,
+`export-overrides`) raises with a message naming `inv migrate-overrides` rather
+than read a delta as a pin. `annotate.migrate_overrides_to_pins` is that one-off
+conversion: in one `BEGIN IMMEDIATE` transaction it computes each pin as the
+frame's composed final centre from the legacy adapter (`base.center + register +
+canvas_d / base.zoom`), takes the stamps from the frame's current base and
+`register` rows, writes `register_override_new`, verifies — same row count,
+every pin and delta to 1e-9, every film frame's final transform unchanged —
+**before** dropping the old table, renames, checks the exact schema, re-verifies
+the film through the real reader, and commits; any failure rolls back. It refuses
+outright if any override sits on a frame with no base, and is idempotent (a table
+already in pin form, or absent, is reported and left alone).
 
 `register_override` is **not** derived/recomputable and is deliberately
 absent from `reset-derived`'s table list — dropping it would destroy hand
 correction effort. Its checked-in backup is `data/inputs/register_overrides.json`
-(`inv export-overrides` writes it, `inv import-overrides` restores it); the file
-carries the units, the pipeline config and, per frame, a read-only snapshot of the
-base geometry the delta was authored against (`KI-44`).
+(`KI-44`): `inv export-overrides` writes **format 2** — each row's pin,
+rotation/scale deltas and authored-against stamps, plus the `units`, the pipeline
+config, the git head and, per frame, a read-only `context` snapshot (base and
+`register` geometry, SPICE, CoG, jump numbers, frame number and predecessor) that
+is not read back. `inv import-overrides` upserts all or nothing: format 2
+directly, and **format 1** (the old delta form) by converting each delta to a pin
+with that file's own `context`, by the same steps the migration takes.
 
 The frontend is a single static page (`annotate_static/index.html` +
 `app.js`, vanilla JS, no build step, no framework) talking to a local Flask
@@ -1924,6 +2320,30 @@ record.
 - **Pipeline / resumability.** Unit tests using an in-memory SQLite DB: run a
   stage twice, assert the second run does no work; mark dirty (with and without
   `--cascade`), assert the third run redoes exactly the affected rows.
+- **Stale inputs.** `tests/test_freshness.py`: bootstrap records a baseline and
+  dirties nothing; a config change dirties with cascade, names the key, and
+  records the new fingerprint so a second call dirties nothing more; a `VERSION`
+  bump dirties; the expensive gate (including through `run_all`); stamps within
+  and beyond tolerance, NULL and not-yet-added columns; chained dirtying from the
+  earliest stale frame; `freshness` and `inv status` never write. Two tests
+  **replay `KI-45`** on a fixture: a schedule-anchor edit dirties
+  `saturn_centered_scaled` and gates `register`; a base rewritten behind the
+  pipeline's back is reported by stamp and refused by `run_export`, and
+  `--allow-stale` writes `stale.txt`. `tests/test_configscan.py`: every import
+  form is followed, `config`/`db`/`pipeline` are not, `register`'s set reaches
+  frame selection but no export-only key, every exclusion is a derived key.
+- **Geometry model.** `tests/test_placement.py`: the worked example to 1e-9;
+  each `upto` level; a pin replaces the centre whatever `register` says;
+  `compose` agrees with the pre-refactor formula
+  over a random grid; `FrameSequence` and the `select_frames` wrapper match the
+  old query's frame list and metadata; the `register` adapter reads `drow *
+  base.zoom`; the legacy override table is refused; `placement` and no stage
+  import `export`; `diff` reports planted changes, one-sided frames and
+  reordering. `tests/test_annotate.py` covers the migration (pins equal the
+  pre-migration composed final, a second run is a no-op, a planted failure rolls
+  back), a pin holding when `register` changes, the save path, `override_review`,
+  and the format-2 and format-1 backup round trips; `tests/test_annotate_server.py`
+  covers the edit state inverting the save and the save's 404 outside the film.
 - **Triage.** The stretches, the statistics and the classifier are pure numpy
   and unit-test against synthetic frames with known answers — a subject below 1%
   of the frame, a full-width band versus a limb, a gradient, a constant frame.
@@ -1966,12 +2386,23 @@ record.
 
 ## Invoke tasks (`tasks.py`)
 
-Each task declares and runs its dependencies.
+Each task declares and runs its dependencies — through `pipeline.run_stages`, so
+a task that needs a stage gets the config auto-dirty, the stamp dirtying and the
+expensive gate. The exceptions are the tasks that only read or repair the
+database without running a stage: `status`, `geometry-snapshot`,
+`geometry-diff`, `export` (which refuses rather than runs), `mark-dirty`,
+`reset-derived`, `export-overrides`, `import-overrides`, `migrate-overrides`,
+`backfill-register-state`, `synth-sweep` and the `synth-translation-detect`
+pair, `lint`, `test`, and the notebook launchers.
 
 - `inv ingest`, `inv qc`, `inv opus`, `inv horizons`, `inv normalize`, `inv cog`,
   `inv spice`, `inv saturn-centered-scaled`, `inv register`, `inv register-jump`
-- `inv run-all` — run every stage in dependency order, `ingest` through
-  `register-jump`.
+  — each `[--yes] [--db PATH]`. Without `--yes`, a chain containing an expensive
+  stage with pending work starts nothing, names every such stage with why and
+  its cost, and exits 1. `--db PATH` runs against another database (e.g. a
+  scratch copy).
+- `inv run-all [--yes] [--db PATH]` — every stage exactly once in dependency
+  order, `ingest` through `register-jump`, through the same gate.
 - `inv reset-derived [--yes]` — drop every table derived from QC's verdicts
   (`histogram_norm`, `image_cog`, `spice_geometry`, `saturn_centered_scaled`,
   `register`, `register_jump`) and
@@ -1983,21 +2414,51 @@ Each task declares and runs its dependencies.
   `mark-dirty --cascade` when the *input set* changes: dirtying re-runs the
   stages but leaves orphan rows for products that are no longer `is_used`.
 - `inv export [--name RECIPE] [--no-annotate] [--triage] [--compare] [--limit N]
-  [--since D] [--until D] [--resume DIR]` — run the untracked export. `--triage`
-  is the problem-frame-hunting overlay (§ Export & compilation).
-- `inv mark-dirty <stage> [--product <pid>] [--cascade]` — dirty control.
-- `inv status` — per-stage counts of done vs pending, plus the SPICE pointing
-  coverage breakdown once `spice_geometry` exists.
+  [--since D] [--until D] [--resume DIR] [--allow-stale] [--db PATH]` — run the
+  untracked export. `--triage` is the problem-frame-hunting overlay; it refuses
+  stale or incomplete inputs unless `--allow-stale` (§ Export & compilation).
+- `inv mark-dirty <stage> [--product <pid>] [--cascade]` — manual dirty control,
+  for what the automatic checks cannot see.
+- `inv status [--db PATH]` — per-stage done/pending counts (and which stages are
+  expensive), the SPICE pointing coverage breakdown once `spice_geometry` exists,
+  and a **freshness** section: one line per `pipeline.freshness` problem (config
+  change, stale stamps, pending work), the stages with no config baseline yet,
+  and the hand-override review count. Strictly read-only: the database is opened
+  with SQLite `mode=ro`, so it can never dirty, record or create anything.
+- `inv geometry-snapshot --tag T [--db PATH] [--force]` — write every film
+  frame's per-layer geometry (`placement.snapshot`: `frame, product_id,
+  image_time, centering, base, register, after_register, override, final`) to
+  `data/cache/golden/geometry_<T>.json`. Opens the database read-only and,
+  deliberately unlike every other task that reads stage output, **runs no
+  dependencies** — a snapshot records what is there and must never start
+  `register`. Refuses to overwrite an existing file without `--force`.
+- `inv geometry-diff A B [--tol X] [--expect-none]` — compare two snapshots
+  (tags or `.json` paths) by `product_id`: frames only in one, frames whose
+  relative order changed, and for `base`/`after_register`/`final` ×
+  `zoom`/`rotation_deg`/`center_row`/`center_col` the count beyond `--tol`
+  (default 1e-6) with the ten largest changes. `--expect-none` exits 1 on any
+  difference, reordering included. Together with `geometry-snapshot` this is the
+  turn-step check of a plan's stated expected geometry diff.
+- `inv migrate-overrides [--db PATH]` — the one-off, verified conversion of
+  `register_override` from the old delta form to pins (§ Jump-correction
+  annotation tool). Idempotent; runs no stage.
+- `inv backfill-register-state [--db PATH]` — the one-off that inserted a
+  `register` completion row for every `register` row with a status and deleted
+  the dead `limb_fit` stage's rows. Idempotent; runs no stage.
 - `inv bad-image-triage [--out DIR]` — render the hand-flagged frames for review.
 - `inv register-jump-triage [--out DIR]` — render worst-10%/next-10%/best-50%
-  registration-jump pairs as red/green overlays (`KI-32`).
+  registration-jump pairs as red/green overlays (`KI-32`). Blocked while
+  `register` is stale; no `--allow-stale` (`KI-53`).
 - `inv attribution-eval [--out DIR] [--n N]` — render a by-eye sample of
   `register_jump.attribution`'s classification, bucketed into
-  `fail_correlator`/`fail_anchor`/`fail_both`/`good`.
-- `inv annotate-jumps [--port N]` — serve the browser-based jump-correction
-  annotation tool at `http://127.0.0.1:5057/` (`KI-32`).
-- `inv export-overrides [--path P]` / `inv import-overrides [--path P]` — dump
-  `register_override` to / restore it from `data/inputs/register_overrides.json`
+  `fail_correlator`/`fail_anchor`/`fail_both`/`good`. Blocked likewise.
+- `inv annotate-jumps [--port N] [--allow-stale]` — serve the browser-based
+  jump-correction annotation tool at `http://127.0.0.1:5057/` (`KI-32`).
+  `--allow-stale` skips bringing `register_jump` up to date (needed while
+  `register` is stale). No `--db` (`KI-53`).
+- `inv export-overrides [--path P] [--db PATH]` / `inv import-overrides [--path P]
+  [--db PATH]` — dump `register_override` to / restore it from
+  `data/inputs/register_overrides.json` (format 2; import also accepts format 1)
   (`KI-44`).
 - `inv dwell-options [--out DIR]` — render every dwell-flagged frame, selected or not.
 - `inv excluded [--out DIR]` — render every frame the hand review rejected.
@@ -2066,7 +2527,10 @@ for the terms they were reversed on.
 - Cross-stage or intra-stage parallelism.
 - Ad-hoc export flags (`--through-stage` etc.); each named recipe is a fixed
   pipeline.
-- Schema migrations. When schemas need to change we drop tables and re-run.
+- Schema migrations. When schemas need to change we drop tables and re-run. The
+  two exceptions are appending a nullable stamp column in place
+  (`db.ensure_columns`) and the one-off, verified conversion of the
+  non-derived `register_override` to pins (`inv migrate-overrides`).
 - Any handling of non-ISS instruments — filtered at ingest Pass 1.
 
 
@@ -2104,8 +2568,11 @@ trades resolution for framing over 785 frames), `KI-15` (excluding the rare
 filters thins the wide-angle cadence), `KI-16` (some C-kernel records are fresh
 but wrong, so twenty good frames render blank), `KI-19` (the dwell section plays
 stills captured outside the window it occupies), `KI-20` (the enabled stills are
-a seeded-random sample, not a curated cut) and `KI-21` (the hand review covers
-245 products of 17,364; everything else is unreviewed).
+a seeded-random sample, not a curated cut), `KI-21` (the hand review covers
+245 products of 17,364; everything else is unreviewed) and `KI-45` (`register`
+and `register_jump` were computed against a superseded scale schedule; the
+stale-input checks flag them, so scaled exports and the annotation tool need
+`--allow-stale` until both are re-run).
 
 One factual constraint worth stating here rather than as an issue: **the PDS
 archives contain no camera pointing.** `INDEX.TAB` / `CUMINDEX.TAB` carry only

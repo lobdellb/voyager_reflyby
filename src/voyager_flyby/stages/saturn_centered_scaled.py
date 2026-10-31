@@ -24,7 +24,7 @@ from pathlib import Path
 import numpy as np
 
 from voyager_flyby import config, db, pointing_check, scale_schedule
-from voyager_flyby.pipeline import Stage
+from voyager_flyby.pipeline import LOCATION_REASON, Stage
 from voyager_flyby.stages.ingest import pickle_path
 
 COMMIT_EVERY = 200
@@ -194,6 +194,13 @@ def pointing_verdict(row, images_dir: Path):
 class SaturnCenteredScaledStage(Stage):
     name = "saturn_centered_scaled"
     depends_on = ("ingest", "qc", "spice")
+    table = "saturn_centered_scaled"
+    expensive = True
+    cost = "15 min for a full run"
+    config_exclude = {
+        "IMAGES_DIR": LOCATION_REASON,
+        "SOURCE_FILES_DIR": LOCATION_REASON,  # reached only via stages.ingest (pickle_path)
+    }
 
     def __init__(self, images_dir: Path | None = None):
         self.images_dir = Path(images_dir) if images_dir else config.IMAGES_DIR

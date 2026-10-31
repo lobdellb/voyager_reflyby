@@ -36,7 +36,7 @@ import numpy as np
 
 from voyager_flyby import config, db
 from voyager_flyby.io import pvl, vicar
-from voyager_flyby.pipeline import Stage
+from voyager_flyby.pipeline import LOCATION_REASON, Stage, all_products_pending, listdir
 
 PICKLE_PROTOCOL = 5
 
@@ -92,10 +92,24 @@ def _product_id_from_member(name: str, suffix: str) -> str:
 class IngestStage(Stage):
     name = "ingest"
     depends_on = ()
+    table = "image_metadata"
+    expensive = True
+    cost = "90 min for a full run"
+    config_exclude = {
+        "IMAGES_DIR": LOCATION_REASON,
+        "SOURCE_FILES_DIR": LOCATION_REASON,
+    }
 
     def __init__(self, source_dir: Path | None = None, images_dir: Path | None = None):
         self.source_dir = Path(source_dir) if source_dir else config.SOURCE_FILES_DIR
         self.images_dir = Path(images_dir) if images_dir else config.IMAGES_DIR
+
+    def pending(self, conn: sqlite3.Connection) -> set[str]:
+        """Products discovered so far without a done row *and* a pickle on disk
+        (a missing pickle overrides "done", as `run` treats it). Archives not
+        yet scanned contribute nothing until read; an empty image_metadata
+        means the whole stage is pending."""
+        return all_products_pending(conn, self.name, listdir(self.images_dir), ".pkl")
 
     def run(self, conn: sqlite3.Connection) -> None:
         conn.execute(SCHEMA)

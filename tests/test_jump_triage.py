@@ -230,3 +230,49 @@ def test_render_pair_end_to_end(tmp_path):
     assert img.size == (config.EXPORT_CANVAS_SIZE, config.EXPORT_CANVAS_SIZE)
     half = config.EXPORT_CANVAS_SIZE // 2
     assert img.getpixel((half, half)) == (50, 220, 0)
+
+
+def test_run_pairs_frames_composed_upto_register_not_override(
+    conn, images_dir, tmp_path, monkeypatch
+):
+    """`run` pairs each ranked frame with its predecessor from the film's frame
+    sequence, at `base + register` geometry: diagnostics judge what
+    `register_jump` measured, so a saved hand override must not leak in."""
+    from test_annotate import _frame, _schema
+
+    from voyager_flyby import annotate
+
+    _schema(conn)
+    _frame(conn, images_dir, "F0", 0, status="seeded", zoom=2.0)
+    _frame(conn, images_dir, "F1", 1, e=400.0, delta_e=400.0, zoom=2.0)
+    conn.execute("UPDATE register SET drow = 7.0, dcol = -3.0")
+    conn.commit()
+    annotate.save_from_delta(
+        conn,
+        "F1",
+        canvas_drow=40.0,
+        canvas_dcol=40.0,
+        rotation_delta_deg=2.0,
+        scale_factor=1.1,
+        auto_refined=False,
+        e_at_flag=None,
+        delta_e_at_flag=None,
+        attribution_at_flag=None,
+    )
+
+    seen = []
+
+    def fake_render_pair(prior_row, current_row, images_dir, caption_lines):
+        seen.append((prior_row, current_row))
+        return jump_triage.Image.new("RGB", (4, 4))
+
+    monkeypatch.setattr(jump_triage, "render_pair", fake_render_pair)
+    cands = jump_triage.attribution_candidates(conn, n=1)
+    counts = jump_triage.run(conn, tmp_path / "out", images_dir, cands=cands)
+
+    assert sum(counts.values()) == len(seen) >= 1
+    for prior_row, current_row in seen:
+        assert (prior_row["product_id"], current_row["product_id"]) == ("F0", "F1")
+        for row in (prior_row, current_row):
+            assert row["center_row"] == 507.0 and row["center_col"] == 497.0
+            assert row["zoom"] == 2.0 and row["rotation_deg"] == 0.0

@@ -24,7 +24,7 @@ from pathlib import Path
 import numpy as np
 
 from voyager_flyby import config, db, stretch
-from voyager_flyby.pipeline import Stage
+from voyager_flyby.pipeline import LOCATION_REASON, Stage
 from voyager_flyby.stages.ingest import pickle_path
 
 SCHEMA = """
@@ -48,6 +48,13 @@ class NormalizeStage(Stage):
     # `spice` because the white point is now taken inside Saturn's predicted
     # disc + rings; see `stretch.upper_threshold`.
     depends_on = ("ingest", "qc", "spice")
+    table = "histogram_norm"
+    expensive = True
+    cost = "9 min for a full run"
+    config_exclude = {
+        "IMAGES_DIR": LOCATION_REASON,
+        "SOURCE_FILES_DIR": LOCATION_REASON,  # reached only via stages.ingest (pickle_path)
+    }
 
     def __init__(self, images_dir: Path | None = None):
         self.images_dir = Path(images_dir) if images_dir else config.IMAGES_DIR

@@ -34,7 +34,7 @@ import sqlite3
 import numpy as np
 
 from voyager_flyby import config, db, register
-from voyager_flyby.pipeline import Stage
+from voyager_flyby.pipeline import LOCATION_REASON, STAGE_SCOPED, Stage, film_ids
 from voyager_flyby.stages.register import RegisterStage
 
 SCHEMA = """
@@ -44,11 +44,26 @@ CREATE TABLE IF NOT EXISTS register_jump (
   delta_e      REAL,
   shift_px     REAL,
   dtarget_px   REAL,
-  attribution  TEXT
+  attribution  TEXT,
+  in_register_canvas_drow REAL,
+  in_register_canvas_dcol REAL,
+  in_base_zoom            REAL
 )
 """
 
-COLUMNS = "product_id, e, delta_e, shift_px, dtarget_px, attribution"
+# Consumed-input stamps (turn 35 brief §5.3): the `register` offset and the
+# base zoom each row combined -- `e` mixes the two (`KI-45`'s second casualty).
+# Added in place by `db.ensure_columns`, hence at the end.
+STAMP_COLUMNS = {
+    "in_register_canvas_drow": "REAL",
+    "in_register_canvas_dcol": "REAL",
+    "in_base_zoom": "REAL",
+}
+
+COLUMNS = (
+    "product_id, e, delta_e, shift_px, dtarget_px, attribution, "
+    "in_register_canvas_drow, in_register_canvas_dcol, in_base_zoom"
+)
 
 COMMIT_EVERY = 1000
 
@@ -75,17 +90,46 @@ def attribution(shift_px: float, dtarget_px: float) -> str:
 
 
 class RegisterJumpStage(Stage):
+    """Cheap (under a second); stamps the inputs it combined. `chained`
+    because a row's `delta_e` is its `e` minus the previous frame's, so a
+    recomputed frame invalidates the next one even when that one's own
+    stamps still match -- and over-dirtying costs nothing here."""
+
     name = "register_jump"
     depends_on = ("register",)
+    table = "register_jump"
+    chained = True
+    stamps = {
+        "in_register_canvas_drow": ("register", "canvas_drow"),
+        "in_register_canvas_dcol": ("register", "canvas_dcol"),
+        "in_base_zoom": ("saturn_centered_scaled", "zoom"),
+    }
+    config_exclude = {
+        "IMAGES_DIR": LOCATION_REASON,  # reached via stages.register; no image loads here
+        "SOURCE_FILES_DIR": LOCATION_REASON,  # reached only via stages.ingest (pickle_path)
+    }
+
+    def pending(self, conn: sqlite3.Connection) -> set[str]:
+        """Film frames without a completion row; `{""}` while the film's
+        frame list cannot be built yet."""
+        film = film_ids(conn)
+        if film is None:
+            return {STAGE_SCOPED}
+        return set(film) - db.done_ids(conn, self.name)
+
+    def scope(self, conn: sqlite3.Connection) -> set[str] | None:
+        film = film_ids(conn)
+        return set(film) if film is not None else None
 
     def run(self, conn: sqlite3.Connection) -> None:
         conn.execute(SCHEMA)
+        db.ensure_columns(conn, "register_jump", STAMP_COLUMNS)
         db.assert_schema(conn, "register_jump", COLUMNS)
         conn.commit()
 
         # The exact frame list and order `register` itself chained over --
         # not a fresh query against `register` alone, which would silently
-        # stop matching the moment `export`'s selection rules (camera cut,
+        # stop matching the moment the film's selection rules (camera cut,
         # excluded filters, dwell window) diverge from a plain time order.
         # Reusing the method itself, rather than re-deriving its query,
         # means the two can never drift apart (`KI-33`'s lesson).
@@ -138,8 +182,19 @@ class RegisterJumpStage(Stage):
             counts[attrib] = counts.get(attrib, 0) + 1
             if pid not in done:
                 conn.execute(
-                    f"INSERT OR REPLACE INTO register_jump ({COLUMNS}) VALUES (?,?,?,?,?,?)",
-                    (pid, e, delta_e, shift_px, dtarget_px, attrib),
+                    f"INSERT OR REPLACE INTO register_jump ({COLUMNS}) VALUES (?,?,?,?,?,?,?,?,?)",
+                    (
+                        pid,
+                        e,
+                        delta_e,
+                        shift_px,
+                        dtarget_px,
+                        attrib,
+                        # stamps: exactly the inputs combined above
+                        reg_row["canvas_drow"],
+                        reg_row["canvas_dcol"],
+                        row["zoom"],
+                    ),
                 )
                 db.mark_done(conn, self.name, pid)
                 n_written += 1

@@ -8,10 +8,14 @@ without a web layer (`annotate.py`'s own docstring).
 `prior.png` is the predecessor, red channel only, rendered at its own
 *effective* (override-if-present) position, per `turns/31/brief.md` §E --
 it does not change while the current frame's edit state is being adjusted.
+A stored override is a pin (turn 35), applied through
+`effective_geometry`'s pin path; the frontend still edits and saves deltas,
+converted at `save_route` and `_edit_state` (see `annotate.py`).
 `current.png` is the current frame, green channel only, rendered at its
 *candidate* position: the same four `canvas_drow`/`canvas_dcol`/
 `rotation_delta_deg`/`scale_factor` query params `/ellipse` takes, run
-through the identical `annotate.effective_geometry` and the same
+through the identical `annotate.effective_geometry` (a wrapper over
+`placement.compose`, the formula the film itself uses) and the same
 `jump_triage.canvas_u8` renderer everything else uses (`KI-33` -- one
 rendering path, not a client-side approximation of it). The frontend
 re-requests both on every settled edit so the green disk and the blue
@@ -39,7 +43,7 @@ import numpy as np
 from flask import Flask, Response, jsonify, request, send_file, send_from_directory
 from PIL import Image
 
-from voyager_flyby import annotate, config, jump_triage
+from voyager_flyby import annotate, config, export, jump_triage, placement
 from voyager_flyby.stages.ingest import pickle_path
 
 STATIC_DIR = Path(__file__).parent / "annotate_static"
@@ -87,7 +91,17 @@ def _jump_row(conn: sqlite3.Connection, product_id: str) -> sqlite3.Row | None:
     ).fetchone()
 
 
-def _edit_state(override: sqlite3.Row | None) -> dict:
+def _edit_state(override: sqlite3.Row | None, current) -> dict:
+    """The frontend's edit state (a delta) for a stored pin-form override.
+
+    The tool still edits in deltas on top of `current` -- the frame composed
+    `upto="register"` it is displaying -- so the stored pin is converted back
+    against that same geometry (`placement.delta_from_pin` of
+    `export.preview_transform`), the exact inverse of `annotate.save_from_delta`.
+    If `register` has moved under a pinned frame since it was saved, the delta
+    shown is whatever now places the frame at its pin: the pin, not the old
+    delta, is what the human approved.
+    """
     if override is None:
         return {
             "canvas_drow": 0.0,
@@ -95,11 +109,13 @@ def _edit_state(override: sqlite3.Row | None) -> dict:
             "rotation_delta_deg": 0.0,
             "scale_factor": 1.0,
         }
+    pin = placement.pin_from_row(override)
+    canvas_drow, canvas_dcol = placement.delta_from_pin(export.preview_transform(current), pin)
     return {
-        "canvas_drow": override["canvas_drow"] or 0.0,
-        "canvas_dcol": override["canvas_dcol"] or 0.0,
-        "rotation_delta_deg": override["rotation_delta_deg"] or 0.0,
-        "scale_factor": override["scale_factor"] if override["scale_factor"] is not None else 1.0,
+        "canvas_drow": canvas_drow,
+        "canvas_dcol": canvas_dcol,
+        "rotation_delta_deg": pin.rotation_delta_deg,
+        "scale_factor": pin.scale_factor,
     }
 
 
@@ -146,7 +162,7 @@ def create_app(
                     "delta_e": jr["delta_e"] if jr else None,
                     "attribution": jr["attribution"] if jr else None,
                     "ellipse": annotate.ellipse_canvas_points(ctx["current"]),
-                    "edit_state": _edit_state(override),
+                    "edit_state": _edit_state(override, ctx["current"]),
                     "canvas_size": config.EXPORT_CANVAS_SIZE,
                 }
             )
@@ -235,23 +251,32 @@ def create_app(
 
     @app.post("/api/frame/<product_id>/save")
     def save_route(product_id):
+        """Receives the tool's delta, as it always has; `annotate.save_from_delta`
+        stores it as a pin against `frame_context(...)["current"]`, with the
+        authored-against stamps. Responds with the stored row plus the edit
+        state it converts back to (the frontend does not read the body)."""
         conn = conn_factory()
         try:
             body = request.get_json(force=True)
             jr = _jump_row(conn, product_id)
-            annotate.save_override(
-                conn,
-                product_id,
-                canvas_drow=float(body["canvas_drow"]),
-                canvas_dcol=float(body["canvas_dcol"]),
-                rotation_delta_deg=float(body.get("rotation_delta_deg", 0.0)),
-                scale_factor=float(body.get("scale_factor", 1.0)),
-                auto_refined=bool(body.get("auto_refined", False)),
-                e_at_flag=jr["e"] if jr else None,
-                delta_e_at_flag=jr["delta_e"] if jr else None,
-                attribution_at_flag=jr["attribution"] if jr else None,
-            )
-            return jsonify(dict(annotate.get_override(conn, product_id)))
+            try:
+                annotate.save_from_delta(
+                    conn,
+                    product_id,
+                    canvas_drow=float(body["canvas_drow"]),
+                    canvas_dcol=float(body["canvas_dcol"]),
+                    rotation_delta_deg=float(body.get("rotation_delta_deg", 0.0)),
+                    scale_factor=float(body.get("scale_factor", 1.0)),
+                    auto_refined=bool(body.get("auto_refined", False)),
+                    e_at_flag=jr["e"] if jr else None,
+                    delta_e_at_flag=jr["delta_e"] if jr else None,
+                    attribution_at_flag=jr["attribution"] if jr else None,
+                )
+            except ValueError as e:
+                return jsonify({"error": str(e)}), 404
+            ctx = annotate.frame_context(conn, product_id)
+            stored = annotate.get_override(conn, product_id)
+            return jsonify({**dict(stored), "edit_state": _edit_state(stored, ctx["current"])})
         finally:
             conn.close()
 
