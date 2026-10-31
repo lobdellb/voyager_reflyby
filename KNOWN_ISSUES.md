@@ -62,7 +62,8 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-41 | `register.select_shift`'s `ok`/`agreement` gate isn't a reliable confidence signal on low-texture synthetic frames: 8.2% of `ok=True` results in the full turn 29 run have >20px recovery error, some as bad as 486px, concentrated at large `distance_frac` and large offsets where the frame is mostly flat ring edge/limb with little texture | Limitation | Found in turn 29's full 5,184-configuration run; not fixed. Direction parked as of turn 29, not pursued further |
 | KI-42 | `register_jump`'s correlator/anchor `attribution` is a heuristic ratio split, not an exact decomposition of the drag recurrence, and does not separately account for the offset clamp | Compromise | Open (turn 33: found not to work) |
 | KI-43 | the annotation tool's rotation/scale corrections (`register_override.rotation_delta_deg`/`scale_factor`) are independent per frame, not propagated down the chain the way translation is; whether bad-rotation/scale frames cluster into runs the way bad-position frames do (`KI-32`) is unknown | Limitation | Open (by design, turn 31) |
-| KI-44 | `register_override` lives only in the gitignored cache DB; hours of hand-correction work has no checked-in backup yet | Compromise | Open (by design, turn 31) |
+| KI-44 | `register_override` lives only in the gitignored cache DB; hours of hand-correction work has no checked-in backup yet | Compromise | Mitigated (turn 34): `data/inputs/register_overrides.json` via `inv export-overrides`; manual step |
+| KI-45 | `register` (and so `register_jump`) was computed at the pre-turn-21 zoom on 4,983 frames: turn 21 moved `CAMERA_SWITCH_START` (= the `cut1` scale anchor), and turn 23 recomputed the schedule without rebuilding `register`, which sits outside `pipeline_state` | Defect | Open; cause confirmed. Prevention is turn 35 goal B |
 
 ---
 
@@ -2511,3 +2512,70 @@ DB itself being lost, rebuilt, or checked out on another machine.
 `register_override` and a checked-in file under `data/inputs/` (e.g. JSON
 keyed by `product_id`), so the correction work survives independently of
 `data/cache/`.
+
+
+---
+
+## KI-45 — `register` rows were computed at a different zoom than the current schedule
+
+**Category:** Defect (cause confirmed) **Status:** Open
+**Found:** turn 35 preparation **Where:** `register.zoom_used` vs `saturn_centered_scaled.zoom`
+
+For 4,983 of 8,808 film frames `register.zoom_used` differs from the current
+`saturn_centered_scaled.zoom` by more than 0.1%; 2,029 differ by more than 5%, up to
+14%. The disagreement grows through the approach (1.00 in August to ~1.12 by
+1980-10-30) and is zero again after 1980-11-12's dwell window. So the stored
+`canvas_drow/dcol` (canvas px at the *old* zoom) no longer equal
+`drow/dcol × current zoom`. The export uses the source-px `drow/dcol`, so the film
+renders the chain's offsets scaled by the *current* zoom — consistent frame to frame,
+but not what the chain measured.
+
+Rendered effect: the chain's offset reaches the screen short by a median 1.6
+canvas px over the affected frames (p90 12, p99 62, max 87). The shortfall varies
+smoothly from frame to frame, so it reads as a slightly weaker correction, not as
+jitter.
+
+**Cause (confirmed exactly).** Recomputing the schedule with the pre-turn-21
+`CAMERA_SWITCH_START` (1980-11-01) reproduces all 8,808 `register.zoom_used`
+values with zero error. Today's code reproduces today's `saturn_centered_scaled.zoom`
+with zero error. The sequence:
+
+1. **Turn 21** (`ce42d13`, 2026-09-12) moved `CAMERA_SWITCH_START` to 1980-10-25.
+   That constant is also `SCALE_REGIME_B_START`, so it moves the `cut1` theta
+   anchor (0.424° → 0.283°) and with it every regime-A/B zoom. Nothing dirtied
+   `saturn_centered_scaled`, because config edits never auto-dirty (SPEC). The
+   frame list *did* change at once, because `export.select_frames` reads the config
+   live. `register` was then rebuilt (`DELETE FROM register` + full run) on the new
+   frame list but against the stale table's old zooms.
+2. **Turn 23** (same day) recomputed `saturn_centered_scaled` for the rotation
+   carry-forward and judged that it "needed no `register` rebuild", because
+   `register` never reads rotation. That was true of rotation, but the recompute also
+   picked up turn 21's zoom change, which `register` *does* read.
+3. The pipeline could not catch either step. `register` keeps no `pipeline_state`
+   rows (it resumes from its own `status IS NOT NULL`), so `mark-dirty --cascade`
+   cannot reach it, and nothing compares the `zoom_used` it stores against the
+   current upstream value. Confirmed against
+   `data/cache/voyager_cache_pre_rotation_carry_forward.sqlite`, the backup taken
+   just before turn 23: all 8,808 `register.zoom_used` values equal that backup's
+   `saturn_centered_scaled.zoom`. Turn 23's recompute changed `zoom` on 7,452 rows
+   while it was meant to change only `rotation_deg` (546 rows), and it left the
+   stage's `pipeline_state` timestamps at 2026-08-26 in both databases, so it
+   bypassed `mark_done`.
+
+**Second casualty: `register_jump`.** It computes `e` as
+`canvas_drow/dcol` (old zoom) minus `drag_target(...)` (current zoom), so its
+ranking mixes the two scales on the affected frames. That ranking chose the queue
+the hand corrections were made from.
+
+Unrelated leftover: `pipeline_state` still carries rows for a `limb_fit` stage
+that no longer exists.
+
+**Consequence for hand corrections:** the 109 `register_override` deltas were
+authored against the film as it rendered, i.e. with this inconsistency in place.
+Re-running `register` changes the layer under them.
+
+**Closes when** `register` and `register_jump` are re-run against the current
+schedule *and* the overrides are re-checked. Preventing a recurrence needs two
+further things: `register` must take part in `pipeline_state`/cascade, and every
+stage that consumes upstream geometry must record what it consumed so that a
+mismatch is detected rather than rendered.
