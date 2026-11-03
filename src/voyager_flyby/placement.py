@@ -203,31 +203,45 @@ def load_base(conn: sqlite3.Connection) -> dict[str, Transform]:
 def load_register(
     conn: sqlite3.Connection, base: dict[str, Transform]
 ) -> dict[str, tuple[float, float]]:
-    """`register` -> a delta in canvas px at the *current* base zoom.
+    """`register` -> a delta in canvas px at base zoom: `canvas_drow/dcol`.
 
-    **The delta is `(drow * base.zoom, dcol * base.zoom)`, not
-    `canvas_drow/dcol`** (`KI-45`). Turn 21 moved the `cut1` scale anchor and
-    `register` was rebuilt against the not-yet-recomputed schedule; turn 23 then
-    recomputed the schedule without rebuilding `register`. So on 4,983 frames
-    `canvas_*` was scaled at a zoom up to 14% different from the one the frame
-    is rendered at, while the film has always been built from the source-px
-    `drow/dcol` (`select_frames`' `center + COALESCE(drow, 0)`). Reading the
-    source-px columns reproduces that film. Once `register` is re-run,
-    `canvas_drow == drow * zoom_used == drow * base.zoom`, and this can switch to
-    `canvas_*` with an expected diff of none.
+    That is the unit the stage measures in, and `compose` converts it once. The
+    stage stamps the zoom it used (`zoom_used`), and a row whose stamp differs
+    from the current base zoom is stale, so `inv export` refuses it: an
+    `--allow-stale` render is the only way to see `canvas_*` at a zoom other
+    than the one it was measured at (`KI-45`).
 
-    NULL `drow`/`dcol` read as 0, as the old `COALESCE` did. A row for a frame
-    with no base is skipped: there is no zoom to express it at, and no
-    transform for it to modify.
+    NULL values read as 0. A row for a frame with no base is skipped: there is
+    no transform for it to modify.
+    """
+    if "register" not in _tables(conn):
+        return {}
+    out = {}
+    for r in conn.execute("SELECT product_id, canvas_drow, canvas_dcol FROM register"):
+        if r["product_id"] in base:
+            out[r["product_id"]] = (r["canvas_drow"] or 0.0, r["canvas_dcol"] or 0.0)
+    return out
+
+
+def load_legacy_register(
+    conn: sqlite3.Connection, base: dict[str, Transform]
+) -> dict[str, tuple[float, float]]:
+    """`register` as the pre-turn-35 film read it: `drow/dcol * base.zoom`, for
+    `annotate.migrate_overrides_to_pins` only.
+
+    A database still in the delta form may also still hold `KI-45` rows, whose
+    `canvas_*` were scaled at a zoom that is no longer the base zoom. The film
+    those overrides were authored against was built from the source-px columns,
+    so that is what their pins must reproduce; `load_register` would pin them
+    somewhere else, and the migration's own checks would not notice.
     """
     if "register" not in _tables(conn):
         return {}
     out = {}
     for r in conn.execute("SELECT product_id, drow, dcol FROM register"):
         b = base.get(r["product_id"])
-        if b is None:
-            continue
-        out[r["product_id"]] = ((r["drow"] or 0.0) * b.zoom, (r["dcol"] or 0.0) * b.zoom)
+        if b is not None:
+            out[r["product_id"]] = ((r["drow"] or 0.0) * b.zoom, (r["dcol"] or 0.0) * b.zoom)
     return out
 
 

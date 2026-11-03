@@ -63,17 +63,19 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-42 | `register_jump`'s correlator/anchor `attribution` is a heuristic ratio split, not an exact decomposition of the drag recurrence, and does not separately account for the offset clamp | Compromise | Open (turn 33: found not to work) |
 | KI-43 | the annotation tool's rotation/scale corrections (`register_override.rotation_delta_deg`/`scale_factor`) are independent per frame, not propagated down the chain the way translation is; whether bad-rotation/scale frames cluster into runs the way bad-position frames do (`KI-32`) is unknown | Limitation | Open (by design, turn 31) |
 | KI-44 | `register_override` lives only in the gitignored cache DB; hours of hand-correction work has no checked-in backup yet | Compromise | Mitigated (turn 34): `data/inputs/register_overrides.json` via `inv export-overrides`; manual step. Format 2 (pins + authored-against stamps) since turn 35; format 1 still imports |
-| KI-45 | `register` (and so `register_jump`) was computed at the pre-turn-21 zoom on 4,983 frames: turn 21 moved `CAMERA_SWITCH_START` (= the `cut1` scale anchor), and turn 23 recomputed the schedule without rebuilding `register`, which sat outside `pipeline_state` | Defect | Open; cause confirmed. **Prevention shipped in turn 35** (stamps, fingerprints, the gate, export refusal); repair (`inv register --yes`, then `register_jump`) is the next turn. Until then `inv export`/`inv annotate-jumps` need `--allow-stale` |
+| KI-45 | `register` (and so `register_jump`) was computed at the pre-turn-21 zoom on 4,983 frames: turn 21 moved `CAMERA_SWITCH_START` (= the `cut1` scale anchor), and turn 23 recomputed the schedule without rebuilding `register`, which sat outside `pipeline_state` | Defect | **Fixed in turn 36** (`register` and `register_jump` re-run; the adapter reads `canvas_*`). Prevention shipped in turn 35 (stamps, fingerprints, the gate, export refusal) |
 | KI-46 | A config edit dirties a stage and all its dependents stage-wide: any `saturn_centered_scaled` key (even rotation-only `TILT_*`) or `normalize` key forces a full ~46-min `register` re-run although its stamps would not change | Compromise | Open (turn 35) — accepted over-dirtying |
 | KI-47 | Fingerprints cover config values only, never data-file contents: `qc`'s is `__VERSION__` alone, so editing `image_quality_labels.json` still needs `inv mark-dirty qc`; likewise any file a stage reads | Limitation | Open (turn 35) — by design; no content hashing |
 | KI-48 | Derived config key sets are wider than necessary (`register` reaches `TILT_*` via `placement` → `scale_schedule`; `register_jump` reaches every correlator key) | Compromise | Open (turn 35) — over-dirtying, accepted |
 | KI-49 | The static config-key scan cannot see dynamic access (`getattr(config, …)`) | Limitation | Open (turn 35) — none in stage-reachable code today |
 | KI-50 | A stage's `VERSION` only changes when someone remembers to bump it | Compromise | Open (turn 35) — geometry diff is the backstop for the geometry layers |
-| KI-51 | Stale stamps are re-dirtied and re-printed on every stage-task call until the stage re-runs, and the dirt is written even when the gate then refuses | Compromise | Open (turn 35) — idempotent but noisy |
+| KI-51 | Stale stamps are re-dirtied and re-printed on every stage-task call until the stage re-runs, and the dirt is written even when the gate then refuses | Compromise | Open (turn 35) — idempotent but noisy; nothing is stale today (turn 36) |
 | KI-52 | `export.select_frames` survives as a compatibility wrapper for parked code | Compromise | Open (turn 35) |
-| KI-53 | `annotate-jumps` has no `--db`; `register-jump-triage` and `attribution-eval` have no `--allow-stale`, so they are blocked until `KI-45` is repaired | Compromise | Open (turn 35) |
+| KI-53 | `annotate-jumps` has no `--db`; `register-jump-triage` and `attribution-eval` have no `--allow-stale`, so they are blocked whenever `register` is stale (not the case today) | Compromise | Open (turn 35) |
 | KI-54 | `scratch/geometry_snapshot.py` is obsolete since the override migration; `inv geometry-snapshot` replaces it | Compromise | Open (turn 35) — gitignored scratch, delete at will |
 | KI-55 | Consumed-input stamps exist only on the geometry layers (`register`, `register_jump`, overrides); a non-cascading recompute of `spice`, `normalize`, `cog` or the base is not detected downstream | Limitation | Open (turn 35) — by scope |
+| KI-56 | Turn 35 brief Q4's read-only view unioning the layers, and a standard column set across layer tables, were never built; the plan dropped them without saying so | Compromise | Open (turn 36) — recorded, not scheduled |
+| KI-57 | `filter_compare.candidate_frames` folds `register.drow/dcol` in its own SQL rather than using the composer, so its frames ignore hand overrides | Compromise | Open (turn 36) — diagnostic tool only |
 
 ---
 
@@ -2528,7 +2530,7 @@ keyed by `product_id`), so the correction work survives independently of
 
 ## KI-45 — `register` rows were computed at a different zoom than the current schedule
 
-**Category:** Defect (cause confirmed) **Status:** Open. Prevention shipped in turn 35; the repair is the next turn.
+**Category:** Defect (cause confirmed) **Status:** Fixed in turn 36. Prevention shipped in turn 35.
 **Found:** turn 35 preparation **Where:** `register.zoom_used` vs `saturn_centered_scaled.zoom`
 
 For 4,983 of 8,808 film frames `register.zoom_used` differs from the current
@@ -2626,6 +2628,26 @@ film frame pending. **Until the repair:**
 geometry snapshot is taken and its diff reviewed, the register adapter is
 switched to `canvas_*` (expected diff: none), and the overrides' review list is
 checked.
+
+**Update (turn 36): repaired.** Bryce re-ran `register` (2026-10-31, about 82
+minutes) and `register_jump` (2026-11-01), then rendered the full film, with no
+stale-input problems (`turns/36/brief.md`). `inv status` now reports no mismatches,
+and the override review list is empty. The adapter reads `canvas_*`, and the
+geometry diff across that switch is none. `data/cache/golden/geometry_post_rerun.json`
+is the new baseline; the earlier snapshots predate the re-run.
+
+The re-run moved far more than the "rendered effect" estimate above, which covered
+only the zoom shortfall. It re-measured the chain, and chained errors can carry
+forward; why individual frames moved was not investigated. Against
+`pre_refactor`, 4,958 of the 8,699 unpinned frames moved, in canvas px: median 0.84,
+p90 26, p99 499, max 1,348. 248 frames moved more than 100 px, all between
+1980-10-08 and 1980-11-12. Frames with `delta_e` over 200 fell from 64 to 51, while
+the maximum rose from 1,357 to 1,496.
+
+The 109 pins did not move, but 55 of them now have an adjacent unpinned frame that
+moved more than 100 px, so those frames' alignment with their neighbours has changed.
+This was accepted on Bryce's viewing of the whole film, which looked the same as
+before; the pinned stretches were not reviewed frame by frame.
 
 
 ---
@@ -2750,7 +2772,7 @@ dirtying on every comment edit.
 
 ## KI-51 — Stale stamps are re-dirtied on every stage-task call, before the gate
 
-**Category:** Compromise **Status:** Open (turn 35) — idempotent but noisy
+**Category:** Compromise **Status:** Open (turn 35) — idempotent but noisy; nothing is stale today (turn 36)
 **Found:** turn 35 build **Where:** `pipeline.run_stages`, `pipeline.dirty_stale_stamps`
 
 Stamps are compared on every `run_stages` call, and a stale row stays stale
@@ -2768,8 +2790,11 @@ refuses has still written: on the real database the completion rows that
 pending. That is the intended order — the gate message can then say what is
 pending and why — but it means a refused call is not side-effect-free.
 
-**Closes when** the stage re-runs (for `register`, the `KI-45` repair), or the
-message is printed once per stale state rather than once per call.
+The `KI-45` repair cleared the stale rows described here, so the noise is gone for
+now. The behaviour returns the next time a row goes stale.
+
+**Closes when** the message is printed once per stale state rather than once per
+call, and a refused call no longer writes.
 
 
 ---
@@ -2782,10 +2807,10 @@ message is printed once per stale state rather than once per call.
 Frame selection moved into `placement.FrameSequence`; `select_frames` is kept
 only for parked callers that were deliberately not edited:
 `experiments/synth_render.py` (`inv synth-compare`) and
-`src/analysis/notebook_centering.py` (`filter_compare.py`'s docstring also
-still describes itself in its terms). It returns `FrameSequence` rows composed
-`upto="register"` as dicts, which matches the old SQL fold to float rounding
-(max 1.1e-13 px), not bit-exactly. It is a second entry point to the same
+`src/analysis/notebook_centering.py`. (`filter_compare.py` is a separate case,
+`KI-57`.) It returns `FrameSequence` rows composed
+`upto="register"` as dicts, which give the same centre as the old SQL fold on
+rows with current stamps. It is a second entry point to the same
 frame list, so it costs little, but new code must not use it.
 
 **Closes when** those callers are moved to `FrameSequence` (or retired) and the
@@ -2803,13 +2828,13 @@ wrapper is deleted.
   DB, so it cannot be tried against a scratch copy.
 - `inv register-jump-triage` and `inv attribution-eval` have no
   `--allow-stale`. Both bring `register_jump` up to date through the pipeline
-  first, so while `register` is stale (`KI-45`) they stop at the expensive gate
-  and cannot be run at all, even to look at the existing ranking.
+  first, so whenever `register` is stale they stop at the expensive gate
+  and cannot be run at all, even to look at the existing ranking. Nothing is stale
+  today, so neither is blocked (turn 36).
 
-Neither is needed for the `KI-45` repair; both are small task-layer additions.
+Both are small task-layer additions.
 
-**Closes when** the options are added, or the `KI-45` repair makes the second
-point moot.
+**Closes when** the options are added.
 
 
 ---
@@ -2852,3 +2877,36 @@ the way; for these stages the stamps cannot catch a violation after the fact.
 **Closes when** the base and the other `spice`-consuming stages stamp the
 `spice_geometry` columns they read (e.g. `saturn_row/col`, the radii,
 `pole_pos_angle_deg`), or a turn decides the remaining exposure is not worth it.
+
+
+---
+
+## KI-56 — The layer view and standard column set from turn 35 were never built
+
+**Category:** Compromise **Status:** Open (turn 36) — recorded, not scheduled
+**Found:** turn 36 review **Where:** `turns/35/brief.md` Q4, the `register` and `saturn_centered_scaled` schemas
+
+Turn 35's brief (Q4) said to keep the stage tables, give them a standard column
+set, and add a read-only view unioning the layers. `plan.md` included neither, the
+build followed the plan, and nothing recorded the omission. The layer tables keep
+their own column names and units, and comparing layers in SQL means writing the
+joins by hand. `placement.snapshot` and `FrameSequence` cover this from Python.
+
+**Closes when** the view is built, or a turn decides `FrameSequence` is enough.
+
+
+---
+
+## KI-57 — `filter_compare` folds `register` in its own SQL
+
+**Category:** Compromise **Status:** Open (turn 36) — diagnostic tool only
+**Found:** turn 36 review **Where:** `filter_compare.candidate_frames`
+
+Turn 35 made `placement.compose` the one formula for film geometry, but
+`filter_compare.candidate_frames` still computes `center + COALESCE(r.drow, 0)` in
+SQL. It deliberately selects frames the film would not, so it can't simply use
+`FrameSequence`'s frame list. As a result its frames ignore hand overrides and
+would not follow a change to the composer. The comparison video is not part of the
+film, and `inv export` is unaffected.
+
+**Closes when** it composes through `placement.compose` over its own frame list.

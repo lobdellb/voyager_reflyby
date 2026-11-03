@@ -322,7 +322,7 @@ def register_jump_triage(c, out=None):
 
     Depends on `register_jump` (and, transitively, everything it depends on),
     brought up to date through the pipeline gate first -- so while `register`
-    is stale (`KI-45`) this exits until `inv register --yes` has run. There is
+    is stale this exits until `inv register --yes` has run. There is
     no --allow-stale (`KI-53`). Frames are placed from `FrameSequence` rows
     composed `upto="register"` (no hand override). Writes nothing back to the
     database.
@@ -355,7 +355,7 @@ def attribution_eval(c, out=None, n=None):
 
     Depends on `register_jump` (and, transitively, everything it depends on),
     brought up to date through the pipeline gate first -- so while `register`
-    is stale (`KI-45`) this exits until `inv register --yes` has run. There is
+    is stale this exits until `inv register --yes` has run. There is
     no --allow-stale (`KI-53`). Writes nothing back to the database.
     """
     from pathlib import Path
@@ -384,7 +384,7 @@ def annotate_jumps(c, port=None, allow_stale=False):
     backup is `inv export-overrides`, KI-44).
 
     "Current" goes through the pipeline gate: while `register` is stale
-    (`KI-45`) and so pending, this exits until `inv register --yes` has run.
+    and so pending, this exits until `inv register --yes` has run.
     --allow-stale skips that gate (no stage runs, nothing is dirtied) and
     serves the tool over whatever register_jump holds, with a warning.
 

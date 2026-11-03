@@ -245,7 +245,9 @@ def test_run_pairs_frames_composed_upto_register_not_override(
     _schema(conn)
     _frame(conn, images_dir, "F0", 0, status="seeded", zoom=2.0)
     _frame(conn, images_dir, "F1", 1, e=400.0, delta_e=400.0, zoom=2.0)
-    conn.execute("UPDATE register SET drow = 7.0, dcol = -3.0")
+    conn.execute(
+        "UPDATE register SET drow = 7.0, dcol = -3.0, canvas_drow = 14.0, canvas_dcol = -6.0"
+    )
     conn.commit()
     annotate.save_from_delta(
         conn,

@@ -317,8 +317,9 @@ Worked example (frame 4223, `C3455607_GEOMED`):
 | rotation delta −2.5° | rot 17.3269° |
 | scale factor 1.00802 | zoom 4.48152 |
 
-(This frame is one of the `KI-45` frames: its `register.canvas_drow` is 232.39,
-which is `drow` × the *old* zoom 5.029, not × 4.446.)
+(The `register` and delta values are the ones this pin was authored against.
+`register` has since been re-run and now holds (45.0467, −6.0451) for this frame.
+The pin, and so the frame's final centre, did not move.)
 
 **`placement.compose(base, register_delta, pin, upto="override")`** is the one
 formula — pure, no DB. `upto` names the last layer applied; an unknown layer
@@ -330,12 +331,10 @@ film's frame list once (`placement.select_rows`; the selection rules are under
 
 - base — `saturn_centered_scaled` (a row with a NULL zoom or centre gives no
   base, and the frame's transform is `None`);
-- register — **`(drow * base.zoom, dcol * base.zoom)`, not
-  `canvas_drow/dcol`**, because on the `KI-45` rows `canvas_*` was scaled at a
-  zoom that is no longer the base zoom, and the film has always been built from
-  the source-px columns. Once `register` is re-run `canvas_drow == drow *
-  zoom_used == drow * base.zoom`, and the adapter can switch to `canvas_*` with
-  an expected geometry diff of none;
+- register — `canvas_drow/dcol`, the canvas px the stage measures in. A row whose
+  `zoom_used` differs from the current base zoom is stale and `inv export` refuses
+  it, so only an `--allow-stale` render can apply `canvas_*` at a zoom other than
+  the one it was measured at;
 - override — a direct read of `register_override`'s pin columns (a table still in
   the old delta form raises, naming `inv migrate-overrides`).
 
@@ -360,11 +359,9 @@ derived config keys free of export-only keys.
 compatibility wrapper for parked code (`experiments/synth_render.py`,
 `src/analysis/notebook_centering.py`; `KI-52`). It returns `[seq.row(pid,
 upto="register") for pid in seq]` as dicts, not `sqlite3.Row`s (both support
-`r["x"]` and `r.keys()`). That reproduces the SQL fold it replaced
-(`center_row + COALESCE(register.drow, 0)`) to float rounding — the composer adds
-`(drow * zoom) / zoom`, which can differ from `drow` in the last bit (measured
-max 1.1e-13 px on the real film) — not bit-exactly. New code uses
-`FrameSequence`.
+`r["x"]` and `r.keys()`). On rows with current stamps that gives the same centre
+as the SQL fold it replaced (`center_row + COALESCE(register.drow, 0)`), because
+the stage writes `drow = canvas_drow / zoom`. New code uses `FrameSequence`.
 
 `placement.snapshot(conn)` and `placement.diff(a, b, tol)` are the turn-step
 check behind `inv geometry-snapshot` / `inv geometry-diff` (*Invoke tasks*).
@@ -1337,16 +1334,16 @@ makes the row stale (`KI-45`).
 stretch where WA coverage is sparser than NA's, `KI` history above) in **13
 chains**:
 
-| | γ=0.0 (turn 19) | γ=0.25 alone (`KI-34`) | + clamp + prior (turn 21, `KI-35`) |
-|---|---|---|---|
-| `chained` | 9,096 (99.2%) | 9,011 (98.3%) | **8,788 (99.8%)** |
-| `unmatched` | 59 (0.6%) | 144 (1.6%) | **7 (0.08%)** |
-| `seeded` | 13 | 13 | 13 |
-| agreement at the chosen shift | median 0.990, p10 0.832 | median 0.990, p10 0.830 | median **0.991**, p10 **0.890** |
-| the global maximum was *not* chosen | 27% of frames | 10% of frames | **11% of frames** |
-| measured step | median 12.8px, p90 67.8 | median 12.7, p90 64.4 | median **12.8**, p90 **65.0** |
-| applied offset from SPICE | median 142px, p90 309 | median 126.0, p90 291.9 | median **116.6**, p90 **266.6** |
-| max applied offset | 2,022.8px | 2,941.1px | **1,000.0px** (clamp, exact) |
+| | γ=0.0 (turn 19) | γ=0.25 alone (`KI-34`) | + clamp + prior (turn 21, `KI-35`) | same code, re-run at the current schedule (turn 36, `KI-45`) |
+|---|---|---|---|---|
+| `chained` | 9,096 (99.2%) | 9,011 (98.3%) | 8,788 (99.8%) | **8,784 (99.7%)** |
+| `unmatched` | 59 (0.6%) | 144 (1.6%) | 7 (0.08%) | **11 (0.12%)** |
+| `seeded` | 13 | 13 | 13 | 13 |
+| agreement at the chosen shift | median 0.990, p10 0.832 | median 0.990, p10 0.830 | median 0.991, p10 0.890 | median **0.991**, p10 **0.892** |
+| the global maximum was *not* chosen | 27% of frames | 10% of frames | 11% of frames | **10% of frames** |
+| measured step | median 12.8px, p90 67.8 | median 12.7, p90 64.4 | median 12.8, p90 65.0 | median **12.6**, p90 **63.9** |
+| applied offset from SPICE | median 142px, p90 309 | median 126.0, p90 291.9 | median 116.6, p90 266.6 | median **109.7**, p90 **263.9** |
+| max applied offset | 2,022.8px | 2,941.1px | 1,000.0px (clamp, exact) | **1,000.0px** (clamp, exact) |
 
 γ=0.25 alone deepened `KI-32`'s closing-WA tail (unmatched and the worst-case
 offset both got worse); the clamp and prior together more than reverse that on
@@ -1409,8 +1406,7 @@ For the same reason the stage reads its frames from `FrameSequence` composed
 never adds the offset on top of itself. `RegisterStage.frames(conn)` is that
 list, with `image_cog`'s `cog_row/col` joined on; `register_jump` reuses it.
 
-The composer's `register` adapter reads **`drow * base.zoom`**, not
-`canvas_drow`, until the `KI-45` re-run (*Geometry model*).
+The composer's `register` adapter reads `canvas_drow/dcol` (*Geometry model*).
 
 | column | space | meaning |
 |---|---|---|
@@ -1489,7 +1485,7 @@ is its `e` minus the previous frame's, so a recomputed frame invalidates the nex
 one even when that one's own stamps still match — and cheap, so it re-runs
 without `--yes`. Its `pending` and stamp `scope` are the film's frames. Because
 it depends on `register`, any call that brings it up to date first passes
-`register` through the expensive gate: while `register` is stale (`KI-45`),
+`register` through the expensive gate: while `register` is stale,
 `inv register-jump` and everything that depends on it is blocked until
 `inv register --yes` has run.
 
@@ -1543,8 +1539,8 @@ For the two geometry recipes every frame must also have a base and a `register`
 row. Any problem raises `StaleInputs`; `inv export` prints the list and exits 1.
 **`--allow-stale`** renders anyway: it writes the list to `<run_dir>/stale.txt`,
 prints it, and burns `STALE INPUTS: see stale.txt` into every frame's caption,
-forcing annotation on (as `--triage` does). While `register` is stale (`KI-45`)
-every scaled or stabilized export needs it.
+forcing annotation on (as `--triage` does). While `register` is stale, every
+scaled or stabilized export needs it.
 
 **Every run writes `<run_dir>/override_review.txt`** — `product_id<TAB>reason`
 per entry of `FrameSequence.override_review()`, empty when there are none — and
@@ -2068,7 +2064,7 @@ correction is the point of browsing them, not a number this tool decides.
 
 Untracked, not a stage, and it writes nothing back to the database. It brings
 `register_jump` up to date first through the pipeline, so while `register` is
-stale (`KI-45`) it is blocked, and it has no `--allow-stale` (`KI-53`); the same
+stale it is blocked, and it has no `--allow-stale` (`KI-53`); the same
 holds for `inv attribution-eval` below.
 
 The ranked-and-joined query (`register_jump` joined to `register` for
@@ -2101,7 +2097,7 @@ hand-correcting the frames `register_jump` flags — the tool `KI-32`'s
 resolution was pointed at (turn 29/30's finding that further correlator work
 was not expected to close it). Ensures `register_jump` is current first,
 same as `inv register-jump-triage`, through the pipeline — so while `register`
-is stale (`KI-45`) it exits at the expensive gate. `--allow-stale` skips that
+is stale it exits at the expensive gate. `--allow-stale` skips that
 step (no stage runs, nothing is dirtied) and serves the tool over whatever
 `register_jump` holds, with a warning. It writes nothing else to the database
 until a frame is explicitly saved. It has no `--db` (`KI-53`).
@@ -2541,6 +2537,9 @@ IDs that turn briefs cite when they fix something. Kept out of this file so that
 `SPEC.md` stays purely a description of current behaviour, and so issue status
 has one home rather than two.
 
+Closed in turn 36: `KI-45` (`register` and `register_jump` had been computed
+against a superseded scale schedule; both were re-run against the current one).
+
 Closed in turn 19: `KI-31` (registration's confidence measure was evaluated at
 the negated shift, so it scored every pair at twice the wrong offset — invisible
 on small steps, and silently rejecting every pair with large real motion).
@@ -2569,10 +2568,7 @@ filters thins the wide-angle cadence), `KI-16` (some C-kernel records are fresh
 but wrong, so twenty good frames render blank), `KI-19` (the dwell section plays
 stills captured outside the window it occupies), `KI-20` (the enabled stills are
 a seeded-random sample, not a curated cut), `KI-21` (the hand review covers
-245 products of 17,364; everything else is unreviewed) and `KI-45` (`register`
-and `register_jump` were computed against a superseded scale schedule; the
-stale-input checks flag them, so scaled exports and the annotation tool need
-`--allow-stale` until both are re-run).
+245 products of 17,364; everything else is unreviewed).
 
 One factual constraint worth stating here rather than as an issue: **the PDS
 archives contain no camera pointing.** `INDEX.TAB` / `CUMINDEX.TAB` carry only

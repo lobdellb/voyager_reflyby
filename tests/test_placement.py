@@ -40,9 +40,9 @@ from voyager_flyby.stages.spice import SCHEMA_GEOMETRY as SPICE_SCHEMA
 # --------------------------------------------------------------------------
 
 # Frame 4223, C3455607_GEOMED, from data/cache/golden/geometry_pre_refactor.json
-# (brief §2's worked example, at full precision). A `KI-45` frame: its stored
-# canvas_drow (232.394...) is drow x the *old* zoom, so the delta below is built
-# from drow x base zoom, as the register adapter does.
+# (brief §2's worked example, at full precision), taken before the `KI-45`
+# re-run: its `register` values and canvas delta are the ones the pin was
+# authored against, not what the database holds today.
 EX_BASE = Transform(4.445842071961403, 19.82687996631439, 499.5, 499.5)
 EX_DROW, EX_DCOL = 46.21352730782301, -9.238618658113332
 EX_OVERRIDE = {
@@ -370,10 +370,17 @@ def layered(conn, images_dir):
             )
         if reg is not None:
             drow, dcol = (None, None) if reg == ("null", "null") else reg
+            z = ZOOM["B"] if inst == WA else ZOOM["A"]
             conn.execute(
                 "INSERT INTO register (product_id, drow, dcol, canvas_drow, canvas_dcol, "
-                "status) VALUES (?, ?, ?, 1e9, 1e9, 'chained')",  # canvas_* must be ignored
-                (pid, drow, dcol),
+                "status) VALUES (?, ?, ?, ?, ?, 'chained')",
+                (
+                    pid,
+                    drow,
+                    dcol,
+                    None if drow is None else drow * z,
+                    None if dcol is None else dcol * z,
+                ),
             )
     for pid, (cdr, cdc, rot, scale) in OVERRIDES.items():
         conn.execute(
@@ -452,9 +459,10 @@ def test_rows_carry_base_geometry_and_row_composes_it(layered):
             assert r["center_col"] == raw[pid]["center_col"]
 
 
-def test_register_adapter_uses_drow_times_base_zoom_not_canvas_columns(layered):
-    """`KI-45`: the fixture's canvas_drow/dcol are 1e9; reading them would be
-    unmissable."""
+def test_register_adapter_reads_the_canvas_columns(layered):
+    """The stage measures in canvas px; a 1e9 in the source-px columns would be
+    unmissable if the adapter still read them."""
+    layered.execute("UPDATE register SET drow = 1e9, dcol = 1e9")
     seq = FrameSequence.load(layered)
     assert seq.register_delta("APPROACH_GEOMED") == pytest.approx((12.5 * 0.75, -3.25 * 0.75))
     assert seq.register_delta("APPNULDR_GEOMED") == (0.0, 0.0)

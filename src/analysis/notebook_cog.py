@@ -67,14 +67,20 @@ def _(df_cog, px):
 
 @app.cell
 def _(df_cog, px):
-    px.scatter(df_cog[:4000], x="image_time", y="cog_col", opacity=0.4, title="cog_col vs image_time")
+    px.scatter(
+        df_cog[:4000], x="image_time", y="cog_col", opacity=0.4, title="cog_col vs image_time"
+    )
     return
 
 
 @app.cell
 def _(df_cog, px):
     px.scatter(
-        df_cog[:4000], x="image_time", y="cog_spread_px", opacity=0.4, title="cog_spread_px vs image_time"
+        df_cog[:4000],
+        x="image_time",
+        y="cog_spread_px",
+        opacity=0.4,
+        title="cog_spread_px vs image_time",
     )
     return
 

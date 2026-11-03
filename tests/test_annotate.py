@@ -378,7 +378,9 @@ def test_frame_context_rows_are_composed_upto_register_not_override(conn, images
     _schema(conn)
     _frame(conn, images_dir, "F0", 0, status="seeded", zoom=2.0)
     _frame(conn, images_dir, "F1", 1, e=400.0, delta_e=400.0, zoom=2.0)
-    conn.execute("UPDATE register SET drow = 7.0, dcol = -3.0")
+    conn.execute(
+        "UPDATE register SET drow = 7.0, dcol = -3.0, canvas_drow = 14.0, canvas_dcol = -6.0"
+    )
     conn.commit()
     for pid in ("F0", "F1"):
         _save_delta(conn, pid, 40.0, 40.0, rot=2.0, scale=1.1)
@@ -474,7 +476,10 @@ def test_save_from_delta_stores_the_pin_against_the_displayed_geometry(conn, ima
         center_row=480.0,
         center_col=520.0,
     )
-    conn.execute("UPDATE register SET drow = 7.5, dcol = -3.25 WHERE product_id = 'F1'")
+    conn.execute(
+        "UPDATE register SET drow = 7.5, dcol = -3.25, canvas_drow = 18.75, "
+        "canvas_dcol = -8.125 WHERE product_id = 'F1'"
+    )
     conn.commit()
     pin = _save_delta(conn, "F1", 30.0, -10.0, rot=-2.0, scale=1.05)
     row = annotate.get_override(conn, "F1")
@@ -522,12 +527,17 @@ def test_a_pin_holds_when_register_changes(conn, images_dir):
     _frame(conn, images_dir, "F0", 0, status="seeded", zoom=2.0)
     _frame(conn, images_dir, "F1", 1, e=400.0, delta_e=400.0, zoom=2.0)
     _frame(conn, images_dir, "F2", 2, e=300.0, delta_e=300.0, zoom=2.0)
-    conn.execute("UPDATE register SET drow = 7.0, dcol = -3.0")
+    conn.execute(
+        "UPDATE register SET drow = 7.0, dcol = -3.0, canvas_drow = 14.0, canvas_dcol = -6.0"
+    )
     conn.commit()
     _save_delta(conn, "F1", 20.0, 20.0, rot=-2.5, scale=1.01)
     before = placement.FrameSequence.load(conn)
 
-    conn.execute("UPDATE register SET drow = drow + 40.0, dcol = dcol - 25.0")
+    conn.execute(
+        "UPDATE register SET drow = drow + 40.0, dcol = dcol - 25.0, "
+        "canvas_drow = canvas_drow + 80.0, canvas_dcol = canvas_dcol - 50.0"
+    )
     conn.commit()
     after = placement.FrameSequence.load(conn)
 
@@ -649,6 +659,25 @@ def _rows(conn):
 def _assert_close(got, want, tol=1e-9):
     for field in placement.Transform._fields:
         assert getattr(got, field) == pytest.approx(getattr(want, field), abs=tol), field
+
+
+def test_migration_of_a_ki45_database_pins_what_the_film_rendered(conn, images_dir):
+    """A delta-form database may still hold `KI-45` rows, whose `canvas_*` were
+    scaled at an old zoom. Its film was built from `drow/dcol`, so that is what
+    the pins must reproduce, and an unpinned frame with such a row (F0 here) must
+    not make the migration refuse."""
+    _legacy_db(conn, images_dir)
+    assert "F0" not in LEGACY_OVERRIDES
+    conn.execute("UPDATE register SET canvas_drow = 999.0, canvas_dcol = -999.0")
+    conn.commit()
+
+    assert annotate.migrate_overrides_to_pins(conn)["status"] == "migrated"
+
+    for pid in LEGACY_OVERRIDES:
+        want = _legacy_final(pid)
+        row = annotate.get_override(conn, pid)
+        assert row["pin_center_row"] == pytest.approx(want.center_row, abs=1e-9)
+        assert row["pin_center_col"] == pytest.approx(want.center_col, abs=1e-9)
 
 
 def test_migration_pins_equal_the_pre_migration_final(conn, images_dir):

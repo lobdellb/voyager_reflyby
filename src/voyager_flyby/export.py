@@ -543,10 +543,9 @@ def select_frames(
     Frame selection (is_used, camera-by-date, `EXPORT_EXCLUDED_FILTERS`,
     `since`/`until`, the dwell cut, the unnormalized-frame and nothing-to-export
     errors, `limit`) now lives in `placement.FrameSequence`; this returns its
-    rows composed `upto="register"`, which is what the old SQL fold
-    (`center_row + COALESCE(register.drow, 0.0)`) returned, to float rounding:
-    the composer adds `(drow * zoom) / zoom`, which can differ from `drow` in
-    the last bit (measured max 1.1e-13 px on the real film). Rows are dicts
+    rows composed `upto="register"`, the same centre as the old SQL fold
+    (`center_row + COALESCE(register.drow, 0.0)`) on any row whose stamps are
+    current, because the stage writes `drow = canvas_drow / zoom`. Rows are dicts
     rather than `sqlite3.Row`s; both support `r["x"]` and `r.keys()`.
 
     Kept for the parked callers (`experiments/synth_render.py`,

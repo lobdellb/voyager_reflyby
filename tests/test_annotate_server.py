@@ -166,7 +166,10 @@ def test_edit_state_inverts_the_save_conversion(app_and_db):
     _, db_path = app_and_db
     conn = db.connect(db_path)
     conn.execute("UPDATE saturn_centered_scaled SET zoom = 2.75, rotation_deg = -7.0")
-    conn.execute("UPDATE register SET drow = 13.25, dcol = -41.5")
+    conn.execute(
+        "UPDATE register SET drow = 13.25, dcol = -41.5, canvas_drow = 36.4375, "
+        "canvas_dcol = -114.125"
+    )
     conn.commit()
     rng = np.random.default_rng(31)
     for _ in range(25):
@@ -197,7 +200,8 @@ def test_edit_state_follows_the_pin_when_register_moves(app_and_db, client):
     _, db_path = app_and_db
     conn = db.connect(db_path)
     _save_delta(conn, "F1", 7.0, 0.0)
-    conn.execute("UPDATE register SET drow = 5.0 WHERE product_id = 'F1'")  # zoom 1
+    # zoom 1, so drow and canvas_drow are equal
+    conn.execute("UPDATE register SET drow = 5.0, canvas_drow = 5.0 WHERE product_id = 'F1'")
     conn.commit()
     conn.close()
     state = client.get("/api/frame/F1").get_json()["edit_state"]

@@ -480,8 +480,9 @@ def migrate_overrides_to_pins(conn: sqlite3.Connection) -> dict:
     Idempotent: a table already in pin form (or absent) is reported and left
     alone. Otherwise, under `BEGIN IMMEDIATE`:
 
-    1. Build the pre-migration `FrameSequence` with the legacy delta adapter
-       (`placement.load_legacy_delta_pins`). Each pin is that frame's composed
+    1. Build the pre-migration `FrameSequence` with the legacy adapters
+       (`placement.load_legacy_register`, `load_legacy_delta_pins`), which
+       reproduce the film those overrides were authored against. Each pin is that frame's composed
        final centre (base + `register` + `canvas_d / base.zoom`); the stamps
        are its current base and `register` values (`authored_stamps`).
     2. Write `register_override_new` and verify, **before the DROP**: same row
@@ -489,7 +490,7 @@ def migrate_overrides_to_pins(conn: sqlite3.Connection) -> dict:
        its rotation/scale deltas the old ones, to `MIGRATION_TOL`; and every
        film frame's composed final transform is unchanged.
     3. `DROP` the old table, `RENAME` the new one, check the exact schema, and
-       re-verify the whole film through the real reader (`FrameSequence.load`).
+       re-verify the whole film through the real pin reader (`load_pins`).
     4. Commit. Any failure anywhere rolls back, leaving the old table as it was.
 
     An override on a frame with no base geometry cannot be pinned (there is
@@ -519,7 +520,7 @@ def migrate_overrides_to_pins(conn: sqlite3.Connection) -> dict:
 def _migrate_in_transaction(conn: sqlite3.Connection) -> dict:
     old = [dict(r) for r in conn.execute("SELECT * FROM register_override ORDER BY product_id")]
     base = placement.load_base(conn)
-    reg = placement.load_register(conn, base)
+    reg = placement.load_legacy_register(conn, base)
     no_base = [r["product_id"] for r in old if r["product_id"] not in base]
     if no_base:
         raise RuntimeError(
@@ -576,7 +577,11 @@ def _migrate_in_transaction(conn: sqlite3.Connection) -> dict:
     conn.execute("DROP TABLE register_override")
     conn.execute("ALTER TABLE register_override_new RENAME TO register_override")
     db.assert_schema(conn, "register_override", COLUMNS)
-    worst_reload = _compare_sequences(before, FrameSequence.load(conn), "after the swap")
+    # The renamed table through the real pin reader. `register` stays on the
+    # legacy reading: this checks the overrides, and a KI-45 row would differ
+    # under `load_register` on a frame the migration never touched.
+    reloaded = FrameSequence(before.rows, base, reg, placement.load_pins(conn, base))
+    worst_reload = _compare_sequences(before, reloaded, "after the swap")
     return {
         "status": "migrated",
         "rows": len(old),
