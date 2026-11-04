@@ -76,6 +76,9 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-55 | Consumed-input stamps exist only on the geometry layers (`register`, `register_jump`, overrides); a non-cascading recompute of `spice`, `normalize`, `cog` or the base is not detected downstream | Limitation | Open (turn 35) — by scope |
 | KI-56 | Turn 35 brief Q4's read-only view unioning the layers, and a standard column set across layer tables, were never built; the plan dropped them without saying so | Compromise | Open (turn 36) — recorded, not scheduled |
 | KI-57 | `filter_compare.candidate_frames` folds `register.drow/dcol` in its own SQL rather than using the composer, so its frames ignore hand overrides | Compromise | Open (turn 36) — diagnostic tool only |
+| KI-58 | The film's frame-to-frame alignment is measurably off where ORB links disagree with it | Limitation | Open (turn 37) — cause not established |
+| KI-59 | Hand pins are imprecise relative to each other and are biased toward `register` | Limitation | Open (turn 37) |
+| KI-60 | The ORB trial solves translation only and loses most links in frames 5000–6000 | Compromise | Open (turn 37) — off-to-the-side trial, not in the film |
 
 ---
 
@@ -2910,3 +2913,56 @@ would not follow a change to the composer. The comparison video is not part of t
 film, and `inv export` is unaffected.
 
 **Closes when** it composes through `placement.compose` over its own frame list.
+
+
+---
+
+## KI-58 — The film's frame-to-frame alignment is measurably off where ORB links disagree with it
+
+**Category:** Limitation **Status:** Open (turn 37) — cause not established
+**Found:** turn 37 **Where:** `register`, measured by `orb_trial.step7_report.head_to_head`
+
+Most usable ORB links agree with the film (median difference 3.5 px). Where one differs by at
+least 5 px, placing the second frame by the link lines up edges better than the film's placement
+in 75–97% of sampled pairs, depending on zoom and link length. The disagreement grows with link length (median 1.7 px at offset 1, 6.9 px at offset 8).
+
+`register`'s drag explains little of it: on offset-1 links the slope against the CoG gap is 0.015
+(0.023 expected), but removing the term only moves the median from 1.67 to 1.52 px. Edge
+correlation is a proxy with no independent ground truth, and only 60 pairs per group were sampled.
+
+**Closes when** the cause is known, or the film's links are replaced.
+
+---
+
+## KI-59 — Hand pins are imprecise relative to each other and are biased toward `register`
+
+**Category:** Limitation **Status:** Open (turn 37)
+**Found:** turn 37 **Where:** `register_override`
+
+On all 20 usable ORB links joining two pinned frames, the link lines the frames up better than the
+pins do (median edge correlation 0.328 vs. 0.108), with a median gap of 68 canvas px. Frames
+4075 → 4078 show visible fringes under their pins, with the link's inliers on the rings. Pins were
+placed by eye to look right frame by frame, which doesn't require them to agree closely with
+each other.
+
+Pins also appear to start from `register`'s position, and some have a `register` error near zero.
+So they should not be used as ground truth for scoring a placement method. Errors of tens of px
+against a pin may not be errors at all, and agreement with a pin partly reflects `register`.
+
+**Closes when** there is a reference with known accuracy, or pin noise has been measured directly.
+
+---
+
+## KI-60 — The ORB trial solves translation only and loses most links in frames 5000–6000
+
+**Category:** Compromise **Status:** Open (turn 37) — off-to-the-side trial, not in the film
+**Found:** turn 37 **Where:** `src/orb_trial/`
+
+The trial takes rotation and zoom from the schedule. 22% of links are usable where the scheduled
+rotation changes by more than 5°, against 89% under 1°. In frames 5000–5500, 52% of frames have no
+accepted link, and median edge correlation with the previous frame is 0.210 against the film's
+0.659. Whether rotation or lack of shared content is responsible has not been tested. Hand pins are
+hard anchors in the trial's solve, which bends good links given `KI-59`. Pin rotation and scale
+deltas are ignored by the solve (8 pins carry them), and are applied only when rendering.
+
+**Closes when** the trial is dropped, or a follow-up adopts it and addresses these.

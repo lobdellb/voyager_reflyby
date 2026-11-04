@@ -929,6 +929,65 @@ def status(c, db=None):
         print(f"  hand overrides listed for review: unavailable ({e})")
 
 
+def _orb_trial(c, upto: str) -> None:
+    """Run the off-to-the-side ORB trial up to a step. Finished work is skipped."""
+    c.run(f"uv run python -m orb_trial.run_all --upto {upto}", pty=True)
+
+
+@task(name="orb-trial-features")
+def orb_trial_features(c):
+    """ORB trial: find keypoints in every film frame."""
+    _orb_trial(c, "features")
+
+
+@task(name="orb-trial-blemishes")
+def orb_trial_blemishes(c):
+    """ORB trial: up to the map of source pixels where keypoints recur."""
+    _orb_trial(c, "blemishes")
+
+
+@task(name="orb-trial-links")
+def orb_trial_links(c):
+    """ORB trial: up to measuring a shift for each frame pair."""
+    _orb_trial(c, "links")
+
+
+@task(name="orb-trial-solve")
+def orb_trial_solve(c):
+    """ORB trial: up to the least-squares fit over all frames."""
+    _orb_trial(c, "solve")
+
+
+@task(name="orb-trial-evaluate")
+def orb_trial_evaluate(c):
+    """ORB trial: up to hold-out pins and the review queue."""
+    _orb_trial(c, "evaluate")
+
+
+@task(name="orb-trial-render")
+def orb_trial_render(c):
+    """ORB trial: up to side-by-side videos and frame-to-frame scores."""
+    _orb_trial(c, "render")
+
+
+@task(name="orb-trial-report")
+def orb_trial_report(c):
+    """ORB trial: everything, ending in report/summary.md, figures and contact sheets."""
+    _orb_trial(c, "report")
+
+
+@task(name="orb-trial")
+def orb_trial(c):
+    """Run the whole ORB trial (the same as orb-trial-report). Writes data/cache/orb_trial/."""
+    _orb_trial(c, "report")
+
+
+@task(name="orb-trial-inspect")
+def orb_trial_inspect(c, first, second):
+    """ORB trial: draw one link's matches and overlays (--first FRAME --second FRAME)."""
+    c.run(f"uv run python -m orb_trial.inspect_pair {int(first)} {int(second)}", pty=True)
+
+
 def _notebook(c, stage: str) -> None:
     c.run(f"uv run marimo edit src/analysis/notebook_{stage}.py", pty=True)
 
@@ -937,6 +996,12 @@ def _notebook(c, stage: str) -> None:
 def notebook_ingest(c):
     """Launch the ingest diagnostics notebook."""
     _notebook(c, "ingest")
+
+
+@task(name="notebook-orb-trial")
+def notebook_orb_trial(c):
+    """Launch the ORB trial diagnostics notebook."""
+    _notebook(c, "orb_trial")
 
 
 @task(name="notebook-qc")

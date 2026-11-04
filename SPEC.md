@@ -504,6 +504,15 @@ src/voyager_flyby/
 
 `src/analysis/` holds the Marimo diagnostic notebooks (one per stage).
 
+`src/orb_trial/` is an off-to-the-side trial of ORB keypoints plus a least-squares fit over all
+frames, and is **not a pipeline stage**: nothing in the film reads it, and the pipeline doesn't
+depend on it. It opens the pipeline database read-only, reads the image pickles, and writes only to
+`data/cache/orb_trial/` (its own `orb_trial.sqlite`, `features/`, `blemishes/`, `video/`, `report/`,
+`inspect/`). Its `__init__.py` lists the files in reading order, one per step, with every knob
+in `config.py`. Finished work is skipped, and links are remeasured when the blemish map changes.
+`ORB_TRIAL_ROOT` redirects a small run elsewhere. Findings are in `turns/37/results.md`, and its
+limits are `KI-60`.
+
 
 ## Stages
 
@@ -1936,7 +1945,8 @@ respectively.
 ## Diagnostic notebooks
 
 Each stage has a Marimo notebook under `src/analysis/notebook_<stage>.py`,
-launched via `inv notebook-<stage>`.
+launched via `inv notebook-<stage>`. So does the ORB trial (`inv notebook-orb-trial`), which shows
+its report, coverage, pins and review queue, plus a picker that draws any one link.
 
 - **`notebook-ingest`** — image count by `target_name`, by `filter_name`, by
   `instrument_name`; images per day; thumbnail grid of 16 random images;
@@ -2480,7 +2490,13 @@ pair, `lint`, `test`, and the notebook launchers.
     two panes back up (turn 29 follow-up).
 - `inv notebook-ingest`, `inv notebook-qc`, `inv notebook-opus`,
   `inv notebook-horizons`, `inv notebook-normalize`, `inv notebook-cog`,
-  `inv notebook-spice`
+  `inv notebook-spice`, `inv notebook-orb-trial`
+- The off-to-the-side ORB trial (`src/orb_trial/`; none of these touch the pipeline database):
+  - `inv orb-trial` — every step, ending in `report/summary.md`, figures, contact sheets and two
+    side-by-side videos.
+  - `inv orb-trial-features`, `-blemishes`, `-links`, `-solve`, `-evaluate`, `-render`, `-report`
+    — run up to that step. Each runs its predecessors, and finished work is skipped.
+  - `inv orb-trial-inspect --first N --second M` — draws one link's matches and overlays.
 
 
 ## Deliberately not implemented
