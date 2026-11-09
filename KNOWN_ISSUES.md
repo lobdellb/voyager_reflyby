@@ -81,7 +81,7 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-60 | The ORB trial solves translation only and loses most links in frames 5000–6000 | Compromise | Open (turn 37) — off-to-the-side trial, not in the film |
 | KI-61 | The feature trials' renders differ from the film, their blemish filter does almost nothing, and SIFT locks onto a pattern fixed to the camera | Compromise | Open (turn 38) — off-to-the-side trial, not in the film |
 | KI-62 | The frame checks' thresholds are untuned, their indicators cannot see a linked group off-centre, and rotation drift needed a second, stronger solve to rule out | Compromise | Open (turn 39) — off-to-the-side, not in the film |
-| KI-63 | The ORB trial's plain preparation lets sky noise take every keypoint on colour-filter frames, and mistakes exact-zero sky pixels for padding | Defect | Open (turn 39 follow-up) — `ORB_TRIAL_PREP=denoise` under test |
+| KI-63 | The ORB trial's plain preparation lets sky noise take every keypoint on colour-filter frames, and mistakes exact-zero sky pixels for padding | Defect | Open (turn 39 follow-up) — `ORB_TRIAL_PREP=denoise` judged a fix by eye on 2026-11-08; closes when it moves into the pipeline |
 
 ---
 
@@ -3047,12 +3047,14 @@ On the denoised trial's links (`KI-63`) even the strong pull finds 7 more "episo
 7817–8752 (0.8–1.6°), and correcting them makes the ring long-axis scatter worse (e.g. 0.51° →
 0.92°), so they are false. Detection needs the axis check as a gate, or a stronger pull, before it
 is trusted on those links; meanwhile the rotation flag there (163 frames) is noise.
+On 2026-11-08 the user watched the 4163–4252 episode (`rotation/episode_4163_4252.mp4`, plain
+links) and judged the correction to work pretty well; the decision is to build it into the pipeline.
 
 **Closes when** the indicators are tuned against labels and moved into the pipeline, or dropped.
 
 ## KI-63 — The ORB trial's plain preparation lets sky noise take every keypoint on colour-filter frames, and mistakes exact-zero sky pixels for padding
 
-**Category:** Defect **Status:** Open (turn 39 follow-up) — `ORB_TRIAL_PREP=denoise` under test
+**Category:** Defect **Status:** Open (turn 39 follow-up) — `ORB_TRIAL_PREP=denoise` judged a fix by eye on 2026-11-08; closes when it moves into the pipeline
 **Found:** turn 39 follow-up **Where:** `src/orb_trial/frames.py` (`build_view`, `valid_mask`)
 
 **Symptom.** Frames 5250–5725 (Nov 17–18, wide-angle, alternating colour filters) have no usable ORB
@@ -3077,6 +3079,9 @@ stretch. On 30 sample pairs per stretch, links within 10 px of the film: 5255–
 4710–5060 4 → 7; unchanged on two narrow-angle stretches, 5730–6030 and 6100–8700. Whole-film
 results are in `data/cache/frame_checks/video/orb_plain_vs_denoise.txt`.
 
-**Closes when** the whole-film comparison is judged and the chosen preparation becomes the trial's
-default, or the trial moves into the pipeline with it.
+**Judged.** On 2026-11-08 the user watched `orb_plain_vs_denoise.mp4` and judged the denoised
+preparation vastly better, fixing the 5250–5725 stretch. The decision is to build it into the
+pipeline rather than make it the trial's default.
+
+**Closes when** the denoised preparation is the pipeline's ORB preparation.
 

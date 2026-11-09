@@ -141,3 +141,8 @@ pins). The rotation flags after 6000 come from 7 false episodes in 7817–8752: 
 the ring long-axis scatter worse. The real episode, 4163–4252, is found again (scatter 1.19° →
 0.30°), and its size now reads −2.7° to −3.3° on the pinned frames, against the pins' −2° to −3°.
 Planted-error sensitivity is unchanged. 4710–5060: every unpinned frame carries some flag.
+
+## 5. Verdict (2026-11-08)
+
+By eye, the denoised preparation is vastly better and fixes the 5250–5725 stretch, and the rotation
+correction for 4163–4252 works pretty well. Both are to be built into the pipeline.
