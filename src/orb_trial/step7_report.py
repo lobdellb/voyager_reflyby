@@ -4,7 +4,7 @@ Reports numbers and leaves the verdict to whoever reads them. Each section state
 its reference is, because nothing here has an independent ground truth:
 
 * "the film" means the current placements, mostly from the correlator. Disagreeing
-  with it does not by itself mean ORB is wrong.
+  with it does not by itself mean the detector is wrong.
 * pins are biased both ways: they sit on frames `register` got wrong, but they were
   authored as nudges from `register`'s position, and they carry tens of px of noise.
 """
@@ -227,8 +227,8 @@ def section_pins(d, links, frames) -> list[str]:
     columns = {
         "SPICE (base)": "err_base",
         "register": "err_register",
-        "ORB, no pins": "err_orb_no_pins",
-        "ORB, pin held out": "err_orb_held_out",
+        f"{config.DETECTOR}, no pins": "err_orb_no_pins",
+        f"{config.DETECTOR}, pin held out": "err_orb_held_out",
     }
     rows = [{"placement": k, **error_stats(pins[v])} for k, v in columns.items()]
     lines += [table(pd.DataFrame(rows)), ""]
@@ -280,11 +280,12 @@ def section_queue(d) -> list[str]:
     )
     if not d["scores"].empty:
         wide = d["scores"].pivot(index="idx", columns="placement", values="edge_ncc")
-        joined = queue.set_index("idx").join(wide["orb_all_pins"].rename("edge"))
+        joined = queue.set_index("idx").join(wide[config.PLACEMENT_ALL_PINS].rename("edge"))
         low = joined[joined["edge"] < 0.2]
         caught = [f"top {p}%: {(low['rank'] < n * p / 100).mean():.0%}" for p in (5, 10, 20)]
         lines.append(
-            f"A second test without pins: the {len(low)} frames whose ORB placement scores under "
+            f"A second test without pins: the {len(low)} frames whose {config.DETECTOR} "
+            f"placement scores under "
             f"0.2 edge correlation with the previous frame. Caught by the queue in "
             f"{', '.join(caught)}. The queue and this score both follow link failure, so they "
             "are not independent.\n"
@@ -303,7 +304,13 @@ def section_pixels(d) -> list[str]:
     )
     rows = []
     wide = scores.pivot(index="idx", columns="placement", values="edge_ncc")
-    for name in ("base", "register_only", "film_final", "orb_no_pins", "orb_all_pins"):
+    for name in (
+        "base",
+        "register_only",
+        "film_final",
+        config.PLACEMENT_NO_PINS,
+        config.PLACEMENT_ALL_PINS,
+    ):
         s = wide[name].dropna()
         rows.append(
             {
@@ -315,9 +322,9 @@ def section_pixels(d) -> list[str]:
             }
         )
     lines += [table(pd.DataFrame(rows), digits=3), ""]
-    diff = (wide["orb_all_pins"] - wide["film_final"]).dropna()
+    diff = (wide[config.PLACEMENT_ALL_PINS] - wide["film_final"]).dropna()
     lines.append(
-        f"ORB + pins vs. current film, per frame: better by more than 0.05 on "
+        f"{config.DETECTOR} + pins vs. current film, per frame: better by more than 0.05 on "
         f"{(diff > 0.05).mean():.1%}, worse by more than 0.05 on {(diff < -0.05).mean():.1%}.\n"
     )
     lines += ["By part of the film:", "", table(pixels_by_region(d), digits=3), ""]
@@ -342,9 +349,9 @@ def pixels_by_region(d) -> pd.DataFrame:
                 "median zoom": float(zoom[(zoom.index >= lo) & (zoom.index < hi)].median()),
                 "no accepted link": f"{(in_sol['n_good_links'] == 0).mean():.0%}",
                 "film median": float(part["film_final"].median()),
-                "ORB median": float(part["orb_all_pins"].median()),
+                f"{config.DETECTOR} median": float(part[config.PLACEMENT_ALL_PINS].median()),
                 "film under 0.2": int((part["film_final"] < 0.2).sum()),
-                "ORB under 0.2": int((part["orb_all_pins"] < 0.2).sum()),
+                f"{config.DETECTOR} under 0.2": int((part[config.PLACEMENT_ALL_PINS] < 0.2).sum()),
             }
         )
     return pd.DataFrame(rows)
@@ -365,9 +372,9 @@ def section_disagreement(d) -> list[str]:
     no_robust = np.linalg.norm(_y(sol, "all_pins_no_robust") - film, axis=1)
     rows = []
     for name, e in (
-        ("ORB no pins vs register", alone),
-        ("ORB + pins vs film", pinned),
-        ("ORB + pins without robust step vs film", no_robust),
+        (f"{config.DETECTOR} no pins vs register", alone),
+        (f"{config.DETECTOR} + pins vs film", pinned),
+        (f"{config.DETECTOR} + pins without robust step vs film", no_robust),
     ):
         rows.append(
             {
@@ -380,7 +387,10 @@ def section_disagreement(d) -> list[str]:
             }
         )
     lines = ["## 6. Where the solve and the current placements differ", ""]
-    lines.append("A difference is not automatically an ORB error: either side could be wrong.\n")
+    lines.append(
+        f"A difference is not automatically a {config.DETECTOR} error: either side could be "
+        f"wrong.\n"
+    )
     lines += [table(pd.DataFrame(rows)), ""]
     rows = []
     for name in sorted(v for v in sol["variant"].unique() if v.startswith("no_pins")):
@@ -541,7 +551,10 @@ def figures(d, links) -> None:
             hover_data=["idx"],
             log_x=True,
             log_y=True,
-            title="Pins: register error vs. ORB held-out error (below the diagonal, ORB is closer)",
+            title=(
+                f"Pins: register error vs. {config.DETECTOR} held-out error "
+                f"(below the diagonal, {config.DETECTOR} is closer)"
+            ),
         ),
         "pin_errors",
     )
@@ -550,10 +563,12 @@ def figures(d, links) -> None:
     gaps = pd.DataFrame(
         {
             "idx": f["idx"],
-            "ORB no pins vs register": np.linalg.norm(
+            f"{config.DETECTOR} no pins vs register": np.linalg.norm(
                 _y(d["solutions"], "no_pins") - register, axis=1
             ),
-            "ORB + pins vs film": np.linalg.norm(_y(d["solutions"], "all_pins") - film, axis=1),
+            f"{config.DETECTOR} + pins vs film": np.linalg.norm(
+                _y(d["solutions"], "all_pins") - film, axis=1
+            ),
         }
     )
     save(
@@ -573,7 +588,9 @@ def figures(d, links) -> None:
     )
     if not d["scores"].empty:
         wide = d["scores"].pivot(index="idx", columns="placement", values="edge_ncc")
-        smooth = wide[["register_only", "film_final", "orb_no_pins", "orb_all_pins"]]
+        smooth = wide[
+            ["register_only", "film_final", config.PLACEMENT_NO_PINS, config.PLACEMENT_ALL_PINS]
+        ]
         smooth = smooth.rolling(51, center=True, min_periods=10).median().reset_index()
         save(
             px.line(
@@ -624,7 +641,12 @@ def sheets(conn, d, links, frames) -> None:
     contact_sheet(
         [
             overlay_tile(
-                frames, placements, int(r.idx), "orb_all_pins", size, f"{r.idx} q{r.score:.2f}"
+                frames,
+                placements,
+                int(r.idx),
+                config.PLACEMENT_ALL_PINS,
+                size,
+                f"{r.idx} q{r.score:.2f}",
             )
             for r in queue.itertuples()
         ],
@@ -637,7 +659,7 @@ def sheets(conn, d, links, frames) -> None:
     tiles = []
     for idx in np.argsort(-gap)[:16]:
         i = int(idx)
-        for name in ("film_final", "orb_all_pins"):
+        for name in ("film_final", config.PLACEMENT_ALL_PINS):
             tiles.append(
                 overlay_tile(frames, placements, i, name, size, f"{i} {name} {gap[i]:.0f}")
             )
@@ -654,7 +676,7 @@ def sheets(conn, d, links, frames) -> None:
     # a random spread of ordinary frames, so a viewer does not see only the failures
     rng = np.random.default_rng(config.FOLD_SEED)
     tiles = [
-        overlay_tile(frames, placements, int(i), "orb_all_pins", size, f"{int(i)}")
+        overlay_tile(frames, placements, int(i), config.PLACEMENT_ALL_PINS, size, f"{int(i)}")
         for i in np.sort(rng.choice(len(frames) - 1, size=48, replace=False)) + 1
     ]
     contact_sheet(tiles, out / "random_frames.png", cols=8)
@@ -683,14 +705,15 @@ def run(limit: int | None = None) -> None:
     d = load(conn)
     links = links_with_film_error(d)
     lines = [
-        "# ORB trial: results",
+        f"# {config.DETECTOR} trial: results",
         "",
         "Generated by `orb_trial.step7_report`. See `turns/37/brief.md` for the questions.",
         "",
-        "Videos: `video/film_vs_orb_all_pins.mp4`, `video/register_vs_orb_no_pins.mp4`. "
+        f"Videos: `video/film_vs_{config.TAG}_all_pins.mp4`, "
+        f"`video/register_vs_{config.TAG}_no_pins.mp4`. "
         "Interactive figures: `report/figures/`. Contact sheets: `report/sheets/`, where red "
         "and cyan fringes mean two frames do not line up. Single links: "
-        "`report/link_examples/`, or `inv orb-trial-inspect --first N --second M`.",
+        f"`report/link_examples/`, or `inv {config.TAG}-trial-inspect --first N --second M`.",
         "",
     ]
     lines += section_coverage(d, links)

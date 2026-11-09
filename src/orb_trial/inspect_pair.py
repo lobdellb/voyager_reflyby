@@ -71,7 +71,7 @@ def match_panel(fi, fj, ki, kj, detail, row) -> np.ndarray:
 
 
 def overlay_panel(
-    conn, frames, fi, fj, names=("film_final", "orb_all_pins"), placements=None
+    conn, frames, fi, fj, names=("film_final", config.PLACEMENT_ALL_PINS), placements=None
 ) -> np.ndarray:
     all_placements = placements or render.placements_for(conn, frames)
     panes = []

@@ -929,9 +929,13 @@ def status(c, db=None):
         print(f"  hand overrides listed for review: unavailable ({e})")
 
 
-def _orb_trial(c, upto: str) -> None:
-    """Run the off-to-the-side ORB trial up to a step. Finished work is skipped."""
-    c.run(f"uv run python -m orb_trial.run_all --upto {upto}", pty=True)
+def _orb_trial(c, upto: str, detector: str = "ORB", prep: str = "plain") -> None:
+    """Run the off-to-the-side keypoint trial up to a step. Finished work is skipped."""
+    c.run(
+        f"ORB_TRIAL_DETECTOR={detector} ORB_TRIAL_PREP={prep} "
+        f"uv run python -m orb_trial.run_all --upto {upto}",
+        pty=True,
+    )
 
 
 @task(name="orb-trial-features")
@@ -982,6 +986,100 @@ def orb_trial(c):
     _orb_trial(c, "report")
 
 
+@task(name="sift-trial")
+def sift_trial(c):
+    """Run the whole trial with SIFT. Writes data/cache/sift_trial/."""
+    _orb_trial(c, "report", detector="SIFT")
+
+
+@task(name="orb-denoise-trial")
+def orb_denoise_trial(c):
+    """The whole ORB trial on denoised frames. Writes data/cache/orb_denoise_trial/."""
+    _orb_trial(c, "report", prep="denoise")
+
+
+@task(name="sift-trial-inspect")
+def sift_trial_inspect(c, first, second):
+    """Draw one SIFT link's matches and overlays: `inv sift-trial-inspect --first N --second M`."""
+    c.run(
+        "ORB_TRIAL_DETECTOR=SIFT uv run python -m orb_trial.inspect_pair "
+        f"{int(first)} {int(second)}",
+        pty=True,
+    )
+
+
+@task(pre=[orb_trial, sift_trial], name="compare-detectors")
+def compare_detectors(c):
+    """ORB against SIFT: data/cache/trial_comparison/comparison.md and a side-by-side video."""
+    c.run("uv run python -m orb_trial.compare_detectors", pty=True)
+
+
+def _frame_checks(c, module: str, args: str = "") -> None:
+    """Run one step of the off-to-the-side frame checks. Writes data/cache/frame_checks/ only."""
+    c.run(f"uv run python -m frame_checks.{module} {args}".strip(), pty=True)
+
+
+@task(pre=[orb_trial], name="inlier-video")
+def inlier_video(c):
+    """ORB solve with pins, minimum inliers 8 vs 5, side by side in one video."""
+    _frame_checks(c, "inlier_video")
+
+
+@task(pre=[orb_trial], name="frame-checks-matches")
+def frame_checks_matches(c):
+    """Every frame against 11 neighbours: matches, the vote, and a rotation-free fit."""
+    _frame_checks(c, "dense_matches")
+
+
+@task(pre=[frame_checks_matches], name="rotation-check")
+def rotation_check(c):
+    """Measure scheduled-rotation errors, correct episodes, then write rotation/index.html."""
+    _frame_checks(c, "rotation")
+    _frame_checks(c, "rotation_review")
+
+
+@task(pre=[rotation_check], name="miss-indicators")
+def miss_indicators(c, min_inliers=8):
+    """The five miss indicators per frame, plus errors planted on purpose to test them."""
+    _frame_checks(c, "indicators", f"--min-inliers {int(min_inliers)}")
+    _frame_checks(c, "planted", f"--min-inliers {int(min_inliers)}")
+
+
+@task(pre=[miss_indicators], name="miss-gallery")
+def miss_gallery(c, min_inliers=8):
+    """Overlay stills of flagged and control frames: data/cache/frame_checks/gallery/index.html."""
+    _frame_checks(c, "gallery", f"--min-inliers {int(min_inliers)}")
+    _frame_checks(c, "report", f"--min-inliers {int(min_inliers)}")
+
+
+@task(pre=[orb_trial, orb_denoise_trial], name="prep-video")
+def prep_video(c):
+    """The plain and denoised ORB solves with pins, side by side in one video."""
+    _frame_checks(c, "prep_video")
+
+
+@task(pre=[orb_denoise_trial], name="miss-gallery-denoise")
+def miss_gallery_denoise(c):
+    """Dense matching, rotation, indicators and gallery on the denoised trial's links."""
+    env = "ORB_TRIAL_PREP=denoise FRAME_CHECKS_ROOT=data/cache/frame_checks_denoise"
+    for module in (
+        "dense_matches",
+        "rotation",
+        "rotation_review",
+        "indicators",
+        "planted",
+        "gallery",
+        "report",
+    ):
+        c.run(f"{env} uv run python -m frame_checks.{module}", pty=True)
+
+
+@task(name="frame-checks")
+def frame_checks(c):
+    """Everything in src/frame_checks, in order. Matching skips finished chunks."""
+    c.run("uv run python -m frame_checks.run_all", pty=True)
+
+
 @task(name="orb-trial-inspect")
 def orb_trial_inspect(c, first, second):
     """ORB trial: draw one link's matches and overlays (--first FRAME --second FRAME)."""
@@ -996,6 +1094,12 @@ def _notebook(c, stage: str) -> None:
 def notebook_ingest(c):
     """Launch the ingest diagnostics notebook."""
     _notebook(c, "ingest")
+
+
+@task(name="notebook-sift-trial")
+def notebook_sift_trial(c):
+    """Launch the trial's diagnostics notebook on the SIFT results."""
+    c.run("ORB_TRIAL_DETECTOR=SIFT uv run marimo edit src/analysis/notebook_orb_trial.py", pty=True)
 
 
 @task(name="notebook-orb-trial")

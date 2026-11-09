@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS solve_summary (
     variant TEXT PRIMARY KEY, n_links_used INTEGER, n_components INTEGER,
     n_isolated_frames INTEGER, seconds REAL, held_out TEXT
 );
+-- err_orb_*: the solve's error. The name stays for SIFT, so ORB's database stays readable.
 CREATE TABLE IF NOT EXISTS pin_eval (
     idx INTEGER PRIMARY KEY, fold INTEGER, err_base REAL, err_register REAL,
     err_orb_no_pins REAL, err_orb_held_out REAL, n_good_links_held_out INTEGER,

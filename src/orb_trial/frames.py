@@ -101,6 +101,26 @@ def valid_mask(image: np.ndarray) -> np.ndarray:
     return (image != 0.0) & (image > config.PEDESTAL_FLOOR_DN)
 
 
+def border_padding(image: np.ndarray) -> np.ndarray:
+    """Exact zeros joined (4-connected) to the frame's border: GEOMA's padding.
+
+    A clear-filter sky sits near 0 DN, so 4-8% of its pixels are exactly 0. Those are
+    scattered, not joined to the border, and are scene.
+    """
+    zero = (image == 0.0).astype(np.uint8)
+    _, labels = cv2.connectedComponents(zero, connectivity=4)
+    edge = np.unique(np.concatenate([labels[0], labels[-1], labels[:, 0], labels[:, -1]]))
+    edge = edge[edge != 0]
+    return np.isin(labels, edge) & (zero > 0)
+
+
+def dropouts(image: np.ndarray) -> np.ndarray:
+    """Sub-floor pixels in runs along a row of at least DROPOUT_MIN_RUN_PX."""
+    low = ((image <= config.PEDESTAL_FLOOR_DN) & (image != 0.0)).astype(np.uint8)
+    kernel = np.ones((1, config.DROPOUT_MIN_RUN_PX), np.uint8)
+    return cv2.morphologyEx(low, cv2.MORPH_OPEN, kernel) > 0
+
+
 def stretch_to_uint8(image: np.ndarray, valid: np.ndarray) -> np.ndarray:
     """A square-root stretch between robust percentiles. Only for finding keypoints."""
     pixels = image[valid] if valid.any() else image
@@ -135,10 +155,20 @@ def build_view(image: np.ndarray, base: placement.Transform) -> View:
     size = (max(c1 - c0 + 1, 1), max(r1 - r0 + 1, 1))  # (width, height), as cv2 wants it
     m = np.array([[z, 0.0, -c_col * z - c0], [0.0, z, -c_row * z - r0]], dtype=np.float64)
 
-    valid = valid_mask(image)
-    stretched = stretch_to_uint8(image, valid)
+    if config.PREP == "denoise":
+        excluded = border_padding(image) | dropouts(image)
+        valid = ~excluded & (image > config.PEDESTAL_FLOOR_DN)  # what the stretch is measured on
+        # clamp first: one -32767 dropout pixel would otherwise blur into a dark blob
+        clamped = np.maximum(image, np.float32(config.PEDESTAL_FLOOR_DN))
+        blurred = cv2.GaussianBlur(clamped, (0, 0), config.DENOISE_SIGMA_SOURCE_PX)
+        stretched = stretch_to_uint8(blurred, valid)
+        allowed = ~excluded  # lone sub-floor noise pixels do not shut out their surroundings
+    else:
+        valid = valid_mask(image)
+        stretched = stretch_to_uint8(image, valid)
+        allowed = valid
     k = 2 * config.EDGE_ERODE_SOURCE_PX + 1
-    eroded = cv2.erode(valid.astype(np.uint8) * 255, np.ones((k, k), np.uint8))
+    eroded = cv2.erode(allowed.astype(np.uint8) * 255, np.ones((k, k), np.uint8))
     return View(
         image=cv2.warpAffine(stretched, m, size, flags=cv2.INTER_LINEAR),
         mask=cv2.warpAffine(eroded, m, size, flags=cv2.INTER_NEAREST),

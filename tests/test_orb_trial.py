@@ -1,11 +1,16 @@
 """The trial's geometry, measurement and fit, on inputs whose answers are known."""
 
+import os
 import sqlite3
+import subprocess
+import sys
 
 import cv2
 import numpy as np
+import pandas as pd
 import pytest
 
+from orb_trial import compare_detectors as compare
 from orb_trial import config, step2_blemishes, step3_links, step4_solve, step5_evaluate
 from orb_trial import frames as fr
 from orb_trial import step1_features as features
@@ -106,6 +111,63 @@ def test_view_pixels_map_back_to_source_pixels():
 def test_padding_and_dropouts_are_not_valid():
     image = np.array([[0.0, 5.0, config.PEDESTAL_FLOOR_DN - 1, -32767.0]], dtype=np.float32)
     assert fr.valid_mask(image).tolist() == [[False, True, False, False]]
+
+
+def test_border_padding_is_only_zeros_joined_to_the_border():
+    image = np.full((20, 20), 7.0, dtype=np.float32)
+    image[:, :3] = 0.0  # padding down the left side
+    image[10, 10] = 0.0  # a sky pixel that happens to read exactly 0
+    padding = fr.border_padding(image)
+    assert padding[:, :3].all()
+    assert not padding[10, 10]
+    assert padding.sum() == 60
+
+
+def test_dropouts_are_runs_not_lone_noise_pixels():
+    image = np.full((10, 30), -20.0, dtype=np.float32)
+    image[2, 5] = config.PEDESTAL_FLOOR_DN - 5  # noise dipping below the floor
+    image[6, 4:20] = -32767.0  # a dropped line segment
+    found = fr.dropouts(image)
+    assert not found[2, 5]
+    assert found[6, 4:20].all()
+    assert found.sum() == 16
+
+
+def test_denoise_view_keeps_sky_near_scattered_zeros(monkeypatch):
+    """Plain: each exact-zero sky pixel shuts out its surroundings. Denoise: only the border."""
+    rng = np.random.default_rng(4)
+    image = np.round(rng.normal(0.0, 2.0, (300, 300))).astype(np.float32)  # sky, many exact 0s
+    image[:, :20] = 0.0
+    base = placement.Transform(1.0, 0.0, 150.0, 150.0)
+    monkeypatch.setattr(config, "PREP", "plain")
+    plain = fr.build_view(image, base)
+    monkeypatch.setattr(config, "PREP", "denoise")
+    denoise = fr.build_view(image, base)
+    assert (plain.mask > 0).mean() < 0.01
+    assert (denoise.mask > 0).mean() > 0.6
+    assert (denoise.mask[:, :20] == 0).all()  # still nothing on or near the padding
+
+
+def test_denoise_blur_does_not_spread_a_dropout_value(monkeypatch):
+    clean = np.tile(np.linspace(0.0, 1000.0, 100, dtype=np.float32), (100, 1))
+    hit = clean.copy()
+    hit[50, 50] = -32767.0
+    monkeypatch.setattr(config, "PREP", "denoise")
+    base = placement.Transform(1.0, 0.0, 50.0, 50.0)
+    a = fr.build_view(clean, base).image.astype(int)
+    b = fr.build_view(hit, base).image.astype(int)
+    diff = np.abs(a - b)
+    diff[45:56, 45:56] = 0
+    assert diff.max() <= 1  # nothing beyond the blur's reach changes
+    # clamped to the floor before blurring: the neighbours dip a little, not to black
+    assert b[49, 49] > 0.5 * a[49, 49]
+
+
+def test_plain_fingerprint_is_unchanged_by_the_prep_switch(monkeypatch):
+    monkeypatch.setattr(config, "PREP", "plain")
+    assert "prep" not in config.fingerprint()
+    monkeypatch.setattr(config, "PREP", "denoise")
+    assert config.fingerprint()["prep"][0] == "denoise"
 
 
 def test_vote_finds_the_largest_agreeing_group():
@@ -305,3 +367,92 @@ def test_score_pair_prefers_aligned_frames():
     shifted = render.score_pair(scene, np.roll(scene, 9, axis=0))
     assert aligned[1] > shifted[1]
     assert aligned[0] == pytest.approx(1.0)
+
+
+def test_real_sift_recovers_a_known_shift(monkeypatch):
+    """SIFT's float descriptors must go through the same link code as ORB's binary ones."""
+    monkeypatch.setattr(config, "DETECTOR", "SIFT")
+    monkeypatch.setattr(config, "RATIO", 0.8)
+    image_i = textured_scene()
+    image_j = np.roll(image_i, (17, -31), axis=(0, 1))
+    fi, fj = make_frame(0), make_frame(1)
+    ki, kj = _keypoints(image_i, fi.base), _keypoints(image_j, fj.base)
+    assert ki["descriptors"].dtype == np.float32
+    assert ki["descriptors"].shape[1] == 128
+    row, _ = step3_links.measure_link(fi, fj, ki, kj)
+    assert step4_solve.why_unused(row) is None
+    z = fi.base.zoom
+    assert np.hypot(row["d_row"] - 17 * z, row["d_col"] + 31 * z) < 2.0
+
+
+def test_each_detector_keeps_its_own_results():
+    code = (
+        "from orb_trial import config;"
+        "print(config.ROOT.name, config.PLACEMENT_ALL_PINS, config.fingerprint()['detector'][0])"
+    )
+    env = {k: v for k, v in os.environ.items() if not k.startswith("ORB_TRIAL_")}
+
+    def run(**extra):
+        done = subprocess.run(
+            [sys.executable, "-c", code],
+            env={**env, **extra},
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return done.stdout.split()
+
+    assert run() == ["orb_trial", "orb_all_pins", "ORB"]
+    assert run(ORB_TRIAL_DETECTOR="SIFT") == ["sift_trial", "sift_all_pins", "SIFT"]
+
+
+def test_orb_fingerprint_still_matches_the_finished_run():
+    """Changing it would make the stored ORB results refuse to resume."""
+    if config.DETECTOR == "ORB":
+        assert config.fingerprint()["detector"] == ["ORB", 4000, 3]
+
+
+def test_pins_needed_counts_groups_with_no_pin():
+    # frames 10-15: {10, 11} linked and pinned, {12, 13} linked and unpinned, 14 and 15 alone
+    links = pd.DataFrame({"i": [10, 12], "j": [11, 13]})
+    pinned = np.zeros(20, dtype=bool)
+    pinned[10] = True
+    pinned[15] = True
+    assert compare.pins_needed(links, pinned, 10, 16) == {
+        "unpinned frames": 4,
+        "groups": 4,
+        "single frames": 2,
+        "new pins needed, at least": 2,
+    }
+
+
+def test_pins_needed_ignores_links_leaving_the_stretch():
+    links = pd.DataFrame({"i": [9, 11], "j": [10, 12]})
+    assert compare.pins_needed(links, np.zeros(20, dtype=bool), 10, 12)["groups"] == 2
+
+
+def test_region_of_splits_at_the_hard_stretch():
+    got = compare.region_of(pd.Series([0, 4709, 4710, 5059, 5060, 8807])).astype(str).tolist()
+    assert got == ["0-4710", "0-4710", "4710-5060", "4710-5060", "5060-5500", "6000+"]
+
+
+def test_sift_cap_does_not_starve_the_masked_area(monkeypatch):
+    """OpenCV caps SIFT's keypoints before masking, so a strong region outside the mask could
+    use up the whole cap. The cap must apply to what is inside the mask."""
+    monkeypatch.setattr(config, "DETECTOR", "SIFT")
+    monkeypatch.setattr(config, "MAX_FEATURES", 100)
+    monkeypatch.setattr(config, "SIFT_CONTRAST_THRESHOLD", 0.00125)
+    image = cv2.GaussianBlur(
+        np.random.default_rng(5).random((800, 800), dtype=np.float32), (0, 0), 2
+    )
+    image = (255 * (image - image.min()) / np.ptp(image) * 0.3).astype(np.uint8)
+    # outside the mask: strong, high-contrast spots that would out-rank everything inside
+    rng = np.random.default_rng(6)
+    for r, c in rng.integers(10, 390, (2000, 2)):
+        image[r, c + 400] = 255
+    mask = np.zeros_like(image)
+    mask[:, :400] = 255
+    view = fr.View(image=image, mask=mask, origin_row=0, origin_col=0)
+    found = features.detect(view, make_frame(0).base)
+    assert len(found["v_rc"]) == 100
+    assert found["v_rc"][:, 1].max() < 400

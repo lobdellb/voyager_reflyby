@@ -79,6 +79,9 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-58 | The film's frame-to-frame alignment is measurably off where ORB links disagree with it | Limitation | Open (turn 37) — cause not established |
 | KI-59 | Hand pins are imprecise relative to each other and are biased toward `register` | Limitation | Open (turn 37) |
 | KI-60 | The ORB trial solves translation only and loses most links in frames 5000–6000 | Compromise | Open (turn 37) — off-to-the-side trial, not in the film |
+| KI-61 | The feature trials' renders differ from the film, their blemish filter does almost nothing, and SIFT locks onto a pattern fixed to the camera | Compromise | Open (turn 38) — off-to-the-side trial, not in the film |
+| KI-62 | The frame checks' thresholds are untuned, their indicators cannot see a linked group off-centre, and rotation drift needed a second, stronger solve to rule out | Compromise | Open (turn 39) — off-to-the-side, not in the film |
+| KI-63 | The ORB trial's plain preparation lets sky noise take every keypoint on colour-filter frames, and mistakes exact-zero sky pixels for padding | Defect | Open (turn 39 follow-up) — `ORB_TRIAL_PREP=denoise` under test |
 
 ---
 
@@ -2084,6 +2087,14 @@ rather than requiring a bespoke rotation-registration system. `register`'s
 content is fine and well-correlated — not a noise problem, just a missing
 measurement.
 
+**Measured in turn 39** (`src/frame_checks/`, off to the side). The residual wobble in this window
+is a per-filter pattern. Outside the window the twist differs between the filters of a colour
+sequence (around frame 4150: blue 19.6°, violet 17.1°, orange 18.4°), and the single carried-forward
+value, 19.83°, erases that. Rotation measured from image content gives about −2.2° for violet,
+−0.4° for orange and +0.6° for blue, in line with the seven violet pins set by hand (−2.0 to
+−3.0°), and cuts the ring long-axis scatter from 1.18° to 0.32°. Not applied to the film. See
+`turns/39/results.md`.
+
 Standalone, this is not worth building: the residual affects ~90 of 9,258
 frames (~1% of the film, ~3 seconds). Bundled into turn 22, the marginal cost
 is low. Decision: **wait and see whether turn 22's center-only limb fit works
@@ -2966,3 +2977,106 @@ hard anchors in the trial's solve, which bends good links given `KI-59`. Pin rot
 deltas are ignored by the solve (8 pins carry them), and are applied only when rendering.
 
 **Closes when** the trial is dropped, or a follow-up adopts it and addresses these.
+
+By eye, the main problem is frames 4710–5060 rather than all of 5000–6000. See `KI-61`.
+
+---
+
+## KI-61 — The feature trials' renders differ from the film, their blemish filter does almost nothing, and SIFT locks onto a pattern fixed to the camera
+
+**Category:** Compromise **Status:** Open (turn 38) — off-to-the-side trial, not in the film
+**Found:** turns 37–38 **Where:** `src/orb_trial/`
+
+**Renders.** The trial's videos use gamma 0.5, which the film does not, so lit pixels are about 2.6
+times brighter on the 67 frames compared (40 vs. 15). They also leave out the 5 dwell stills, 450
+film frames, that follow frame 5059, so at 2:48.7 the zoom jumps from 1.72 to 2.59 with no pause.
+This was kept for turn 38 because the scores are computed on these renders and SIFT had to stay
+comparable with ORB.
+
+**Blemish filter.** On 9,431 ORB pairs, turning it off changed almost nothing: in frames 4710–5060,
+12 usable links were lost and 23 gained, and 12 of 5,453 links moved more than 3 px, none over 25 px.
+It was kept for SIFT so that the two runs differ only in the detector. It also does not catch SIFT's
+fixed-to-camera links, below.
+
+**SIFT settings.** OpenCV's defaults find almost nothing usable here, 6 links on 60 random pairs, and
+its `nfeatures` cap is applied before the mask, which can starve the frame. The trial uses its own
+thresholds and caps by response after detecting.
+
+**SIFT and fixed patterns.** SIFT has 298 usable links whose inliers stayed still in source pixels,
+against ORB's 128. In frames 5500–6000 they account for 96 of the 112 links that disagree with ORB by
+at least 5 px, and ORB's shift lines frames up better in 92% of the sampled disagreements. The robust
+fit rejects 63% of the 244 where the film says the scene moved over 8 px, and the rest stay in the
+solve. Filtering such matches before the vote is untried.
+
+**SIFT's overall weakness.** It gets 62% of links usable against ORB's 86%, and 51% against 96% after
+frame 6000, with similar keypoint counts. The cause is not established.
+
+**Edge correlation against Bryce's eye.** Frames 5070–6000 score poorly under both detectors (for
+example 0.246 ORB against 0.669 film in 5060–5500), yet he did not call them out. That is unexplained,
+so edge correlation alone should not be used to call a stretch failed.
+
+**Closes when** the trial is dropped, or a follow-up adopts it and addresses these.
+
+---
+
+## KI-62 — The frame checks' thresholds are untuned, their indicators cannot see a linked group off-centre, and rotation drift needed a second, stronger solve to rule out
+
+**Category:** Compromise **Status:** Open (turn 39) — off-to-the-side, not in the film
+**Found:** turn 39 **Where:** `src/frame_checks/`
+
+**Thresholds.** Every flag threshold (15 px for instability and the error bar, 15 px and 30% for
+inconsistency, 5 matches for "no image evidence", 0.75° for rotation) is a judgement. Planted errors
+measure sensitivity, not hit rates on real misses; labels from the gallery would.
+
+**Blind spot.** All five indicators compare a frame with its neighbours or with the fit. A linked group
+that is consistent but sits off-centre as a block raises none of them.
+
+**"Images point elsewhere" names a disagreement, not a culprit.** A well-placed frame between two
+misplaced neighbours is flagged too (frames 4084–4088).
+
+**"Unstable" mixes two things.** Its re-solves drop pins as well as links, so it flags frames that
+depend on one pin as well as frames with fragile links. Over 1,000 frames carry it alone.
+On the denoised links it rises in 5060–6000 (291 → 700 frames) as the other flags there fall:
+that stretch is now one long chain held by few pins, so dropping pins moves it.
+
+**Rotation drift.** With a weak pull toward the schedule, small biases in the similarity fits added
+up into 10 slow "episodes" of 0.8–1.7° after frame 5200 that the ring long-axis check did not
+confirm. Detection now uses a 100× stronger pull, which leaves only frames 4163–4252; the size is
+measured with the weak pull. Real errors smaller than the strong pull can see are not ruled out.
+On the denoised trial's links (`KI-63`) even the strong pull finds 7 more "episodes" in frames
+7817–8752 (0.8–1.6°), and correcting them makes the ring long-axis scatter worse (e.g. 0.51° →
+0.92°), so they are false. Detection needs the axis check as a gate, or a stronger pull, before it
+is trusted on those links; meanwhile the rotation flag there (163 frames) is noise.
+
+**Closes when** the indicators are tuned against labels and moved into the pipeline, or dropped.
+
+## KI-63 — The ORB trial's plain preparation lets sky noise take every keypoint on colour-filter frames, and mistakes exact-zero sky pixels for padding
+
+**Category:** Defect **Status:** Open (turn 39 follow-up) — `ORB_TRIAL_PREP=denoise` under test
+**Found:** turn 39 follow-up **Where:** `src/orb_trial/frames.py` (`build_view`, `valid_mask`)
+
+**Symptom.** Frames 5250–5725 (Nov 17–18, wide-angle, alternating colour filters) have no usable ORB
+links, so the solve places them by the weak centre-of-brightness pull, which shifts between filters:
+the frames jiggle. Links return at frame 5726, where the camera switches to the clear filter and the
+film's sky turns from grey to black. The few links in the stretch mostly match fixed noise
+(source shift under 2 px in 82%), which pulls a frame toward "did not move".
+
+**Cause.** Two things. (1) On those frames the sky sits at −20 to −35 DN with about twice the noise of
+the clear frames, and ORB's 4,000 keypoints all land on sky noise (frame 5400: none on Saturn).
+(2) `valid_mask` treats any exact-zero pixel as padding. A clear-filter sky sits at 0 DN, so 4–8% of
+its pixels are exactly 0, and the 15 px erosion around each shuts out nearly the whole sky: only
+4–16% of a clear frame is eligible, almost all planet and rings. The colour frames' sky is never
+exactly 0, so 45–61% of the frame is eligible. The second explains where the keypoints go, but
+keeping them off the sky by itself recovered only 6 of 60 sample pairs: noise on the faint real
+structure matters too. The film's grey sky on those frames is a symptom of the same offset and
+noise, not a cause. Detecting at native resolution instead of the enlarged view did not help.
+
+**Fix under test.** `ORB_TRIAL_PREP=denoise`: padding is only zeros joined to the border, dropouts
+are only runs of 9+ px, and the image is clamped to the floor and blurred by 1 source px before the
+stretch. On 30 sample pairs per stretch, links within 10 px of the film: 5255–5715 2 → 30;
+4710–5060 4 → 7; unchanged on two narrow-angle stretches, 5730–6030 and 6100–8700. Whole-film
+results are in `data/cache/frame_checks/video/orb_plain_vs_denoise.txt`.
+
+**Closes when** the whole-film comparison is judged and the chosen preparation becomes the trial's
+default, or the trial moves into the pipeline with it.
+

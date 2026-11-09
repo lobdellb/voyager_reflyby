@@ -20,14 +20,14 @@ from orb_trial import trial_db as tdb
 from voyager_flyby import placement
 
 VIDEOS = {
-    "film_vs_orb_all_pins.mp4": ("film_final", "orb_all_pins"),
-    "register_vs_orb_no_pins.mp4": ("register_only", "orb_no_pins"),
+    f"film_vs_{config.TAG}_all_pins.mp4": ("film_final", config.PLACEMENT_ALL_PINS),
+    f"register_vs_{config.TAG}_no_pins.mp4": ("register_only", config.PLACEMENT_NO_PINS),
 }
 LABELS = {
     "film_final": "current film (register + pins)",
-    "orb_all_pins": "ORB solve + pins",
+    config.PLACEMENT_ALL_PINS: f"{config.DETECTOR} solve + pins",
     "register_only": "register, no pins",
-    "orb_no_pins": "ORB solve, no pins",
+    config.PLACEMENT_NO_PINS: f"{config.DETECTOR} solve, no pins",
 }
 
 
@@ -91,30 +91,39 @@ def score_pair(a: np.ndarray, b: np.ndarray) -> tuple[float, float, float]:
     return _corr(a[both], b[both]), _corr(edges(a)[both], edges(b)[both]), overlap
 
 
+def placements_for_film(frames: list[fr.Frame]) -> list[placement.Transform]:
+    return [placement.compose(f.base, f.register_delta, f.pin) for f in frames]
+
+
+def solved_placements(conn, frames: list[fr.Frame], variant: str) -> list[placement.Transform]:
+    """One solve variant as a Transform per frame. With pins, a pinned frame takes its pin whole."""
+    rows = conn.execute(
+        "SELECT idx, center_row, center_col FROM solutions WHERE variant = ?", (variant,)
+    )
+    centers = {r["idx"]: (r["center_row"], r["center_col"]) for r in rows}
+    chosen = []
+    for f in frames:
+        if variant == "all_pins" and f.pin is not None:
+            chosen.append(placement.compose(f.base, None, f.pin))
+        else:
+            row, col = centers[f.index]
+            chosen.append(f.base._replace(center_row=row, center_col=col))
+    return chosen
+
+
 def placements_for(conn, frames: list[fr.Frame]) -> dict[str, list[placement.Transform]]:
     """Every placement being compared, as a Transform per frame."""
     out: dict[str, list[placement.Transform]] = {
         "base": [f.base for f in frames],
         "register_only": [placement.compose(f.base, f.register_delta, None) for f in frames],
-        "film_final": [placement.compose(f.base, f.register_delta, f.pin) for f in frames],
+        "film_final": placements_for_film(frames),
     }
-    for name, variant in (("orb_no_pins", "no_pins"), ("orb_all_pins", "all_pins")):
-        rows = conn.execute(
-            "SELECT idx, center_row, center_col FROM solutions WHERE variant = ?", (variant,)
-        )
-        centers = {r["idx"]: (r["center_row"], r["center_col"]) for r in rows}
-        chosen = []
-        for f in frames:
-            if variant == "all_pins" and f.pin is not None:
-                chosen.append(placement.compose(f.base, None, f.pin))
-            else:
-                row, col = centers[f.index]
-                chosen.append(f.base._replace(center_row=row, center_col=col))
-        out[name] = chosen
+    out[config.PLACEMENT_NO_PINS] = solved_placements(conn, frames, "no_pins")
+    out[config.PLACEMENT_ALL_PINS] = solved_placements(conn, frames, "all_pins")
     return out
 
 
-def _ffmpeg(path, width: int, height: int) -> subprocess.Popen:
+def ffmpeg_writer(path, width: int, height: int) -> subprocess.Popen:
     binary = shutil.which("ffmpeg")
     if binary is None:
         import imageio_ffmpeg
@@ -150,7 +159,7 @@ def _ffmpeg(path, width: int, height: int) -> subprocess.Popen:
     )
 
 
-def _label(pane_u8: np.ndarray, lines: list[str]) -> None:
+def add_label(pane_u8: np.ndarray, lines: list[str]) -> None:
     for k, text in enumerate(lines):
         cv2.putText(
             pane_u8, text, (8, 20 + 18 * k), cv2.FONT_HERSHEY_SIMPLEX, 0.45, 255, 1, cv2.LINE_AA
@@ -190,7 +199,7 @@ def run(limit: int | None = None, force: bool = False) -> None:
         )
     }
     pane = config.RENDER_PANE_PX
-    writers = {name: _ffmpeg(config.VIDEO_DIR / name, pane * 2, pane) for name in VIDEOS}
+    writers = {name: ffmpeg_writer(config.VIDEO_DIR / name, pane * 2, pane) for name in VIDEOS}
     previous: dict[str, np.ndarray] = {}
     conn.execute("DELETE FROM frame_scores")
     t0 = time.perf_counter()
@@ -217,8 +226,8 @@ def run(limit: int | None = None, force: bool = False) -> None:
             flags = ("PIN " if f.pin is not None else "") + (
                 "REVIEW-QUEUE" if f.index in queue_top else ""
             )
-            _label(a, [LABELS[left], header])
-            _label(b, [LABELS[right], flags])
+            add_label(a, [LABELS[left], header])
+            add_label(b, [LABELS[right], flags])
             writers[video].stdin.write(np.hstack([a, b]).tobytes())
         if f.index % 500 == 0:
             conn.commit()

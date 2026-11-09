@@ -504,14 +504,63 @@ src/voyager_flyby/
 
 `src/analysis/` holds the Marimo diagnostic notebooks (one per stage).
 
-`src/orb_trial/` is an off-to-the-side trial of ORB keypoints plus a least-squares fit over all
-frames, and is **not a pipeline stage**: nothing in the film reads it, and the pipeline doesn't
+`src/orb_trial/` is an off-to-the-side trial of ORB or SIFT keypoints plus a least-squares fit over
+all frames, and is **not a pipeline stage**: nothing in the film reads it, and the pipeline doesn't
 depend on it. It opens the pipeline database read-only, reads the image pickles, and writes only to
-`data/cache/orb_trial/` (its own `orb_trial.sqlite`, `features/`, `blemishes/`, `video/`, `report/`,
-`inspect/`). Its `__init__.py` lists the files in reading order, one per step, with every knob
-in `config.py`. Finished work is skipped, and links are remeasured when the blemish map changes.
-`ORB_TRIAL_ROOT` redirects a small run elsewhere. Findings are in `turns/37/results.md`, and its
-limits are `KI-60`.
+`data/cache/orb_trial/` or, with `ORB_TRIAL_DETECTOR=SIFT`, `data/cache/sift_trial/` (each with its
+own `orb_trial.sqlite`, `features/`, `blemishes/`, `video/`, `report/`, `inspect/`). The detector is
+the only difference between the two runs. `compare_detectors` reads both and writes
+`data/cache/trial_comparison/`. The package's `__init__.py` lists the files in reading order, one per
+step, with every knob in `config.py`. Finished work is skipped, and links are remeasured when the
+blemish map changes. `ORB_TRIAL_ROOT` redirects a small run elsewhere. Findings are in
+`turns/37/results.md` and `turns/38/results.md`, and its limits are `KI-60` and `KI-61`.
+
+`ORB_TRIAL_PREP` picks how a frame is prepared before detection, and each choice has its own
+directory. `plain` (the default) detects on the stretched source as described below and counts any
+exact-zero pixel as padding. `denoise` (`data/cache/orb_denoise_trial/`) counts as padding only the
+zeros joined to the frame's border, and as dropouts only sub-floor runs at least 9 px long along a
+row. It then clamps the image to the pedestal floor and blurs it with a Gaussian of 1 source px
+before the same stretch. Keypoints may then go anywhere except within 15 source px of padding or a
+dropout. In both, the stretch is a square root between the 1st and 99.8th percentiles of the scene
+pixels, measured on that frame alone. The view is then resized by the frame's zoom, without
+rotation. The film's own brightness numbers are not used. Why `denoise` exists is `KI-63`.
+
+`src/frame_checks/` builds on the ORB trial's results, and is also **not a pipeline stage**. It
+writes only under `data/cache/frame_checks/` (`FRAME_CHECKS_ROOT` redirects a pilot), and reads the
+pipeline database read-only and the trial's database. It does four things:
+
+- **Minimum inliers 8 vs 5.** One side-by-side video of the ORB solve with pins at both settings,
+  with how far apart the two place each frame burned in, plus a CSV and a list of the stretches
+  that differ. Its renders use the film's brightness and include the dwell stills.
+- **Plain vs denoised preparation.** The same kind of video (`video/orb_plain_vs_denoise.*`): the
+  ORB solve with pins from the `plain` trial on the left and the `denoise` trial on the right, read
+  from their two databases, at the trial videos' gamma 0.5. Its `.txt` lists, by stretch, the
+  unpinned frames with no good link under each, and the stretches placed 10+ and 25+ px apart.
+  Any frame check can run on the denoised links by setting `ORB_TRIAL_PREP=denoise` with
+  `FRAME_CHECKS_ROOT=data/cache/frame_checks_denoise`.
+- **Dense matching.** Every frame against the frames 1–8, 10, 13 and 16 later. Each pair keeps its
+  raw matches (`matches/*.npz`), the trial's vote, and a similarity fit (rotation, scale and shift)
+  that does not assume the scheduled rotation (`pairs` table).
+- **Rotation.** A robust least-squares solve for each frame's error in scheduled rotation, from the
+  similarity fits, with a pull toward zero. Episodes are detected with a strong pull (0.1), which
+  suppresses slow drift from small biases in the fits; their size is measured with a weak one
+  (0.001). Errors are smoothed within each filter, since the roll differs between the filters of a
+  colour sequence, and applied only inside detected episodes.
+  Matches touching corrected frames are voted on again and the position solve is rerun. A rotation
+  set by hand on a pin is held out of the measurement and kept in the corrected placements.
+  `rotation/index.html` compares the result with the pins, checks it against the long axis of the
+  rings measured from pixels alone, and shows stacked images and a slowed video per episode.
+- **Miss indicators.** Five per frame, all judged on the ORB solve with pins: image support at the
+  solved position (matches from all neighbours pooled), consistency (link residuals, and loops
+  A→B→C against A→C), stability (rms movement over 100 solves with 30% of links and 20% of pins
+  dropped), the fit's error bar (the diagonal of `(AᵀWA)⁻¹`, scaled by the link noise), and the
+  rotation error. Planted errors test them: frames moved by known amounts, links given known
+  errors, and well-linked frames left with almost no links. `gallery/index.html` shows flagged
+  frames and random unflagged controls as overlays (previous frame red, the frame light blue, next
+  frame green, on one canvas as placed) with each frame alone for blinking, and stores labels in
+  the browser for export. `summary.md` holds the numbers.
+
+Findings are in `turns/39/results.md`, and its limits are `KI-62`.
 
 
 ## Stages
@@ -1945,7 +1994,8 @@ respectively.
 ## Diagnostic notebooks
 
 Each stage has a Marimo notebook under `src/analysis/notebook_<stage>.py`,
-launched via `inv notebook-<stage>`. So does the ORB trial (`inv notebook-orb-trial`), which shows
+launched via `inv notebook-<stage>`. So does the keypoint trial (`inv notebook-orb-trial`, or
+`inv notebook-sift-trial` for its SIFT results), which shows
 its report, coverage, pins and review queue, plus a picker that draws any one link.
 
 - **`notebook-ingest`** — image count by `target_name`, by `filter_name`, by
@@ -2490,13 +2540,27 @@ pair, `lint`, `test`, and the notebook launchers.
     two panes back up (turn 29 follow-up).
 - `inv notebook-ingest`, `inv notebook-qc`, `inv notebook-opus`,
   `inv notebook-horizons`, `inv notebook-normalize`, `inv notebook-cog`,
-  `inv notebook-spice`, `inv notebook-orb-trial`
-- The off-to-the-side ORB trial (`src/orb_trial/`; none of these touch the pipeline database):
+  `inv notebook-spice`, `inv notebook-orb-trial`, `inv notebook-sift-trial`
+- The off-to-the-side keypoint trial (`src/orb_trial/`; none of these touch the pipeline database):
   - `inv orb-trial` — every step, ending in `report/summary.md`, figures, contact sheets and two
     side-by-side videos.
   - `inv orb-trial-features`, `-blemishes`, `-links`, `-solve`, `-evaluate`, `-render`, `-report`
     — run up to that step. Each runs its predecessors, and finished work is skipped.
   - `inv orb-trial-inspect --first N --second M` — draws one link's matches and overlays.
+  - `inv sift-trial`, `inv sift-trial-inspect --first N --second M` — the same with SIFT.
+  - `inv orb-denoise-trial` — the whole ORB trial with `ORB_TRIAL_PREP=denoise`.
+  - `inv compare-detectors` — runs both if needed, then writes `comparison.md` and a side-by-side
+    ORB-vs-SIFT video to `data/cache/trial_comparison/`.
+- Frame checks on the ORB trial (`src/frame_checks/`; writes `data/cache/frame_checks/` only):
+  - `inv inlier-video` — the ORB solve with pins at minimum inliers 8 and 5, side by side.
+  - `inv prep-video` — the plain and denoised ORB solves with pins, side by side.
+  - `inv miss-gallery-denoise` — dense matching, rotation, indicators, planted errors, gallery and
+    summary on the denoised trial, in `data/cache/frame_checks_denoise/`.
+  - `inv frame-checks-matches` — dense matching; finished chunks are skipped.
+  - `inv rotation-check` — rotation errors, corrected episodes, and `rotation/index.html`.
+  - `inv miss-indicators [--min-inliers N]` — the five indicators and the planted-error tests.
+  - `inv miss-gallery [--min-inliers N]` — `gallery/index.html` and `summary.md`.
+  - `inv frame-checks` — all of the above in order.
 
 
 ## Deliberately not implemented

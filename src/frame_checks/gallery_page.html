@@ -1,0 +1,82 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Frame Miss Review</title>
+<style>
+:root { --bg:#111; --fg:#eee; --dim:#999; --panel:#1c1c1c; --line:#333; --good:#2e7d4f; --bad:#a33; --maybe:#886a1b; }
+body { margin:0; background:var(--bg); color:var(--fg); font:14px system-ui, sans-serif; }
+#top { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:8px 16px; background:var(--panel); border-bottom:1px solid var(--line); }
+select, button, input { background:#2a2a2a; color:var(--fg); border:1px solid #444; border-radius:4px; padding:5px 9px; font:inherit; }
+button:hover { background:#3a3a3a; } button.on { outline:2px solid #fff; }
+#main { display:flex; flex-wrap:wrap; gap:16px; padding:16px; align-items:flex-start; }
+#view { position:relative; flex:1 1 560px; max-width:900px; }
+#view img { width:100%; display:block; background:#000; }
+#state { position:absolute; left:8px; top:8px; background:#000b; padding:3px 7px; border-radius:4px; }
+#side { flex:1 1 300px; max-width:440px; }
+table { border-collapse:collapse; width:100%; } td { padding:3px 8px 3px 0; border-bottom:1px solid var(--line); vertical-align:top; }
+td:first-child { color:var(--dim); white-space:nowrap; }
+.key { color:var(--dim); margin-top:12px; line-height:1.7; }
+kbd { background:#333; border-radius:3px; padding:1px 5px; }
+#labels { margin:12px 0; display:flex; gap:6px; flex-wrap:wrap; }
+#g.on { background:var(--good); } #b.on { background:var(--bad); } #u.on { background:var(--maybe); }
+input#note { width:100%; box-sizing:border-box; }
+</style></head><body>
+<div id="top">
+  <select id="list"></select>
+  <button id="prev">&larr;</button><span id="pos"></span><button id="nextb">&rarr;</button>
+  <button id="scores">Hide scores</button><button id="exp">Save labels</button><span id="count"></span>
+</div>
+<div id="main">
+  <div id="view"><img id="img" alt="frame"><div id="state"></div></div>
+  <div id="side">
+    <div id="labels"><button id="g">Good (g)</button><button id="b">Misplaced (b)</button><button id="u">Unsure (u)</button></div>
+    <input id="note" placeholder="Note (optional)">
+    <table id="info" style="margin-top:12px"></table>
+    <div class="key"><kbd>&larr;</kbd> <kbd>&rarr;</kbd> move &nbsp; <kbd>space</kbd> blink the three frames<br>
+    <kbd>1</kbd> overlay &nbsp; <kbd>2</kbd> previous &nbsp; <kbd>3</kbd> this &nbsp; <kbd>4</kbd> next &nbsp; <kbd>h</kbd> hide scores<br>
+    Overlay: <span style="color:#f55">previous</span>, <span style="color:#8cf">this frame</span>, <span style="color:#5f5">next</span>. Where all three line up, detail looks white or pale yellow. Coloured fringes are misalignment, or a change between filters.</div>
+  </div>
+</div>
+<script>
+const DATA = __DATA__;
+const KEY = "frame-miss-labels";
+let labels = {};
+try { labels = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(labels)); } catch (e) {} };
+const $ = id => document.getElementById(id);
+let listName = Object.keys(DATA.lists)[0], at = 0, mode = "overlay", timer = null, showScores = true;
+const NAMES = ["previous", "this", "next"];
+for (const n of Object.keys(DATA.lists)) { const o = document.createElement("option"); o.value = n; o.textContent = `${n} (${DATA.lists[n].length})`; $("list").append(o); }
+const cur = () => DATA.lists[listName][at];
+function src(m) { return `images/${String(cur()).padStart(5, "0")}_${m}.jpg`; }
+function draw() {
+  const f = cur();
+  $("img").src = src(mode);
+  $("state").textContent = mode === "overlay" ? `frame ${f}: overlay` : `frame ${f}: ${mode}`;
+  $("pos").textContent = `${at + 1} / ${DATA.lists[listName].length}`;
+  const info = DATA.info[f], L = labels[f] || {};
+  $("info").innerHTML = showScores ? Object.entries(info).map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("") : `<tr><td>frame</td><td>${f}</td></tr>`;
+  for (const [id, v] of [["g", "good"], ["b", "misplaced"], ["u", "unsure"]]) $(id).classList.toggle("on", L.label === v);
+  $("note").value = L.note || "";
+  $("count").textContent = `${Object.keys(labels).length} labelled`;
+  $("scores").textContent = showScores ? "Hide scores" : "Show scores";
+}
+function setLabel(v) { const f = cur(); labels[f] = { ...(labels[f] || {}), label: v }; save(); draw(); }
+function stop() { if (timer) { clearInterval(timer); timer = null; } }
+function go(d) { stop(); const n = DATA.lists[listName].length; at = (at + d + n) % n; mode = "overlay"; draw(); }
+function blink() { if (timer) { stop(); mode = "overlay"; draw(); return; } let k = 0; timer = setInterval(() => { mode = NAMES[k++ % 3]; draw(); }, 350); }
+$("list").onchange = e => { stop(); listName = e.target.value; at = 0; mode = "overlay"; draw(); };
+$("prev").onclick = () => go(-1); $("nextb").onclick = () => go(1);
+$("g").onclick = () => setLabel("good"); $("b").onclick = () => setLabel("misplaced"); $("u").onclick = () => setLabel("unsure");
+$("scores").onclick = () => { showScores = !showScores; draw(); };
+$("note").oninput = e => { const f = cur(); labels[f] = { ...(labels[f] || {}), note: e.target.value }; save(); };
+$("exp").onclick = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(labels, null, 1)], { type: "application/json" })); a.download = "frame_miss_labels.json"; a.click(); };
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT") return;
+  if (e.key === "ArrowLeft") go(-1); else if (e.key === "ArrowRight") go(1);
+  else if (e.key === " ") { e.preventDefault(); blink(); }
+  else if (e.key === "g" || e.key === "b" || e.key === "u") setLabel({ g: "good", b: "misplaced", u: "unsure" }[e.key]);
+  else if (e.key === "h") { showScores = !showScores; draw(); }
+  else if ("1234".includes(e.key)) { stop(); mode = ["overlay", "previous", "this", "next"][+e.key - 1]; draw(); }
+});
+draw();
+</script></body></html>

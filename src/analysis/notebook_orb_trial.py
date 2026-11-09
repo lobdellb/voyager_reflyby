@@ -20,7 +20,11 @@ def _():
     conn = sqlite3.connect(f"file:{config.DB_PATH}?mode=ro", uri=True, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     summary_path = config.REPORT_DIR / "summary.md"
-    mo.md(summary_path.read_text() if summary_path.exists() else "No report yet: `inv orb-trial`.")
+    mo.md(
+        summary_path.read_text()
+        if summary_path.exists()
+        else f"No report yet: `inv {config.TAG}-trial`."
+    )
     return conn, cv2, fr, inspect, mo, pd, px
 
 
@@ -72,7 +76,7 @@ def _(links, px):
 @app.cell
 def _(mo):
     mo.md("""
-    ## Pins: register against ORB with the pin held out
+    ## Pins: register against the solve with the pin held out
     """)
     return
 
