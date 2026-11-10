@@ -98,7 +98,9 @@ def app_and_db(tmp_path, images_dir):
     def conn_factory() -> sqlite3.Connection:
         return db.connect(db_path)
 
-    app = create_app(conn_factory, images_dir=images_dir)
+    app = create_app(
+        conn_factory, images_dir=images_dir, marked_bad_json=tmp_path / "marked_bad.json"
+    )
     app.config["TESTING"] = True
     return app, db_path
 
@@ -362,3 +364,31 @@ def test_save_endpoint_persists_and_stamps_jump_metrics(client):
 def test_save_endpoint_404_for_a_frame_outside_the_film(client):
     resp = client.post("/api/frame/NOPE/save", json={"canvas_drow": 1.0, "canvas_dcol": 1.0})
     assert resp.status_code == 404
+
+
+def test_mark_bad_toggles_a_mark_in_the_file_and_shows_in_group_and_frame(app_and_db, client):
+    app, db_path = app_and_db
+    marks_path = db_path.parent / "marked_bad.json"
+    assert not client.get("/api/frame/F2").get_json()["marked_bad"]
+
+    resp = client.post("/api/frame/F2/bad", json={"bad": True})
+    assert resp.status_code == 200 and resp.get_json()["marked_bad"] is True
+    marks = annotate.load_marked_bad(marks_path)
+    assert list(marks) == ["F2"]
+    assert marks["F2"]["frame"] == 2 and marks["F2"]["review_kind"] == "few_links"
+    assert "marked_at" in marks["F2"]
+    assert client.get("/api/frame/F2").get_json()["marked_bad"] is True
+    flags = {
+        f["product_id"]: f["marked_bad"] for f in client.get("/api/group").get_json()["frames"]
+    }
+    assert flags == {"F1": False, "F2": True}
+
+    client.post("/api/frame/F2/bad", json={"bad": False})
+    assert annotate.load_marked_bad(marks_path) == {}
+    assert not client.get("/api/frame/F2").get_json()["marked_bad"]
+
+
+def test_mark_bad_404_for_a_frame_outside_the_film(app_and_db, client):
+    _, db_path = app_and_db
+    assert client.post("/api/frame/NOPE/bad", json={"bad": True}).status_code == 404
+    assert not (db_path.parent / "marked_bad.json").exists()

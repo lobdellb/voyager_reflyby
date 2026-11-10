@@ -119,7 +119,10 @@ function updateReadouts() {
       ? `  frame#${m.frame_number}  links=${m.good_links ?? "n/a"}` +
         (m.review_kind ? `  [${m.review_kind}] ${m.review_note || ""}` : "")
       : "") +
-    (row.has_override ? "  ✓saved" : "");
+    (row.has_override ? "  ✓saved" : "") +
+    (row.marked_bad ? "  ✗MARKED BAD" : "");
+  el("mark-bad").textContent = row.marked_bad ? "unmark bad" : "mark bad & next";
+  el("mark-bad").classList.toggle("marked", Boolean(row.marked_bad));
   const e = state.editState;
   el("state-readout").textContent =
     `drow=${e.canvas_drow.toFixed(1)}  dcol=${e.canvas_dcol.toFixed(1)}  ` +
@@ -173,7 +176,9 @@ async function refreshLive() {
 async function loadGroup() {
   state.kind = el("kind").value;
   const { frames } = await fetchJSON(`/api/group?kind=${encodeURIComponent(state.kind)}`);
-  state.group = el("hide-annotated").checked ? frames.filter((f) => !f.has_override) : frames;
+  state.group = el("hide-annotated").checked
+    ? frames.filter((f) => !f.has_override && !f.marked_bad)
+    : frames;
   state.groupIndex = 0;
   if (!frames.length) {
     setStatus("no frames of this kind", true);
@@ -269,6 +274,7 @@ document.addEventListener("keydown", (ev) => {
     else if (key === "ArrowRight") adjust("canvas_dcol", -stepPx, false);
     else if (key === "ArrowUp") adjust("canvas_drow", stepPx, false);
     else if (key === "ArrowDown") adjust("canvas_drow", -stepPx, false);
+    else if (key === "b" || key === "B") toggleBad();
     else if (key === "r" || key === "R") {
       state.editState = { ...state.meta.edit_state };
       state.autoRefined = false;
@@ -326,6 +332,21 @@ function attachDrag(canvas) {
 attachDrag(overlayCanvas);
 attachDrag(ellipseCanvas);
 
+// Each image is the largest square that fits its half of the space between the
+// header and the footer. Dragging reads the on-screen size, so it follows.
+function fitCanvases() {
+  for (const canvas of [overlayCanvas, ellipseCanvas]) {
+    const section = canvas.parentElement;
+    const heading = section.querySelector("h2");
+    const side = Math.min(section.clientWidth, section.clientHeight - heading.offsetHeight);
+    const px = `${Math.max(Math.floor(side), 100)}px`;
+    canvas.style.width = px;
+    canvas.style.height = px;
+  }
+}
+new ResizeObserver(fitCanvases).observe(document.querySelector("main"));
+fitCanvases();
+
 el("auto-register").addEventListener("click", async () => {
   if (!state.group.length) return;
   const pid = state.group[state.groupIndex].product_id;
@@ -360,32 +381,61 @@ el("save").addEventListener("click", async () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...state.editState, auto_refined: state.autoRefined }),
     });
-    let reachedEnd = false;
-    if (el("hide-annotated").checked) {
-      // The saved frame no longer belongs in this filtered list -- drop it
-      // rather than advancing past it, so the next frame slides into the
-      // same index instead of being skipped.
-      state.group.splice(state.groupIndex, 1);
-      if (state.groupIndex >= state.group.length) {
-        state.groupIndex = Math.max(state.group.length - 1, 0);
-        reachedEnd = true;
-      }
-    } else {
-      state.group[state.groupIndex].has_override = true;
-      if (state.groupIndex < state.group.length - 1) state.groupIndex += 1;
-      else reachedEnd = true;
-    }
-    if (state.group.length && !reachedEnd) {
-      await loadFrame();
-    } else {
-      if (!state.group.length) state.meta = null;
-      updateReadouts();
-      setStatus("saved (end of group)", false);
-    }
+    await advanceAfter("has_override", "saved");
   } catch (err) {
     setStatus(String(err), true);
   }
 });
+
+// After a save or a mark: flag the row and move on. With "hide annotated" the
+// frame no longer belongs in the list -- drop it rather than advancing past it,
+// so the next frame slides into the same index instead of being skipped.
+async function advanceAfter(flag, what) {
+  let reachedEnd = false;
+  if (el("hide-annotated").checked) {
+    state.group.splice(state.groupIndex, 1);
+    if (state.groupIndex >= state.group.length) {
+      state.groupIndex = Math.max(state.group.length - 1, 0);
+      reachedEnd = true;
+    }
+  } else {
+    state.group[state.groupIndex][flag] = true;
+    if (state.groupIndex < state.group.length - 1) state.groupIndex += 1;
+    else reachedEnd = true;
+  }
+  if (state.group.length && !reachedEnd) {
+    await loadFrame();
+  } else {
+    if (!state.group.length) state.meta = null;
+    updateReadouts();
+    setStatus(`${what} (end of group)`, false);
+  }
+}
+
+// Mark the frame bad and move on; on a frame already marked, clear the mark and stay.
+async function toggleBad() {
+  if (!state.group.length) return;
+  const row = state.group[state.groupIndex];
+  const bad = !row.marked_bad;
+  try {
+    await fetchJSON(`/api/frame/${row.product_id}/bad`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ bad }),
+    });
+    if (bad) {
+      await advanceAfter("marked_bad", "marked bad");
+    } else {
+      row.marked_bad = false;
+      updateReadouts();
+      setStatus(`${row.product_id} unmarked`, false);
+    }
+  } catch (err) {
+    setStatus(String(err), true);
+  }
+}
+
+el("mark-bad").addEventListener("click", () => toggleBad());
 
 el("prev").addEventListener("click", () => {
   if (state.groupIndex > 0) {
@@ -402,6 +452,7 @@ el("next").addEventListener("click", () => {
 });
 
 el("reload-group").addEventListener("click", () => loadGroup());
+el("kind").addEventListener("change", () => loadGroup());
 el("hide-annotated").addEventListener("change", () => loadGroup());
 
 loadGroup();

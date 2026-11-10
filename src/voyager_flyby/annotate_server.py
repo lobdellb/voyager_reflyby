@@ -36,6 +36,7 @@ import functools
 import io
 import pickle
 import sqlite3
+import threading
 from collections.abc import Callable
 from pathlib import Path
 
@@ -127,12 +128,16 @@ def _edit_state(override: sqlite3.Row | None, ctx: dict) -> dict:
 
 
 def create_app(
-    conn_factory: Callable[[], sqlite3.Connection], images_dir: Path | None = None
+    conn_factory: Callable[[], sqlite3.Connection],
+    images_dir: Path | None = None,
+    marked_bad_json: Path | None = None,
 ) -> Flask:
     """`conn_factory` is called fresh for every request, not held open across
     requests -- a multi-hour annotation session must never pin a connection
     that something else (a pipeline run) also wants."""
     images_dir = images_dir if images_dir is not None else config.IMAGES_DIR
+    marked_bad_json = marked_bad_json if marked_bad_json is not None else config.MARKED_BAD_JSON
+    marks_lock = threading.Lock()
     app = Flask(__name__, static_folder=str(STATIC_DIR), static_url_path="")
 
     @app.get("/")
@@ -147,6 +152,9 @@ def create_app(
                 frames = annotate.review_group(conn, request.args.get("kind", "all"))
             except ValueError as e:
                 return jsonify({"error": str(e)}), 400
+            marks = annotate.load_marked_bad(marked_bad_json)
+            for f in frames:
+                f["marked_bad"] = f["product_id"] in marks
             return jsonify({"frames": frames})
         finally:
             conn.close()
@@ -170,6 +178,7 @@ def create_app(
                     "good_links": rv["good_links"] if rv else None,
                     "review_kind": rv["review_kind"] if rv else None,
                     "review_note": rv["review_note"] if rv else None,
+                    "marked_bad": product_id in annotate.load_marked_bad(marked_bad_json),
                     "ellipse": annotate.ellipse_canvas_points(ctx["current"]),
                     "edit_state": _edit_state(override, ctx),
                     "canvas_size": config.EXPORT_CANVAS_SIZE,
@@ -255,6 +264,30 @@ def create_app(
             return jsonify({"error": str(e)}), 400
         finally:
             conn.close()
+
+    @app.post("/api/frame/<product_id>/bad")
+    def bad_route(product_id):
+        """Mark the frame bad (`{"bad": true}`) or clear the mark (`false`), in
+        `marked_bad_json`. A frame can be both pinned and marked."""
+        conn = conn_factory()
+        try:
+            ctx = annotate.frame_context(conn, product_id)
+            if ctx is None:
+                return jsonify({"error": f"{product_id}: not in the export frame list"}), 404
+            rv = annotate.review_row(conn, product_id)
+        finally:
+            conn.close()
+        bad = bool(request.get_json(force=True).get("bad", True))
+        info = {
+            "frame": ctx["frame_number"],
+            "image_time": str(ctx["current"]["image_time"]),
+            "instrument": ctx["current"]["instrument_name"],
+            "filter": ctx["current"]["filter_name"],
+            "review_kind": rv["review_kind"] if rv else None,
+        }
+        with marks_lock:
+            annotate.set_marked_bad(marked_bad_json, product_id, bad, info)
+        return jsonify({"product_id": product_id, "marked_bad": bad})
 
     @app.post("/api/frame/<product_id>/save")
     def save_route(product_id):

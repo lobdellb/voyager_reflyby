@@ -24,6 +24,9 @@ SOURCE_FILES_DIR = REPO_ROOT / "source_files"
 # reasonless `saturn_bad_images.json` in turn 11 (KI-17), and the dwell section
 # replaced `passthrough_images.json` (KI-13). Neither file exists any more.
 IMAGE_QUALITY_LABELS_JSON = REPO_ROOT / "data/inputs/image_quality_labels.json"
+# Frames marked bad in the annotation tool (turn 40), one entry per frame with when it
+# was marked. Written by the tool only; nothing removes the frames yet (`KI-67`).
+MARKED_BAD_JSON = REPO_ROOT / "data/inputs/marked_bad.json"
 # Which dwell-flagged frames actually appear in the video, and for how long.
 DWELL_SEQUENCE_JSON = REPO_ROOT / "data/inputs/dwell_sequence.json"
 # How long a dwell still is held, unless its entry overrides it. There is no

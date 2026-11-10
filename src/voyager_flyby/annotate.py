@@ -320,14 +320,33 @@ def review_group(conn: sqlite3.Connection, kind: str = "all") -> list[dict]:
 
     Empty when `orb_solve` has not run. Its review is only as current as its
     last run: after saving pins, `inv orb-solve` re-runs it.
+
+    `has_override` is whether the frame was pinned *since* `orb_solve` last ran:
+    a pin the solve already took into account does not count, since the frame is
+    still listed despite it (every `pin_conflict` frame has one). Without a
+    record of the solve's run, any pin counts.
     """
     if kind != "all" and kind not in REVIEW_KINDS:
         raise ValueError(f"unknown review kind {kind!r}; kinds are: all, {', '.join(REVIEW_KINDS)}")
     if not _has_table(conn, "orb_solve"):
         return []
     # read-only: `inv orb-review` calls this on a `mode=ro` connection
+    solved_at = (
+        conn.execute(
+            "SELECT completed_at FROM pipeline_state WHERE stage = 'orb_solve' AND product_id = ''"
+        ).fetchone()
+        if _has_table(conn, "pipeline_state")
+        else None
+    )
+    since = dt.datetime.fromisoformat(str(solved_at[0])) if solved_at else None
     pinned = (
-        {r[0] for r in conn.execute("SELECT product_id FROM register_override")}
+        {
+            pid
+            for pid, updated_at in conn.execute(
+                "SELECT product_id, updated_at FROM register_override"
+            )
+            if since is None or dt.datetime.fromisoformat(str(updated_at)) > since
+        }
         if _has_table(conn, "register_override")
         else set()
     )
@@ -856,3 +875,51 @@ def import_overrides(conn: sqlite3.Connection, path: Path) -> int:
         conn.rollback()
         raise
     return len(rows)
+
+
+# --------------------------------------------------------------------------
+# frames marked bad in the tool (turn 40): a checked-in JSON file, not a table, so
+# a database reset cannot lose them. Nothing removes the frames yet (`KI-67`).
+
+MARKED_BAD_FORMAT = 1
+
+
+def load_marked_bad(path: Path) -> dict[str, dict]:
+    """The marks, keyed by product_id; empty if the file does not exist yet."""
+    import json
+
+    path = Path(path)
+    if not path.exists():
+        return {}
+    doc = json.loads(path.read_text())
+    if doc.get("format") != MARKED_BAD_FORMAT or not isinstance(doc.get("marks"), dict):
+        raise ValueError(f"{path}: expected format {MARKED_BAD_FORMAT} with a 'marks' object")
+    return doc["marks"]
+
+
+def set_marked_bad(path: Path, product_id: str, bad: bool, info: dict | None = None) -> None:
+    """Add (with `info` and the time) or remove one mark. The file is rewritten
+    whole and swapped in by rename, so a crash leaves the old file or the new."""
+    import json
+    import os
+
+    path = Path(path)
+    marks = load_marked_bad(path)
+    if bad:
+        marks[product_id] = {
+            **(info or {}),
+            "marked_at": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
+        }
+    else:
+        marks.pop(product_id, None)
+    doc = {
+        "format": MARKED_BAD_FORMAT,
+        "description": (
+            "Frames marked bad in the annotation tool (inv annotate-jumps). Not yet "
+            "removed from the film (KI-67)."
+        ),
+        "marks": dict(sorted(marks.items())),
+    }
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(doc, indent=1) + "\n")
+    os.replace(tmp, path)

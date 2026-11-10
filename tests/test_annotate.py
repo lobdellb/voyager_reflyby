@@ -6,7 +6,7 @@ import pickle
 import numpy as np
 import pytest
 
-from voyager_flyby import annotate, config, export, placement
+from voyager_flyby import annotate, config, db, export, placement
 from voyager_flyby.stages.cog import SCHEMA as COG_SCHEMA
 from voyager_flyby.stages.ingest import SCHEMA as METADATA_SCHEMA
 from voyager_flyby.stages.ingest import pickle_path
@@ -404,6 +404,22 @@ def test_review_group_marks_has_override(conn, images_dir):
     conn.commit()
     _save_delta(conn, "F1", 1.0, 0.0)
     assert annotate.review_group(conn)[0]["has_override"] is True
+
+
+def test_review_group_counts_only_pins_saved_since_orb_solve_ran(conn, images_dir):
+    """A pin the solve already saw does not make its frame done: every pin_conflict
+    frame has one. A pin saved after the solve does."""
+    _schema(conn)
+    _frame(conn, images_dir, "F0", 0, status="seeded")
+    _frame(conn, images_dir, "F1", 1, review_kind="pin_conflict")
+    _frame(conn, images_dir, "F2", 2, review_kind="few_links")
+    conn.commit()
+    _save_delta(conn, "F1", 1.0, 0.0)
+    db.mark_done(conn, "orb_solve")
+    conn.commit()
+    _save_delta(conn, "F2", 1.0, 0.0)
+    flags = {g["product_id"]: g["has_override"] for g in annotate.review_group(conn)}
+    assert flags == {"F1": False, "F2": True}
 
 
 def test_review_group_is_empty_before_orb_solve_has_run(conn):
@@ -973,3 +989,22 @@ def test_import_rejects_an_unknown_format(conn, tmp_path):
     path.write_text(json.dumps({"format": 99, "overrides": []}))
     with pytest.raises(ValueError, match="unknown format"):
         annotate.import_overrides(conn, path)
+
+
+def test_marked_bad_file_round_trips_and_refuses_another_format(tmp_path):
+    import json
+
+    path = tmp_path / "marked_bad.json"
+    assert annotate.load_marked_bad(path) == {}
+    annotate.set_marked_bad(path, "B", True, {"frame": 2})
+    annotate.set_marked_bad(path, "A", True, {"frame": 1})
+    marks = annotate.load_marked_bad(path)
+    assert list(marks) == ["A", "B"]  # kept sorted
+    assert marks["B"]["frame"] == 2 and marks["B"]["marked_at"].startswith("20")
+    annotate.set_marked_bad(path, "A", False)
+    annotate.set_marked_bad(path, "nothing", False)  # clearing an absent mark is fine
+    assert list(annotate.load_marked_bad(path)) == ["B"]
+    assert not path.with_suffix(".tmp").exists()
+    path.write_text(json.dumps({"format": 99, "marks": {}}))
+    with pytest.raises(ValueError):
+        annotate.load_marked_bad(path)

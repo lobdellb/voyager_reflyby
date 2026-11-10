@@ -487,7 +487,9 @@ def annotate_jumps(c, port=None, allow_stale=False):
     solve's pinning review (turn 40). Saves land in `register_override` (not
     derived, so `inv reset-derived` never touches it; its checked-in backup is
     `inv export-overrides`, KI-44). After saving, `inv orb-solve` re-solves and
-    refreshes the review; the tool does not re-solve by itself.
+    refreshes the review; the tool does not re-solve by itself. "mark bad & next"
+    (key b) records a frame in data/inputs/marked_bad.json; nothing removes
+    those frames yet (KI-67).
 
     "Current" goes through the pipeline gate: while an expensive ORB stage is
     pending, this exits until it has run with --yes. --allow-stale skips that

@@ -2355,13 +2355,18 @@ serves the tool over whatever `orb_solve` holds, with a warning. The loop is: pi
 a frame, `inv orb-solve`, export the stretch, look; the tool does not re-solve by
 itself, and one pin moves every frame linked to it, so pin one frame of a bad
 stretch and re-solve before pinning its neighbours. It writes nothing else to the database
-until a frame is explicitly saved. It has no `--db` (`KI-53`).
+until a frame is explicitly saved. It has no `--db` (`KI-53`). The page's text is 26 px, and
+the two panels are the largest squares that fit side by side between the top bar and the
+controls; they follow the window's size.
 
 **Selection.** The page's top bar picks a review kind — all, no links, few
-links, loose groups, pins that fight their links — and `annotate.review_group`
+links, loose groups, pins that fight their links; choosing one loads it, and "reload"
+re-reads it (after `inv orb-solve`) — and `annotate.review_group`
 lists the film frames `orb_solve` gave that kind, in film order, each with its
 good links and note (`GET /api/group?kind=`; an unknown kind is a 400). "hide
-annotated" drops frames that already have a pin. Navigation (prev/next) moves
+annotated" drops frames marked bad, and frames pinned since `orb_solve` last ran (a pin's
+`updated_at` after the stage's `completed_at`). A pin the solve already took into account does
+not count: the frame is still listed despite it, and every `pin_conflict` frame has one. Navigation (prev/next) moves
 within that group only. The frame readout shows the frame number, good links and
 the review note; the list is as current as the last `inv orb-solve`.
 
@@ -2413,6 +2418,14 @@ radius-bounded search using the same primitives (`correlation_surface`,
 `agreement`, `_subpixel`) as `select_shift`, but with no multi-candidate
 shortlist, since a window this small has one basin and the human has
 already placed it roughly right. Rotation/scale are not auto-refined.
+
+**Mark bad.** "mark bad & next" (key `b`) records the frame in
+`data/inputs/marked_bad.json` (`MARKED_BAD_JSON`; `POST /api/frame/<id>/bad` with
+`{"bad": true|false}`) and moves on; on a frame already marked it clears the mark instead. A
+mark holds the frame number, image time, camera, filter, review kind and when it was made. The
+file is checked in, rewritten whole and swapped in by rename, and is not a table, so a database
+reset cannot lose it. Nothing removes marked frames from the film yet (`KI-67`). A frame can be
+both pinned and marked.
 
 **`register_override` stores a pin** (*Geometry model*):
 
@@ -2725,8 +2738,8 @@ pair, `lint`, `test`, and the notebook launchers.
   `fail_correlator`/`fail_anchor`/`fail_both`/`good`. Blocked likewise.
 - `inv annotate-jumps [--port N] [--allow-stale]` — serve the browser-based
   pin annotation tool at `http://127.0.0.1:5057/`, over the ORB solve's pinning
-  review. `--allow-stale` skips bringing `orb_solve` up to date. No `--db`
-  (`KI-53`).
+  review, with a "mark bad" button that writes `data/inputs/marked_bad.json`.
+  `--allow-stale` skips bringing `orb_solve` up to date. No `--db` (`KI-53`).
 - `inv export-overrides [--path P] [--db PATH]` / `inv import-overrides [--path P]
   [--db PATH]` — dump `register_override` to / restore it from
   `data/inputs/register_overrides.json` (format 2; import also accepts format 1)

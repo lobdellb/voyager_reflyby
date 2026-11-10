@@ -85,6 +85,7 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-64 | A pin's rotation counts as set only beyond 0.01°: a hand rotation that cancels the correction to within that, or a pin rotation under it, is treated as not set | Compromise | Open (turn 40) |
 | KI-65 | The six ORB stages have no diagnostic notebooks, re-hash their inputs on every status check, and keep `register` running though the film no longer reads it | Compromise | Open (turn 40) |
 | KI-66 | 48 of the 109 pins break the new film against their own ORB links; they were placed against `register`'s neighbours | Limitation | Open (turn 40) |
+| KI-67 | Frames marked bad in the annotation tool are recorded but not removed from the film | Compromise | Open (turn 40) |
 
 ---
 
@@ -3156,4 +3157,18 @@ its frame, which is large for a good pin that corrects a drifting run.
 
 **Closes when** each flagged pin has been re-checked in the annotation tool against the new film,
 and re-saved or deleted.
+
+## KI-67 — Frames marked bad in the tool are not removed yet
+
+**Category:** Compromise **Status:** Open (turn 40)
+**Found:** turn 40 build **Where:** `data/inputs/marked_bad.json`, `annotate.set_marked_bad`
+
+The annotation tool's "mark bad" button records frames in `data/inputs/marked_bad.json`, and
+nothing reads that file except the tool. Removal was deferred until the marking pass is done.
+The way frames leave the film today is a `verdict: "bad"` entry in
+`image_quality_labels.json`, which `qc` reads after `inv mark-dirty qc`. Removing a frame also
+changes the film's frame pairs, so `orb_matches` must match the new pairs across each gap, and
+every whole-film stage after it re-runs.
+
+**Closes when** marked frames are removed from the film by the pipeline.
 
