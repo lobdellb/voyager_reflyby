@@ -11,8 +11,10 @@ from voyager_flyby.stages.cog import SCHEMA as COG_SCHEMA
 from voyager_flyby.stages.ingest import SCHEMA as METADATA_SCHEMA
 from voyager_flyby.stages.ingest import pickle_path
 from voyager_flyby.stages.normalize import SCHEMA as NORM_SCHEMA
+from voyager_flyby.stages.orb_solve import SCHEMA as ORB_SOLVE_SCHEMA
 from voyager_flyby.stages.register import SCHEMA as REGISTER_SCHEMA
 from voyager_flyby.stages.register_jump import SCHEMA as REGISTER_JUMP_SCHEMA
+from voyager_flyby.stages.rotation_fix import SCHEMA as ROTATION_FIX_SCHEMA
 from voyager_flyby.stages.saturn_centered_scaled import SCHEMA as SCALED_SCHEMA
 from voyager_flyby.stages.spice import SCHEMA_GEOMETRY
 
@@ -180,6 +182,9 @@ _STAMPS = {
     "authored_base_center_col": 480.0,
     "authored_register_drow": 7.5,
     "authored_register_dcol": None,
+    "authored_rotation_fix_deg": -2.0,
+    "authored_position_drow": 3.0,
+    "authored_position_dcol": None,
 }
 
 
@@ -208,7 +213,7 @@ def test_save_and_get_override_round_trip(conn):
     assert row["scale_factor"] == pytest.approx(1.02)
     assert row["auto_refined"] == 1
     assert row["attribution_at_flag"] == "anchor"
-    assert {k: row[k] for k in annotate.STAMP_COLUMNS} == _STAMPS
+    assert {k: row[k] for k in annotate.ALL_STAMP_COLUMNS} == _STAMPS
     assert row["updated_at"] is not None
 
 
@@ -252,7 +257,7 @@ def test_every_reader_refuses_the_legacy_delta_table(conn, images_dir):
 
 
 # --------------------------------------------------------------------------
-# a full fixture: ranked_group / frame_context / auto_register
+# a full fixture: review_group / frame_context / auto_register
 # --------------------------------------------------------------------------
 
 
@@ -275,6 +280,9 @@ def _frame(
     attribution="both",
     image_value=50.0,
     bright_at=None,
+    rotation_fix=0.0,
+    good_links=10,
+    review_kind=None,
 ):
     conn.execute(
         "INSERT INTO image_metadata (product_id, image_time, instrument_name, filter_name, "
@@ -303,6 +311,26 @@ def _frame(
         "VALUES (?, ?, ?, 10.0, 10.0, ?)",
         (pid, e, delta_e, attribution),
     )
+    # the film's layers since turn 40: a rotation fix and an ORB position (zero here)
+    conn.execute(
+        "INSERT INTO rotation_fix (product_id, frame_index, applied_delta_deg) VALUES (?, ?, ?)",
+        (pid, hour, rotation_fix),
+    )
+    conn.execute(
+        "INSERT INTO orb_solve (product_id, frame_index, y_row, y_col, canvas_drow, canvas_dcol, "
+        "drow, dcol, rotation_deg, pinned, n_links, good_links, component, component_size, "
+        "component_pinned, review_kind, review_note) "
+        "VALUES (?, ?, 0, 0, 0, 0, 0, 0, ?, 0, ?, ?, 0, 1, 0, ?, ?)",
+        (
+            pid,
+            hour,
+            rotation_deg + rotation_fix,
+            good_links,
+            good_links,
+            review_kind,
+            None if review_kind is None else f"note for {pid}",
+        ),
+    )
     image = np.full((1000, 1000), image_value, dtype=np.float32)
     if bright_at is not None:
         r, c = bright_at
@@ -327,7 +355,17 @@ def _save_delta(conn, pid, drow, dcol, *, rot=0.0, scale=1.0, auto_refined=False
     )
 
 
+def _position(conn, drow, dcol, zoom, where=""):
+    """Set the ORB position layer (source px; canvas = source * zoom)."""
+    conn.execute(
+        f"UPDATE orb_solve SET drow = ?, dcol = ?, canvas_drow = ?, canvas_dcol = ? {where}",
+        (drow, dcol, drow * zoom, dcol * zoom),
+    )
+
+
 def _schema(conn):
+    conn.executescript(ORB_SOLVE_SCHEMA)
+    conn.executescript(ROTATION_FIX_SCHEMA)
     conn.executescript(METADATA_SCHEMA)
     conn.executescript(NORM_SCHEMA)
     conn.executescript(SCALED_SCHEMA)
@@ -337,27 +375,40 @@ def _schema(conn):
     conn.executescript(COG_SCHEMA)
 
 
-def test_ranked_group_slices_by_count_not_value(conn, images_dir):
+def test_review_group_lists_reviewed_frames_in_film_order_by_kind(conn, images_dir):
     _schema(conn)
-    # F0 is the chain seed (no delta_e); F1..F4 descending delta_e 400..100
-    _frame(conn, images_dir, "F0", 0, status="seeded", e=0.0, delta_e=None)
-    for i, de in enumerate([400.0, 300.0, 200.0, 100.0], start=1):
-        _frame(conn, images_dir, f"F{i}", i, e=de, delta_e=de)
+    _frame(conn, images_dir, "F0", 0, status="seeded")
+    _frame(conn, images_dir, "F1", 1, good_links=0, review_kind="no_links")
+    _frame(conn, images_dir, "F2", 2, good_links=2, review_kind="few_links")
+    _frame(conn, images_dir, "F3", 3, good_links=0, review_kind="no_links")
     conn.commit()
+    assert [g["product_id"] for g in annotate.review_group(conn)] == ["F1", "F2", "F3"]
+    group = annotate.review_group(conn, "no_links")
+    assert [g["product_id"] for g in group] == ["F1", "F3"]
+    assert group[0] == {
+        "product_id": "F1",
+        "frame_number": 1,
+        "good_links": 0,
+        "review_kind": "no_links",
+        "review_note": "note for F1",
+        "has_override": False,
+    }
+    with pytest.raises(ValueError, match="unknown review kind"):
+        annotate.review_group(conn, "worst_10pct")
 
-    group = annotate.ranked_group(conn, 0.0, 50.0)  # first half of the 4 ranked frames
-    assert [g["product_id"] for g in group] == ["F1", "F2"]
-    assert all(not g["has_override"] for g in group)
 
-
-def test_ranked_group_marks_has_override(conn, images_dir):
+def test_review_group_marks_has_override(conn, images_dir):
     _schema(conn)
-    _frame(conn, images_dir, "F0", 0, status="seeded", e=0.0, delta_e=None)
-    _frame(conn, images_dir, "F1", 1, e=400.0, delta_e=400.0)
+    _frame(conn, images_dir, "F0", 0, status="seeded")
+    _frame(conn, images_dir, "F1", 1, review_kind="few_links")
     conn.commit()
     _save_delta(conn, "F1", 1.0, 0.0)
-    group = annotate.ranked_group(conn, 0.0, 100.0)
-    assert group[0]["has_override"] is True
+    assert annotate.review_group(conn)[0]["has_override"] is True
+
+
+def test_review_group_is_empty_before_orb_solve_has_run(conn):
+    conn.executescript(METADATA_SCHEMA)
+    assert annotate.review_group(conn) == []
 
 
 def test_frame_context_returns_prior_and_frame_number(conn, images_dir):
@@ -371,16 +422,16 @@ def test_frame_context_returns_prior_and_frame_number(conn, images_dir):
     assert ctx["current"]["product_id"] == "F1"
 
 
-def test_frame_context_rows_are_composed_upto_register_not_override(conn, images_dir):
-    """The tool overlays its candidate delta on `base + register`; a saved
-    override must not already be baked into `current`/`prior`, or the tool
-    would apply it twice."""
+def test_frame_context_rows_are_composed_upto_position_not_override(conn, images_dir):
+    """The tool overlays its candidate delta on base + rotation fix + ORB position;
+    a saved override must not already be baked into `current`/`prior`, or the
+    tool would apply it twice. `prior_final` is where the film puts the prior."""
     _schema(conn)
-    _frame(conn, images_dir, "F0", 0, status="seeded", zoom=2.0)
-    _frame(conn, images_dir, "F1", 1, e=400.0, delta_e=400.0, zoom=2.0)
-    conn.execute(
-        "UPDATE register SET drow = 7.0, dcol = -3.0, canvas_drow = 14.0, canvas_dcol = -6.0"
-    )
+    _frame(conn, images_dir, "F0", 0, status="seeded", zoom=2.0, rotation_fix=-1.5)
+    _frame(conn, images_dir, "F1", 1, zoom=2.0, rotation_fix=-1.5)
+    _position(conn, 7.0, -3.0, 2.0)
+    # register disagrees, and is not what the tool shows any more
+    conn.execute("UPDATE register SET drow = 70.0, canvas_drow = 140.0")
     conn.commit()
     for pid in ("F0", "F1"):
         _save_delta(conn, pid, 40.0, 40.0, rot=2.0, scale=1.1)
@@ -389,7 +440,12 @@ def test_frame_context_rows_are_composed_upto_register_not_override(conn, images
         assert row["center_row"] == pytest.approx(507.0, abs=1e-9)
         assert row["center_col"] == pytest.approx(497.0, abs=1e-9)
         assert row["zoom"] == 2.0
-        assert row["rotation_deg"] == 0.0
+        assert row["rotation_deg"] == pytest.approx(-1.5)
+    assert ctx["rotation_fix_deg"] == -1.5
+    final = ctx["prior_final"]
+    assert final["center_row"] == pytest.approx(507.0 + 40.0 / 2.0, abs=1e-9)
+    assert final["rotation_deg"] == pytest.approx(-1.5 + 2.0)  # the edit, on what was shown
+    assert final["zoom"] == pytest.approx(2.2)
 
 
 def test_frame_context_prior_is_none_for_the_first_frame(conn, images_dir):
@@ -480,10 +536,11 @@ def test_save_from_delta_stores_the_pin_against_the_displayed_geometry(conn, ima
         "UPDATE register SET drow = 7.5, dcol = -3.25, canvas_drow = 18.75, "
         "canvas_dcol = -8.125 WHERE product_id = 'F1'"
     )
+    _position(conn, 7.5, -3.25, 2.5, "WHERE product_id = 'F1'")
     conn.commit()
     pin = _save_delta(conn, "F1", 30.0, -10.0, rot=-2.0, scale=1.05)
     row = annotate.get_override(conn, "F1")
-    # displayed centre = base + register; pin = that + delta / zoom
+    # displayed centre = base + ORB position; pin = that + delta / zoom
     assert row["pin_center_row"] == pytest.approx(480.0 + 7.5 + 30.0 / 2.5, abs=1e-12)
     assert row["pin_center_col"] == pytest.approx(520.0 - 3.25 - 10.0 / 2.5, abs=1e-12)
     assert (row["rotation_delta_deg"], row["scale_factor"]) == (-2.0, 1.05)
@@ -495,6 +552,11 @@ def test_save_from_delta_stores_the_pin_against_the_displayed_geometry(conn, ima
         "authored_base_center_col": 520.0,
         "authored_register_drow": 7.5,
         "authored_register_dcol": -3.25,
+    }
+    assert {k: row[k] for k in annotate.ALIGN_STAMP_COLUMNS} == {
+        "authored_rotation_fix_deg": 0.0,
+        "authored_position_drow": 7.5,
+        "authored_position_dcol": -3.25,
     }
     # and the film shows exactly the edit the tool previewed
     ctx = annotate.frame_context(conn, "F1")
@@ -520,34 +582,49 @@ def test_save_from_delta_refuses_a_frame_outside_the_film(conn, images_dir):
         _save_delta(conn, "NOPE", 1.0, 1.0)
 
 
-def test_a_pin_holds_when_register_changes(conn, images_dir):
-    """Brief §2.3: a `register` re-run cannot move a frame the user placed --
-    and does move one the user did not."""
+def test_a_pin_holds_when_the_position_layer_changes(conn, images_dir):
+    """Brief §2.3: a re-solve cannot move a frame the user placed -- and does move
+    one the user did not."""
     _schema(conn)
     _frame(conn, images_dir, "F0", 0, status="seeded", zoom=2.0)
-    _frame(conn, images_dir, "F1", 1, e=400.0, delta_e=400.0, zoom=2.0)
-    _frame(conn, images_dir, "F2", 2, e=300.0, delta_e=300.0, zoom=2.0)
-    conn.execute(
-        "UPDATE register SET drow = 7.0, dcol = -3.0, canvas_drow = 14.0, canvas_dcol = -6.0"
-    )
+    _frame(conn, images_dir, "F1", 1, zoom=2.0)
+    _frame(conn, images_dir, "F2", 2, zoom=2.0)
+    _position(conn, 7.0, -3.0, 2.0)
     conn.commit()
     _save_delta(conn, "F1", 20.0, 20.0, rot=-2.5, scale=1.01)
     before = placement.FrameSequence.load(conn)
 
-    conn.execute(
-        "UPDATE register SET drow = drow + 40.0, dcol = dcol - 25.0, "
-        "canvas_drow = canvas_drow + 80.0, canvas_dcol = canvas_dcol - 50.0"
-    )
+    _position(conn, 47.0, -28.0, 2.0)
     conn.commit()
     after = placement.FrameSequence.load(conn)
 
     assert after.transform("F1") == before.transform("F1")  # pinned: unchanged, exactly
-    for pid in ("F0", "F2"):  # unpinned: moved by the new register offset
+    for pid in ("F0", "F2"):  # unpinned: moved by the new position
         b, a = before.transform(pid), after.transform(pid)
         assert a.center_row == pytest.approx(b.center_row + 40.0, abs=1e-9)
         assert a.center_col == pytest.approx(b.center_col - 25.0, abs=1e-9)
-    # the pinned frame's register layer did move -- the pin overrides it
-    assert after.transform("F1", upto="register") != before.transform("F1", upto="register")
+    # the pinned frame's position layer did move -- the pin overrides it
+    assert after.transform("F1", upto="position") != before.transform("F1", upto="position")
+
+
+def test_a_save_on_a_corrected_frame_keeps_the_rotation_it_was_shown_at(conn, images_dir):
+    """The tool shows the rotation correction; the pin stores rotation relative to
+    the base. A save with no rotation edit keeps exactly what was shown, and one
+    with an edit adds it to what was shown -- not to the uncorrected schedule."""
+    _schema(conn)
+    _frame(conn, images_dir, "F0", 0, status="seeded", rotation_deg=10.0, rotation_fix=-2.7)
+    _frame(conn, images_dir, "F1", 1, rotation_deg=10.0, rotation_fix=-2.7)
+    conn.commit()
+    shown = annotate.frame_context(conn, "F1")["current"]["rotation_deg"]
+    assert shown == pytest.approx(7.3)
+    _save_delta(conn, "F1", 5.0, 0.0)
+    assert annotate.get_override(conn, "F1")["rotation_delta_deg"] == pytest.approx(-2.7)
+    assert placement.FrameSequence.load(conn).transform("F1").rotation_deg == pytest.approx(7.3)
+    _save_delta(conn, "F1", 5.0, 0.0, rot=0.5)
+    assert placement.FrameSequence.load(conn).transform("F1").rotation_deg == pytest.approx(7.8)
+    # and F0's pinned-rotation-free neighbour still gets the correction
+    _save_delta(conn, "F0", 1.0, 0.0)
+    assert placement.FrameSequence.load(conn).transform("F0").rotation_deg == pytest.approx(7.3)
 
 
 def test_override_review_flags_a_rotation_delta_on_a_changed_base_only(conn, images_dir):
@@ -852,7 +929,11 @@ def test_v1_import_gives_the_same_pins_as_the_migration(conn, images_dir, tmp_pa
     imported = _rows(conn)
     assert [r["product_id"] for r in imported] == [r["product_id"] for r in migrated]
     for a, b in zip(imported, migrated, strict=True):
+        # a format-1 file predates the ORB stamps: it cannot carry them
+        assert all(a[k] is None for k in annotate.ALIGN_STAMP_COLUMNS)
         for k in annotate.COLUMN_NAMES:
+            if k in annotate.ALIGN_STAMP_COLUMNS:
+                continue
             if isinstance(b[k], float):
                 assert a[k] == pytest.approx(b[k], abs=1e-9), (b["product_id"], k)
             else:

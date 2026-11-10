@@ -55,7 +55,8 @@ class Frame:
 def load_frames(limit: int | None = None) -> list[Frame]:
     """The film's frames in film order, via the pipeline's own `FrameSequence`."""
     conn = connect_pipeline_readonly()
-    seq = placement.FrameSequence.load(conn, limit=limit)
+    # the pre-turn-40 film's layers: the trial compares against `register`
+    seq = placement.FrameSequence.load(conn, limit=limit, source="register")
     meta = {
         r["product_id"]: r
         for r in conn.execute(
@@ -82,7 +83,7 @@ def load_frames(limit: int | None = None) -> list[Frame]:
                 camera="NAC" if "NARROW" in m["instrument_name"] else "WAC",
                 filter_name=m["filter_name"],
                 base=base,
-                register_delta=seq.register_delta(pid),
+                register_delta=seq.position_delta(pid),
                 pin=seq.pin(pid),
                 cog=cogs.get(pid),
             )

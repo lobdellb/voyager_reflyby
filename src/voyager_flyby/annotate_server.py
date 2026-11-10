@@ -5,12 +5,12 @@ thin JSON+PNG wrapper around `annotate.py`/`jump_triage.py`/`export.py`, kept
 deliberately thin so the actual logic stays importable and unit-testable
 without a web layer (`annotate.py`'s own docstring).
 
-`prior.png` is the predecessor, red channel only, rendered at its own
-*effective* (override-if-present) position, per `turns/31/brief.md` §E --
-it does not change while the current frame's edit state is being adjusted.
-A stored override is a pin (turn 35), applied through
-`effective_geometry`'s pin path; the frontend still edits and saves deltas,
-converted at `save_route` and `_edit_state` (see `annotate.py`).
+`prior.png` is the predecessor, red channel only, rendered where the film
+places it (its pin included, `frame_context(...)["prior_final"]`), per
+`turns/31/brief.md` §E -- it does not change while the current frame's edit
+state is being adjusted. The frontend still edits and saves deltas, converted
+at `save_route` and `_edit_state` (see `annotate.py`). Since turn 40 the
+working group is the ORB solve's pinning review (`annotate.review_group`).
 `current.png` is the current frame, green channel only, rendered at its
 *candidate* position: the same four `canvas_drow`/`canvas_dcol`/
 `rotation_delta_deg`/`scale_factor` query params `/ellipse` takes, run
@@ -91,16 +91,17 @@ def _jump_row(conn: sqlite3.Connection, product_id: str) -> sqlite3.Row | None:
     ).fetchone()
 
 
-def _edit_state(override: sqlite3.Row | None, current) -> dict:
+def _edit_state(override: sqlite3.Row | None, ctx: dict) -> dict:
     """The frontend's edit state (a delta) for a stored pin-form override.
 
-    The tool still edits in deltas on top of `current` -- the frame composed
-    `upto="register"` it is displaying -- so the stored pin is converted back
-    against that same geometry (`placement.delta_from_pin` of
+    The tool still edits in deltas on top of `ctx["current"]` -- the frame
+    composed `upto="position"` it is displaying -- so the stored pin is converted
+    back against that same geometry (`placement.delta_from_pin` of
     `export.preview_transform`), the exact inverse of `annotate.save_from_delta`.
-    If `register` has moved under a pinned frame since it was saved, the delta
-    shown is whatever now places the frame at its pin: the pin, not the old
-    delta, is what the human approved.
+    If the ORB position has moved under a pinned frame since it was saved, the
+    delta shown is whatever now places the frame at its pin: the pin, not the old
+    delta, is what the human approved. A pin that sets a rotation is shown
+    relative to the corrected rotation on screen; one that does not shows 0.
     """
     if override is None:
         return {
@@ -110,11 +111,17 @@ def _edit_state(override: sqlite3.Row | None, current) -> dict:
             "scale_factor": 1.0,
         }
     pin = placement.pin_from_row(override)
-    canvas_drow, canvas_dcol = placement.delta_from_pin(export.preview_transform(current), pin)
+    at = export.preview_transform(ctx["current"])
+    canvas_drow, canvas_dcol = placement.delta_from_pin(at, pin)
+    rotation = (
+        pin.rotation_delta_deg - ctx["rotation_fix_deg"]
+        if placement.pin_sets_rotation(pin)
+        else 0.0
+    )
     return {
         "canvas_drow": canvas_drow,
         "canvas_dcol": canvas_dcol,
-        "rotation_delta_deg": pin.rotation_delta_deg,
+        "rotation_delta_deg": rotation,
         "scale_factor": pin.scale_factor,
     }
 
@@ -136,9 +143,11 @@ def create_app(
     def group():
         conn = conn_factory()
         try:
-            lower = float(request.args.get("lower", config.REGISTER_ANNOTATE_DEFAULT_LOWER_PCT))
-            upper = float(request.args.get("upper", config.REGISTER_ANNOTATE_DEFAULT_UPPER_PCT))
-            return jsonify({"frames": annotate.ranked_group(conn, lower, upper)})
+            try:
+                frames = annotate.review_group(conn, request.args.get("kind", "all"))
+            except ValueError as e:
+                return jsonify({"error": str(e)}), 400
+            return jsonify({"frames": frames})
         finally:
             conn.close()
 
@@ -149,7 +158,7 @@ def create_app(
             ctx = annotate.frame_context(conn, product_id)
             if ctx is None:
                 return jsonify({"error": f"{product_id}: not in the export frame list"}), 404
-            jr = _jump_row(conn, product_id)
+            rv = annotate.review_row(conn, product_id)
             override = annotate.get_override(conn, product_id)
             return jsonify(
                 {
@@ -158,11 +167,11 @@ def create_app(
                         ctx["prior"]["product_id"] if ctx["prior"] is not None else None
                     ),
                     "frame_number": ctx["frame_number"],
-                    "e": jr["e"] if jr else None,
-                    "delta_e": jr["delta_e"] if jr else None,
-                    "attribution": jr["attribution"] if jr else None,
+                    "good_links": rv["good_links"] if rv else None,
+                    "review_kind": rv["review_kind"] if rv else None,
+                    "review_note": rv["review_note"] if rv else None,
                     "ellipse": annotate.ellipse_canvas_points(ctx["current"]),
-                    "edit_state": _edit_state(override, ctx["current"]),
+                    "edit_state": _edit_state(override, ctx),
                     "canvas_size": config.EXPORT_CANVAS_SIZE,
                 }
             )
@@ -216,11 +225,9 @@ def create_app(
             ctx = annotate.frame_context(conn, product_id)
             if ctx is None or ctx["prior"] is None:
                 return jsonify({"error": f"{product_id}: no prior frame"}), 404
-            prior = ctx["prior"]
-            eff = annotate.effective_geometry(
-                prior, annotate.get_override(conn, prior["product_id"])
-            )
-            return _png_response(_red_panel(prior, eff, images_dir))
+            final = ctx["prior_final"]
+            eff = {k: final[k] for k in ("center_row", "center_col", "zoom", "rotation_deg")}
+            return _png_response(_red_panel(ctx["prior"], eff, images_dir))
         finally:
             conn.close()
 
@@ -276,7 +283,7 @@ def create_app(
                 return jsonify({"error": str(e)}), 404
             ctx = annotate.frame_context(conn, product_id)
             stored = annotate.get_override(conn, product_id)
-            return jsonify({**dict(stored), "edit_state": _edit_state(stored, ctx["current"])})
+            return jsonify({**dict(stored), "edit_state": _edit_state(stored, ctx)})
         finally:
             conn.close()
 

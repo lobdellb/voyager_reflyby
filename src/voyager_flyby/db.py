@@ -152,6 +152,36 @@ def recorded_config(conn: sqlite3.Connection, stage: str) -> dict[str, str]:
     return {r[0]: r[1] for r in rows}
 
 
+# --------------------------------------------------------------------------
+# stage_inputs: what a whole-film stage consumed when it last ran (turn 40)
+# --------------------------------------------------------------------------
+
+STAGE_INPUTS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS stage_inputs (
+  stage        TEXT PRIMARY KEY,
+  digest       TEXT NOT NULL,
+  recorded_at  TIMESTAMP NOT NULL
+)
+"""
+
+
+def recorded_inputs(conn: sqlite3.Connection, stage: str) -> str | None:
+    """The input digest `stage` recorded when it last ran, or None. Read-only."""
+    if not table_exists(conn, "stage_inputs"):
+        return None
+    r = conn.execute("SELECT digest FROM stage_inputs WHERE stage = ?", (stage,)).fetchone()
+    return r[0] if r is not None else None
+
+
+def record_inputs(conn: sqlite3.Connection, stage: str, digest: str) -> None:
+    """Replace `stage`'s recorded input digest. Does NOT commit (caller's transaction)."""
+    conn.execute(STAGE_INPUTS_SCHEMA)
+    conn.execute(
+        "INSERT OR REPLACE INTO stage_inputs (stage, digest, recorded_at) VALUES (?, ?, ?)",
+        (stage, digest, datetime.now(UTC)),
+    )
+
+
 def record_config(conn: sqlite3.Connection, stage: str, fingerprint: dict[str, str]) -> None:
     """Replace `stage`'s recorded fingerprint. Does NOT commit (caller's transaction)."""
     conn.execute(STAGE_CONFIG_SCHEMA)

@@ -461,6 +461,100 @@ REGISTER_ANNOTATE_DEFAULT_UPPER_PCT = 10.0
 REGISTER_ANNOTATE_PORT = 5057
 
 # --------------------------------------------------------------------------
+# ORB alignment (turn 40): orb_features -> orb_blemishes -> orb_matches ->
+# rotation_fix -> orb_links -> orb_solve. Every value is the one the turn 37-39
+# trials were judged on (`src/orb_trial/`, `src/frame_checks/`, KI-63).
+# --------------------------------------------------------------------------
+
+# The view keypoints are found on: the source resampled by the frame's zoom,
+# unrotated, reaching this far from the base centre in canvas px.
+ORB_VIEW_REACH_PX = 1100
+# Square-root stretch between these percentiles of the frame's own scene pixels.
+ORB_STRETCH_PERCENTILES = (1.0, 99.8)
+# Keypoints are not taken within this many source px of padding or a dropout.
+ORB_EDGE_ERODE_SOURCE_PX = 15
+# Blur before the stretch. Without it, sky noise takes every keypoint on the
+# colour-filter frames around 5250-5725 (KI-63).
+ORB_BLUR_SIGMA_SOURCE_PX = 1.0
+# A run of sub-floor pixels at least this long along a row is a dropout; shorter
+# runs are sky noise dipping below the floor.
+ORB_DROPOUT_MIN_RUN_PX = 9
+ORB_MAX_FEATURES = 4000
+# OpenCV's default of 20 finds a median of 18 keypoints a frame here (turn 37).
+ORB_FAST_THRESHOLD = 3
+ORB_WORKERS = 2
+
+# Blemishes: source bins where keypoints recur in far more frames than the bins
+# around them belong to the camera, not the sky.
+ORB_BLEMISH_BIN_PX = 4
+ORB_BLEMISH_MIN_FRAME_FRACTION = 0.01
+ORB_BLEMISH_NEIGHBOURHOOD_BINS = 15
+ORB_BLEMISH_OVER_NEIGHBOURHOOD = 3.0
+
+# Each frame is matched against the frames this many later in the film. The
+# position solve uses only ALIGN_LINK_OFFSETS of them; the rest feed the
+# rotation measurement.
+ORB_MATCH_OFFSETS = (1, 2, 3, 4, 5, 6, 7, 8, 10, 13, 16)
+ORB_RATIO = 0.8  # Lowe's ratio test
+ORB_MAX_MATCHES = 800  # the closest matches by descriptor distance are kept
+# The rotation + scale + shift fit per pair, which assumes no rotation.
+ORB_FIT_RANSAC_TOL_PX = 6.0
+ORB_FIT_RANSAC_ROUNDS = 2000
+ORB_FIT_SEED = 39
+
+# Rotation fix. A fit is believed with enough inliers spread wide enough, and a
+# scale near 1 (zoom comes from a trustworthy schedule).
+ROTFIX_MIN_INLIERS = 15
+ROTFIX_MIN_SPREAD_PX = 60.0
+ROTFIX_MAX_SCALE_ERROR = 0.03
+ROTFIX_FIT_WEIGHT_SATURATES_AT = 50
+# Two pulls toward the schedule: a strong one to detect episodes (a weak one lets
+# small biases add up into false slow drifts), a weak one to measure their size
+# (a strong one shrinks real errors).
+ROTFIX_DETECT_PRIOR_WEIGHT = 0.1
+ROTFIX_PRIOR_WEIGHT = 1.0e-3
+ROTFIX_ROBUST_SCHEDULE_DEG = (8.0, 4.0, 2.0, 1.0, 0.5)
+ROTFIX_ROUNDS_PER_C = 3
+ROTFIX_FLAG_DEG = 0.75  # a smoothed error at least this big counts as affected
+ROTFIX_MIN_LINKS = 3  # believed fits a frame needs to be measured at all
+ROTFIX_EPISODE_MIN_FRAMES = 5
+ROTFIX_EPISODE_MERGE_GAP = 15
+ROTFIX_SMOOTH_FRAMES = 5  # median window, within one filter
+# The ring-axis gate (decided 2026-11-08): an episode is applied only if the
+# correction cuts the scatter of Saturn's and the rings' long axis, measured from
+# pixels alone, by at least this fraction. A judgement.
+ROTFIX_AXIS_MIN_CUT = 0.25
+ROTFIX_AXIS_MIN_ELONGATION = 1.5
+ROTFIX_AXIS_PANE_PX = 500
+# Below this many usable frames the axis cannot judge an episode, which is then
+# not applied.
+ROTFIX_AXIS_MIN_FRAMES = 5
+
+# A pin's rotation counts as set by hand when it is at least this far from 0;
+# such a pin's rotation replaces the measured correction (placement.compose).
+PIN_ROTATION_TOL_DEG = 0.01
+
+# Links: one shift per pair from its stored matches, under the corrected rotation.
+ALIGN_LINK_OFFSETS = (1, 2, 3, 5, 8)
+ALIGN_VOTE_TOL_PX = 3.0
+ALIGN_VOTE_TOL_PER_ZOOM = 1.5  # a source pixel is `zoom` canvas px
+
+# The position solve: least squares over every film frame.
+ALIGN_MIN_INLIERS = 8
+ALIGN_MIN_INLIER_RATIO_OVER_RUNNER_UP = 1.5
+ALIGN_INLIER_WEIGHT_SATURATES_AT = 50
+ALIGN_PIN_WEIGHT = 1.0e4
+ALIGN_COG_LAMBDA = 1.0e-3  # the weak pull toward the centre of brightness
+ALIGN_RIDGE = 1.0e-8  # keeps a frame with no links and no CoG at its base position
+ALIGN_ROBUST_C_SCHEDULE_PX = (200.0, 100.0, 50.0, 25.0, 12.0, 6.0)  # Cauchy scale, tightening
+ALIGN_ROBUST_ROUNDS_PER_C = 3
+ALIGN_GOOD_LINK_WEIGHT = 0.5  # a link whose final robust weight is above this is good
+
+# The pinning review list (`orb_solve`'s review columns, `inv orb-review`).
+ALIGN_REVIEW_FEW_LINKS = 2  # 1..this many good links: "few links"
+ALIGN_REVIEW_PIN_CONFLICT_PX = 25.0  # a pin's links off by this much: "pin conflict"
+
+# --------------------------------------------------------------------------
 # Filter comparison (turn 24) -- diagnostic only, no pipeline stage, no table
 # --------------------------------------------------------------------------
 

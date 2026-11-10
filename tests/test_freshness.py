@@ -11,6 +11,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from orb_fresh import run_alignment
 from PIL import Image
 
 from voyager_flyby import config, db, pipeline
@@ -415,6 +416,7 @@ def film(tmp_path):
         ):
             db.mark_done(conn, stage, pid)
     conn.commit()
+    run_alignment(conn, images)  # turn 40: the film's geometry is the ORB stages'
     stages = pipeline.registry()
     stages["ingest"].images_dir = images  # its pending() checks for the pickles
     yield conn, stages, images
@@ -423,9 +425,10 @@ def film(tmp_path):
 
 def test_the_fixture_film_is_fresh(film):
     conn, stages, _ = film
-    order = pipeline.dependency_order(stages, "register_jump")
-    pipeline.reconcile_config(conn, order, stages)
-    assert pipeline.freshness(conn, order, stages) == []
+    for last in ("register_jump", "orb_solve"):
+        order = pipeline.dependency_order(stages, last)
+        pipeline.reconcile_config(conn, order, stages)
+        assert pipeline.freshness(conn, order, stages) == []
 
 
 def test_ki45_replay_a_schedule_edit_dirties_and_gates_register(film, monkeypatch, capsys):
@@ -463,8 +466,9 @@ def test_ki45_replay_a_schedule_edit_dirties_and_gates_register(film, monkeypatc
 
 def test_ki45_replay_a_base_rewritten_behind_the_pipeline_is_refused(film, tmp_path):
     """Turn 23 recomputed the base table without rebuilding `register`. Now:
-    `register`'s zoom stamp no longer matches, `freshness` says so, the export
-    refuses, and `--allow-stale` renders with `stale.txt` and the banner."""
+    `register`'s zoom stamp no longer matches, `freshness` says so, and so does
+    `orb_features`' (the film's geometry since turn 40): the export refuses, and
+    `--allow-stale` renders with `stale.txt` and the banner."""
     conn, stages, images = film
     kwargs = dict(conn=conn, images_dir=images, run_ffmpeg=False, dwell_sequence=[])
     assert input_problems(conn, FrameSequence.load(conn), ["saturn_stabilized"]) == []
@@ -477,14 +481,14 @@ def test_ki45_replay_a_base_rewritten_behind_the_pipeline_is_refused(film, tmp_p
     assert "zoom_used ≠ saturn_centered_scaled.zoom on 4 frame(s)" in stale[0].reason
     assert set(stale[0].product_ids) == set(PIDS)
 
-    with pytest.raises(StaleInputs, match="zoom_used ≠ saturn_centered_scaled.zoom"):
+    with pytest.raises(StaleInputs, match="in_base_zoom ≠ saturn_centered_scaled.zoom"):
         run_export("saturn_stabilized", output_root=tmp_path / "refused", **kwargs)
     assert not (tmp_path / "refused").exists(), "a refused export must write nothing"
 
     out = run_export(
         "saturn_stabilized", output_root=tmp_path / "stale", allow_stale=True, **kwargs
     )
-    assert "zoom_used ≠ saturn_centered_scaled.zoom" in (out / "stale.txt").read_text()
+    assert "in_base_zoom ≠ saturn_centered_scaled.zoom" in (out / "stale.txt").read_text()
     assert (out / "override_review.txt").read_text() == ""
     pngs = sorted((out / "images").iterdir())
     assert len(pngs) == 4
@@ -509,14 +513,47 @@ def test_a_fresh_export_writes_no_stale_file_but_always_the_review(film, tmp_pat
     assert Image.open(sorted((out / "images").iterdir())[0]).mode == "L", "no banner, no caption"
 
 
-def test_an_export_refuses_a_frame_with_no_register_row(film, tmp_path):
+def test_an_export_refuses_a_frame_with_no_position_row(film, tmp_path):
     conn, _, images = film
-    conn.execute("DELETE FROM register WHERE product_id = ?", (PIDS[2],))
+    conn.execute("DELETE FROM orb_solve WHERE product_id = ?", (PIDS[2],))
     conn.commit()
     problems = input_problems(conn, FrameSequence.load(conn), ["saturn_stabilized"])
-    assert any("have no register row" in p and PIDS[2] in p for p in problems)
-    # the basic recipe does not read register, so it is not refused for it
+    assert any("have no orb_solve (position) row" in p and PIDS[2] in p for p in problems)
+    # the basic recipe does not read the geometry, so it is not refused for it
     assert input_problems(conn, FrameSequence.load(conn), ["basic"]) == []
+
+
+def test_a_saved_pin_makes_the_export_refuse_until_orb_solve_reruns(film, tmp_path):
+    """The loop of turn 40: save a pin, `inv orb-solve`, export. A pin saved and
+    not yet solved is refused, not silently rendered against a stale solve."""
+    from voyager_flyby import annotate
+
+    conn, stages, images = film
+    assert input_problems(conn, FrameSequence.load(conn), ["saturn_stabilized"]) == []
+    annotate.save_from_delta(
+        conn,
+        PIDS[1],
+        canvas_drow=12.0,
+        canvas_dcol=-4.0,
+        rotation_delta_deg=0.0,
+        scale_factor=1.0,
+        auto_refined=False,
+        e_at_flag=None,
+        delta_e_at_flag=None,
+        attribution_at_flag=None,
+    )
+    problems = input_problems(conn, FrameSequence.load(conn), ["saturn_stabilized"])
+    assert any("orb_solve: its inputs have changed since it ran" in p for p in problems)
+    assert not any(p.startswith("orb_links") for p in problems), (
+        "a translation pin re-votes nothing"
+    )
+    run_alignment(conn, images)  # `inv orb-solve`: the ORB stages, only orb_solve pending
+    assert input_problems(conn, FrameSequence.load(conn), ["saturn_stabilized"]) == []
+    # the pin pulls its linked neighbours with it
+    row = conn.execute(
+        "SELECT pinned, canvas_drow FROM orb_solve WHERE product_id = ?", (PIDS[1],)
+    ).fetchone()
+    assert row["pinned"] == 1
 
 
 def test_register_stage_stamps_are_the_upstream_columns(film):

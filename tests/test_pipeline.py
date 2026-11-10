@@ -118,6 +118,12 @@ def test_real_registry_matches_spec():
         "saturn_centered_scaled",
         "register",
         "register_jump",
+        "orb_features",
+        "orb_blemishes",
+        "orb_matches",
+        "rotation_fix",
+        "orb_links",
+        "orb_solve",
     ]
     assert stages["ingest"].depends_on == ()
     assert stages["qc"].depends_on == ("ingest",)
@@ -136,3 +142,18 @@ def test_real_registry_matches_spec():
         "saturn_centered_scaled",
     )
     assert stages["register_jump"].depends_on == ("register",)
+    assert stages["orb_features"].depends_on == (
+        "ingest",
+        "qc",
+        "normalize",
+        "saturn_centered_scaled",
+    )
+    assert stages["orb_blemishes"].depends_on == ("orb_features",)
+    assert stages["orb_matches"].depends_on == ("orb_blemishes",)
+    assert stages["rotation_fix"].depends_on == ("orb_matches", "normalize", "cog")
+    assert stages["orb_links"].depends_on == ("rotation_fix",)
+    assert stages["orb_solve"].depends_on == ("orb_links", "cog")
+    assert [n for n, s in stages.items() if s.expensive and n.startswith("orb")] == [
+        "orb_features",
+        "orb_matches",
+    ]

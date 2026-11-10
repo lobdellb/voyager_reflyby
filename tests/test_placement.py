@@ -60,7 +60,7 @@ def _ex_delta():
 
 
 def _ex_pin():
-    after = compose(EX_BASE, _ex_delta(), None, upto="register")
+    after = compose(EX_BASE, _ex_delta(), None, upto="position")
     return pin_from_delta(after, **EX_OVERRIDE)
 
 
@@ -79,7 +79,7 @@ def test_each_upto_level():
     base = compose(EX_BASE, _ex_delta(), _ex_pin(), upto="base")
     assert base == EX_BASE
 
-    after = compose(EX_BASE, _ex_delta(), _ex_pin(), upto="register")
+    after = compose(EX_BASE, _ex_delta(), _ex_pin(), upto="position")
     assert after.zoom == EX_BASE.zoom and after.rotation_deg == EX_BASE.rotation_deg
     assert after.center_row == pytest.approx(EX_AFTER_REGISTER[0], abs=1e-9)
     assert after.center_col == pytest.approx(EX_AFTER_REGISTER[1], abs=1e-9)
@@ -91,7 +91,7 @@ def test_each_upto_level():
 
 def test_missing_layers_are_no_ops():
     assert compose(EX_BASE, None, None) == EX_BASE
-    assert compose(EX_BASE, None, None, upto="register") == EX_BASE
+    assert compose(EX_BASE, None, None, upto="position") == EX_BASE
 
 
 def test_pin_replaces_the_centre_whatever_register_says():
@@ -122,8 +122,65 @@ def test_unknown_upto_raises(upto):
         compose(EX_BASE, None, None, upto=upto)
 
 
-def test_layer_order_is_base_register_override():
-    assert LAYER_ORDER == ("base", "register", "override")
+def test_layer_order_is_base_rotation_position_override():
+    assert LAYER_ORDER == ("base", "rotation", "position", "override")
+
+
+def test_rotation_layer_adds_the_correction_before_the_position():
+    got = compose(EX_BASE, (10.0, 0.0), None, upto="rotation", rotation_delta=-2.5)
+    assert got.rotation_deg == pytest.approx(EX_BASE.rotation_deg - 2.5)
+    assert (got.center_row, got.center_col) == (EX_BASE.center_row, EX_BASE.center_col)
+    got = compose(EX_BASE, (10.0, 0.0), None, upto="position", rotation_delta=-2.5)
+    assert got.center_row == pytest.approx(EX_BASE.center_row + 10.0 / EX_BASE.zoom)
+    assert compose(EX_BASE, None, None, upto="base", rotation_delta=-2.5) == EX_BASE
+
+
+def test_a_pin_that_sets_a_rotation_replaces_the_correction():
+    """Seven pins set a rotation by hand inside the episode the correction now
+    measures; adding the two would count it twice (turn 40)."""
+    set_rot = Pin(600.0, 400.0, -3.0, 1.0)
+    got = compose(EX_BASE, None, set_rot, rotation_delta=-2.8)
+    assert got.rotation_deg == pytest.approx(EX_BASE.rotation_deg - 3.0)
+    keeps = Pin(600.0, 400.0, 0.0, 1.0)
+    got = compose(EX_BASE, None, keeps, rotation_delta=-2.8)
+    assert got.rotation_deg == pytest.approx(EX_BASE.rotation_deg - 2.8)
+    below_tol = Pin(600.0, 400.0, config.PIN_ROTATION_TOL_DEG / 2, 1.0)
+    got = compose(EX_BASE, None, below_tol, rotation_delta=-2.8)
+    assert got.rotation_deg == pytest.approx(EX_BASE.rotation_deg - 2.8)
+
+
+def test_effective_rotation_is_composes_rule():
+    from voyager_flyby.placement import effective_rotation
+
+    for pin in (None, Pin(1, 2, 0.0, 1.0), Pin(1, 2, -2.5, 1.0)):
+        for fix in (None, 0.0, 1.7):
+            want = compose(EX_BASE, None, pin, rotation_delta=fix).rotation_deg
+            assert effective_rotation(EX_BASE.rotation_deg, fix, pin) == pytest.approx(want)
+
+
+def test_film_source_reads_the_rotation_fix_and_orb_solve(layered):
+    """`source="film"` (the default) places frames by rotation_fix and orb_solve, not
+    register; `source="register"` is the film before turn 40."""
+    layered.execute(
+        "CREATE TABLE rotation_fix (product_id TEXT PRIMARY KEY, applied_delta_deg REAL)"
+    )
+    layered.execute(
+        "CREATE TABLE orb_solve (product_id TEXT PRIMARY KEY, canvas_drow REAL, canvas_dcol REAL)"
+    )
+    layered.execute("INSERT INTO rotation_fix VALUES ('APPNULDR_GEOMED', -2.0)")
+    layered.execute("INSERT INTO orb_solve VALUES ('APPNULDR_GEOMED', 30.0, -6.0)")
+    film = FrameSequence.load(layered)
+    old = FrameSequence.load(layered, source="register")
+    pid = "APPNULDR_GEOMED"
+    base = film.transform(pid, upto="base")
+    assert film.rotation_delta(pid) == -2.0 and old.rotation_delta(pid) is None
+    assert film.position_delta(pid) == (30.0, -6.0)
+    got = film.transform(pid, upto="position")
+    assert got.rotation_deg == pytest.approx((base.rotation_deg or 0.0) - 2.0)
+    assert got.center_row == pytest.approx(base.center_row + 30.0 / base.zoom)
+    assert old.transform(pid, upto="position").rotation_deg == base.rotation_deg
+    with pytest.raises(ValueError, match="unknown source"):
+        FrameSequence.load(layered, source="orb")
 
 
 def _legacy_effective_geometry(base_row, override_row) -> dict:
@@ -203,7 +260,7 @@ def test_compose_agrees_with_the_old_effective_geometry_over_a_random_grid():
             float(rng.uniform(-2000.0, 3000.0)),
         )
         delta = (float(rng.uniform(-900.0, 900.0)), float(rng.uniform(-900.0, 900.0)))
-        after = compose(base, delta, None, upto="register")
+        after = compose(base, delta, None, upto="position")
         base_row = after._asdict()  # what select_frames returned: register folded
         override = {
             "canvas_drow": float(rng.uniform(-900.0, 900.0)),
@@ -215,6 +272,12 @@ def test_compose_agrees_with_the_old_effective_geometry_over_a_random_grid():
         for k in override:
             if rng.random() < 0.15:
                 override[k] = None
+        # Since turn 40 a pin rotation under PIN_ROTATION_TOL_DEG counts as not set
+        # (it keeps the rotation correction); with no correction that is a change of
+        # under 0.01 deg, so the old formula is compared only where it is set.
+        rot = override["rotation_delta_deg"]
+        if rot is not None and abs(rot) < config.PIN_ROTATION_TOL_DEG:
+            override["rotation_delta_deg"] = 0.0
 
         want = _legacy_effective_geometry(base_row, override)
         got = compose(base, delta, pin_from_delta(after, **override))
@@ -438,8 +501,8 @@ SELECTIONS = [
 @pytest.mark.parametrize("kwargs", SELECTIONS)
 def test_frame_sequence_matches_the_old_select_frames(layered, kwargs):
     want = _legacy_select_frames(layered, **kwargs)
-    seq = FrameSequence.load(layered, **kwargs)
-    _assert_rows_match([seq.row(pid, upto="register") for pid in seq], want)
+    seq = FrameSequence.load(layered, source="register", **kwargs)
+    _assert_rows_match([seq.row(pid, upto="position") for pid in seq], want)
     if not kwargs:
         assert list(seq) == EXPECTED_FILM
 
@@ -450,7 +513,7 @@ def test_select_frames_wrapper_matches_the_old_select_frames(layered, kwargs):
 
 
 def test_rows_carry_base_geometry_and_row_composes_it(layered):
-    seq = FrameSequence.load(layered)
+    seq = FrameSequence.load(layered, source="register")
     raw = {r["product_id"]: r for r in layered.execute("SELECT * FROM saturn_centered_scaled")}
     for r in seq.rows:
         pid = r["product_id"]
@@ -463,16 +526,16 @@ def test_register_adapter_reads_the_canvas_columns(layered):
     """The stage measures in canvas px; a 1e9 in the source-px columns would be
     unmissable if the adapter still read them."""
     layered.execute("UPDATE register SET drow = 1e9, dcol = 1e9")
-    seq = FrameSequence.load(layered)
-    assert seq.register_delta("APPROACH_GEOMED") == pytest.approx((12.5 * 0.75, -3.25 * 0.75))
-    assert seq.register_delta("APPNULDR_GEOMED") == (0.0, 0.0)
-    assert seq.register_delta("APPNOREG_GEOMED") is None
+    seq = FrameSequence.load(layered, source="register")
+    assert seq.position_delta("APPROACH_GEOMED") == pytest.approx((12.5 * 0.75, -3.25 * 0.75))
+    assert seq.position_delta("APPNULDR_GEOMED") == (0.0, 0.0)
+    assert seq.position_delta("APPNOREG_GEOMED") is None
 
 
 def test_override_rows_compose_like_run_export_did(layered):
     """`row(upto="override")` is what run_export rendered: the old
     select_frames row, adjusted by the old `effective_geometry`."""
-    seq = FrameSequence.load(layered)
+    seq = FrameSequence.load(layered, source="register")
     legacy = {r["product_id"]: r for r in _legacy_select_frames(layered)}
     keys = ("canvas_drow", "canvas_dcol", "rotation_delta_deg", "scale_factor")
     overrides = {pid: dict(zip(keys, v, strict=True)) for pid, v in OVERRIDES.items()}
@@ -542,7 +605,7 @@ def test_override_review_on_the_migrated_fixture(layered):
     """Freshly migrated overrides are stamped with today's base, so none needs
     review -- except the pin on a film frame with no base, which cannot be
     applied at all and must not vanish silently."""
-    seq = FrameSequence.load(layered)
+    seq = FrameSequence.load(layered, source="register")
     assert seq.override_review() == [
         ("APPNOSCL_GEOMED", "no base geometry: the override cannot be applied")
     ]
@@ -550,7 +613,7 @@ def test_override_review_on_the_migrated_fixture(layered):
         "UPDATE saturn_centered_scaled SET rotation_deg = rotation_deg + 1.0, zoom = zoom * 1.1"
     )
     layered.commit()
-    review = dict(FrameSequence.load(layered).override_review())
+    review = dict(FrameSequence.load(layered, source="register").override_review())
     # APPROACH has rotation and scale deltas; APPNOREG / DEPART00 are pure translation pins
     assert set(review) == {"APPROACH_GEOMED", "APPNOSCL_GEOMED"}
     assert "rotation delta" in review["APPROACH_GEOMED"]
@@ -558,7 +621,7 @@ def test_override_review_on_the_migrated_fixture(layered):
 
 
 def test_frame_without_a_base_has_no_transform_and_no_pin(layered):
-    seq = FrameSequence.load(layered)
+    seq = FrameSequence.load(layered, source="register")
     assert seq.transform("APPNOSCL_GEOMED") is None
     assert seq.pin("APPNOSCL_GEOMED") is None
     row = seq.row("APPNOSCL_GEOMED")
@@ -569,12 +632,12 @@ def test_frame_sequence_raises_like_select_frames(conn, images_dir, layered):
     layered.execute("DELETE FROM histogram_norm WHERE product_id = 'CLOSEIN0_GEOMED'")
     layered.commit()
     with pytest.raises(RuntimeError, match="no histogram_norm row"):
-        FrameSequence.load(layered)
+        FrameSequence.load(layered, source="register")
     # an unnormalized frame the film drops anyway does not block it
     layered.execute("INSERT INTO histogram_norm VALUES ('CLOSEIN0_GEOMED', 0.0, 100.0)")
     layered.execute("DELETE FROM histogram_norm WHERE product_id = 'APPWIDE0_GEOMED'")
     layered.commit()
-    assert list(FrameSequence.load(layered)) == EXPECTED_FILM
+    assert list(FrameSequence.load(layered, source="register")) == EXPECTED_FILM
 
 
 def test_nothing_to_export(conn):
@@ -595,7 +658,7 @@ def test_without_layer_tables_rows_are_metadata_only(conn, images_dir):
 
 
 def test_index_and_window(layered):
-    seq = FrameSequence.load(layered)
+    seq = FrameSequence.load(layered, source="register")
     assert len(seq) == len(EXPECTED_FILM)
     assert seq.index("APPROACH_GEOMED") == 0
     assert seq.index("NOT_A_FRAME") is None
@@ -618,7 +681,7 @@ def test_index_and_window(layered):
 
 
 def test_lookups_of_a_frame_outside_the_sequence_raise(layered):
-    seq = FrameSequence.load(layered)
+    seq = FrameSequence.load(layered, source="register")
     for call in (seq.transform, seq.row, seq.window, seq.pin):
         with pytest.raises(KeyError):
             call("APPWIDE0_GEOMED")
@@ -677,7 +740,7 @@ GOLDEN_KEYS = {
     "centering",
     "base",
     "register",
-    "after_register",
+    "after_position",
     "override",
     "final",
 }
@@ -689,7 +752,7 @@ def test_snapshot_record_shape(layered):
     assert [r["frame"] for r in snap] == list(range(len(EXPECTED_FILM)))
     for r in snap:
         assert set(r) == GOLDEN_KEYS
-        for layer in ("after_register", "final"):
+        for layer in ("after_position", "final"):
             assert set(r[layer]) == GEOMETRY
     by = {r["product_id"]: r for r in snap}
     assert set(by["APPROACH_GEOMED"]["base"]) == GEOMETRY
@@ -722,7 +785,7 @@ def test_diff_reports_a_planted_change_and_only_in_one_frames(layered):
     a = snapshot(layered)
     b = [dict(r) for r in a]
     b[3] = {**b[3], "final": {**b[3]["final"], "center_col": b[3]["final"]["center_col"] + 0.5}}
-    b[1] = {**b[1], "after_register": {**b[1]["after_register"], "zoom": None}}
+    b[1] = {**b[1], "after_position": {**b[1]["after_position"], "zoom": None}}
     dropped = b.pop(0)["product_id"]
     b.append({**b[0], "product_id": "EXTRA000_GEOMED"})
 
@@ -735,7 +798,7 @@ def test_diff_reports_a_planted_change_and_only_in_one_frames(layered):
     assert changed["count"] == 1
     assert changed["largest"][0]["product_id"] == a[3]["product_id"]
     assert changed["largest"][0]["abs_change"] == pytest.approx(0.5)
-    assert report["fields"]["after_register.zoom"]["count"] == 1  # number -> NULL counts
+    assert report["fields"]["after_position.zoom"]["count"] == 1  # number -> NULL counts
     assert sum(f["count"] for f in report["fields"].values()) == 2
     text = format_diff(report, "golden", "new")
     assert "only in golden: 1" in text and "RESULT: differences found" in text

@@ -142,6 +142,8 @@ class RegisterStage(Stage):
     config_exclude = {
         "IMAGES_DIR": LOCATION_REASON,
         "SOURCE_FILES_DIR": LOCATION_REASON,  # reached only via stages.ingest (pickle_path)
+        # turn 40: placement.compose's override layer; register reads upto="base"
+        "PIN_ROTATION_TOL_DEG": "how compose applies a pin's rotation; register never applies pins",
     }
 
     def __init__(self, images_dir: Path | None = None):

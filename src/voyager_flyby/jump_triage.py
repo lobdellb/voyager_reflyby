@@ -128,8 +128,8 @@ def render_pair(
 ) -> Image.Image:
     """Prior frame in red, current (jump-side) frame in green, summed.
 
-    Both rows must come from `placement.FrameSequence`, composed
-    `upto="register"` -- they carry the register-corrected
+    Both rows must come from `placement.FrameSequence(source="register")`, composed
+    `upto="position"` -- they carry the register-corrected
     `center_row`/`center_col`, `zoom`, `rotation_deg` and the `p01`/`p99` that
     `export` uses, so this is the frame as it would appear in the film before
     any hand override, not the raw source.
@@ -188,9 +188,10 @@ def run(
     (`KI-33`).
     """
     images_dir = images_dir if images_dir is not None else config.IMAGES_DIR
-    # Composed `upto="register"`: diagnostics judge the un-overridden geometry
-    # `register_jump` measured, not the hand-corrected film.
-    seq = FrameSequence.load(conn)
+    # `register`'s positions composed `upto="position"`: diagnostics judge the
+    # un-overridden geometry `register_jump` measured, not the film (which since
+    # turn 40 is placed by the ORB solve).
+    seq = FrameSequence.load(conn, source="register")
 
     cands = cands if cands is not None else candidates(conn)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -208,7 +209,7 @@ def run(
                 f"[jump_triage] WARNING: {pid} has no predecessor in the frame sequence; skipping"
             )
             continue
-        prior_row, current_row = seq.window(pid, before=1, upto="register")
+        prior_row, current_row = seq.window(pid, before=1, upto="position")
 
         caption = [
             f"frame {i:05d}  {c['band']}",

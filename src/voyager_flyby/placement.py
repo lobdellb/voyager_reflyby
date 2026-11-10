@@ -8,34 +8,39 @@ Before this module it was assembled in three places (the
 `run_export`); `compose` is now the one formula, and `LAYER_ORDER` is the one
 place the order of its layers is written down.
 
-The three kinds of layer, applied in that fixed order:
+The four kinds of layer, applied in that fixed order (turn 40):
 
 * **base** (absolute) -- `saturn_centered_scaled`: the SPICE prediction plus the
   scale schedule. Gives `zoom0`, `rot0` and `center0`. Scaling is part of the
   base, immediately following SPICE.
-* **register** (translation delta) -- a delta in **canvas px at base zoom**,
+* **rotation** (rotation delta) -- `rotation_fix`'s correction to the scheduled
+  rotation, in degrees: `rot = rot0 + delta`. Zero outside the episodes it found
+  and accepted.
+* **position** (translation delta) -- a delta in **canvas px at base zoom**,
   converted once, here, by `center += delta / zoom0`. Row positive = down,
-  col positive = right. `register` measures on an unrotated, zoom-only view and
-  its shift is applied to the pivot before rotation, so the rotation pivot is the
-  registered Saturn centre, not a fixed canvas point. `register` runs before the
-  hand override and never sees it.
+  col positive = right, unrotated, so the rotation pivot is the corrected Saturn
+  centre, not a fixed canvas point. For the film it comes from `orb_solve`;
+  `FrameSequence.load(source="register")` reads the older `register` stage
+  instead, for the diagnostics built on it and the side-by-side comparison.
 * **override** (a `Pin`) -- what a human approves in the annotation tool is "this
   source pixel sits at the canvas centre". Translation is therefore an
   **absolute** pin in source px: where a pin exists it *is* the centre, whatever
-  base and `register` say beneath it, so a `register` re-run cannot move a frame
-  the user has placed. Rotation and scale stay **deltas on the base**
-  (`rot = rot0 + rotation_delta_deg`, `zoom = zoom0 * scale_factor`), applied
-  once, last, about the centre. They come from the schedule: an absolute zoom
-  would freeze the frame's size, and a later schedule change (turn 21's camera
-  switch, say) would make it pop against its neighbours.
+  the layers beneath it say. Rotation and scale stay **deltas on the base**
+  (`zoom = zoom0 * scale_factor`), applied once, last, about the centre: an
+  absolute zoom would freeze the frame's size, and a later schedule change would
+  make it pop against its neighbours. A pin whose rotation delta is set (at least
+  `PIN_ROTATION_TOL_DEG` from 0) **replaces** the rotation correction
+  (`rot = rot0 + rotation_delta_deg`); a pin without one keeps it. Seven pins set
+  a rotation by hand inside the episode the correction now measures, and adding
+  the two would count it twice.
 
 `compose(..., upto=<layer>)` returns any intermediate layer's geometry, which is
 what lets `register` ask for the base alone and the annotation tool ask for the
 geometry it overlays its candidate edit on.
 
 The DB-facing half is `FrameSequence`: the film's frame list (selection moved
-here from `export.select_frames`, unchanged in behaviour) plus the three layers,
-each loaded once. **This module must not import `export`**: `export` imports it,
+here from `export.select_frames`, unchanged in behaviour) plus the layers, each
+loaded once. **This module must not import `export`**: `export` imports it,
 and the `register` stage reads its frame list from here, which is what breaks
 the old `register` -> `export` dependency (and with it a config-key scan that
 would otherwise let an annotation font size dirty `register`).
@@ -54,7 +59,10 @@ from typing import NamedTuple
 
 from voyager_flyby import config, scale_schedule
 
-LAYER_ORDER = ("base", "register", "override")  # the one place the order is defined
+LAYER_ORDER = ("base", "rotation", "position", "override")  # the one place the order is defined
+
+# Where the position layer comes from: the film, or the older `register` stage.
+SOURCES = ("film", "register")
 
 # Guard on the divisor when a canvas delta is converted to source px -- the same
 # `max(zoom, 1e-6)` export.effective_geometry and the register stage use.
@@ -88,36 +96,59 @@ def _level(upto: str) -> int:
         raise ValueError(f"unknown layer {upto!r}; layers are: {', '.join(LAYER_ORDER)}") from None
 
 
+def pin_sets_rotation(pin: Pin | None) -> bool:
+    """Whether a pin's rotation was set by hand, so that it replaces the correction."""
+    return pin is not None and abs(pin.rotation_delta_deg) >= config.PIN_ROTATION_TOL_DEG
+
+
 def compose(
     base: Transform,
-    register_delta: tuple[float, float] | None,
+    position_delta: tuple[float, float] | None,
     pin: Pin | None,
     upto: str = "override",
+    rotation_delta: float | None = None,
 ) -> Transform:
     """The single formula. Pure; no DB.
 
     1. Start from `base`.
-    2. If `upto` reaches `"register"` and there is a delta (canvas px at base
+    2. If `upto` reaches `"rotation"` and there is a correction:
+       `rotation_deg = base.rotation_deg + rotation_delta`.
+    3. If `upto` reaches `"position"` and there is a delta (canvas px at base
        zoom): `center += delta / base.zoom`.
-    3. If `upto` reaches `"override"` and there is a pin: the centre becomes the
-       pin's, `rotation_deg += pin.rotation_delta_deg`, `zoom *= pin.scale_factor`.
+    4. If `upto` reaches `"override"` and there is a pin: the centre becomes the
+       pin's and `zoom *= pin.scale_factor`. A pin that sets a rotation
+       (`pin_sets_rotation`) makes it `base.rotation_deg + pin.rotation_delta_deg`,
+       replacing step 2; one that does not keeps step 2's rotation.
 
-    A NULL stored rotation passes through untouched unless a pin applies, in
+    A NULL stored rotation passes through untouched unless a rotation applies, in
     which case it counts as 0 -- exactly what the old SQL fold and
-    `effective_geometry` did, so a row composed `upto="register"` is the row
-    `select_frames` always returned.
+    `effective_geometry` did.
     """
     level = _level(upto)
     zoom, rotation_deg, center_row, center_col = base
-    if level >= 1 and register_delta is not None:
+    if level >= 1 and rotation_delta is not None:
+        rotation_deg = (rotation_deg or 0.0) + rotation_delta
+    if level >= 2 and position_delta is not None:
         z = max(zoom, _MIN_ZOOM)
-        center_row = center_row + register_delta[0] / z
-        center_col = center_col + register_delta[1] / z
-    if level >= 2 and pin is not None:
+        center_row = center_row + position_delta[0] / z
+        center_col = center_col + position_delta[1] / z
+    if level >= 3 and pin is not None:
         center_row, center_col = pin.center_row, pin.center_col
-        rotation_deg = (rotation_deg or 0.0) + pin.rotation_delta_deg
+        if pin_sets_rotation(pin):
+            rotation_deg = (base.rotation_deg or 0.0) + pin.rotation_delta_deg
+        else:
+            rotation_deg = rotation_deg or 0.0
         zoom = zoom * pin.scale_factor
     return Transform(zoom, rotation_deg, center_row, center_col)
+
+
+def effective_rotation(
+    base_rotation_deg: float | None, rotation_delta: float | None, pin: Pin | None
+) -> float:
+    """The rotation a frame is rendered at: `compose`'s rotation rule on its own."""
+    if pin_sets_rotation(pin):
+        return (base_rotation_deg or 0.0) + pin.rotation_delta_deg
+    return (base_rotation_deg or 0.0) + (rotation_delta or 0.0)
 
 
 def pin_from_delta(
@@ -131,8 +162,10 @@ def pin_from_delta(
     tool's candidate edit) as a `Pin`.
 
     `at` is the geometry the delta was authored against -- the frame composed
-    `upto="register"` -- and the canvas delta is in px at that zoom. NULLs read
-    as "no change", as `effective_geometry` reads them.
+    `upto="position"` -- and the canvas delta is in px at that zoom. NULLs read
+    as "no change", as `effective_geometry` reads them. The rotation delta is
+    returned as given, relative to `at`; a caller whose `at` carries a rotation
+    correction adds it (`annotate.save_from_delta`).
     """
     z = max(at.zoom, _MIN_ZOOM)
     return Pin(
@@ -221,6 +254,34 @@ def load_register(
         if r["product_id"] in base:
             out[r["product_id"]] = (r["canvas_drow"] or 0.0, r["canvas_dcol"] or 0.0)
     return out
+
+
+def load_rotation_fix(conn: sqlite3.Connection, base: dict[str, Transform]) -> dict[str, float]:
+    """`rotation_fix` -> the correction added to the scheduled rotation, degrees.
+
+    Every film frame has a row; it is 0 outside accepted episodes. A frame with no
+    row gets no correction.
+    """
+    if "rotation_fix" not in _tables(conn):
+        return {}
+    return {
+        r["product_id"]: r["applied_delta_deg"] or 0.0
+        for r in conn.execute("SELECT product_id, applied_delta_deg FROM rotation_fix")
+        if r["product_id"] in base
+    }
+
+
+def load_orb_solve(
+    conn: sqlite3.Connection, base: dict[str, Transform]
+) -> dict[str, tuple[float, float]]:
+    """`orb_solve` -> the position delta in canvas px at base zoom, unrotated."""
+    if "orb_solve" not in _tables(conn):
+        return {}
+    return {
+        r["product_id"]: (r["canvas_drow"], r["canvas_dcol"])
+        for r in conn.execute("SELECT product_id, canvas_drow, canvas_dcol FROM orb_solve")
+        if r["product_id"] in base and r["canvas_drow"] is not None
+    }
 
 
 def load_legacy_register(
@@ -336,7 +397,7 @@ def load_legacy_delta_pins(
         b = base.get(pid)
         if b is None:
             continue
-        at = compose(b, register.get(pid), None, upto="register")
+        at = compose(b, register.get(pid), None, upto="position")
         out[pid] = pin_from_delta(
             at, r["canvas_drow"], r["canvas_dcol"], r["rotation_delta_deg"], r["scale_factor"]
         )
@@ -481,13 +542,17 @@ class FrameSequence:
         self,
         rows: list[dict],
         base: dict[str, Transform],
-        register: dict[str, tuple[float, float]],
+        position: dict[str, tuple[float, float]],
         pins: dict[str, Pin],
         override_rows: dict[str, dict] | None = None,
+        rotation: dict[str, float] | None = None,
+        source: str = "film",
     ):
         self.rows = rows
+        self.source = source
         self._base = base
-        self._register = register
+        self._position = position
+        self._rotation = rotation or {}
         self._pins = pins
         # the stored override rows, authored-against stamps included, for
         # override_review; empty when built from bare pins (the migration's
@@ -503,13 +568,22 @@ class FrameSequence:
         limit: int | None = None,
         since: str | None = None,
         until: str | None = None,
+        source: str = "film",
     ) -> FrameSequence:
+        """`source="film"`: the rotation fix and `orb_solve`'s positions, as the film is
+        rendered. `source="register"`: no rotation fix and `register`'s positions, the
+        placement the film had before turn 40."""
+        if source not in SOURCES:
+            raise ValueError(f"unknown source {source!r}; sources are: {', '.join(SOURCES)}")
         rows = select_rows(conn, limit=limit, since=since, until=until)
         base = load_base(conn)
-        register = load_register(conn, base)
+        if source == "film":
+            position, rotation = load_orb_solve(conn, base), load_rotation_fix(conn, base)
+        else:
+            position, rotation = load_register(conn, base), {}
         override_rows = load_override_rows(conn)
         pins = pins_from_rows(override_rows, base)
-        return cls(rows, base, register, pins, override_rows)
+        return cls(rows, base, position, pins, override_rows, rotation, source)
 
     def __len__(self) -> int:
         return len(self.rows)
@@ -534,10 +608,15 @@ class FrameSequence:
         self._require(pid)
         return self._pins.get(pid)
 
-    def register_delta(self, pid: str) -> tuple[float, float] | None:
-        """The frame's `register` layer, in canvas px at base zoom."""
+    def position_delta(self, pid: str) -> tuple[float, float] | None:
+        """The frame's position layer, in canvas px at base zoom."""
         self._require(pid)
-        return self._register.get(pid)
+        return self._position.get(pid)
+
+    def rotation_delta(self, pid: str) -> float | None:
+        """The frame's rotation correction, degrees (None: no row)."""
+        self._require(pid)
+        return self._rotation.get(pid)
 
     def transform(self, pid: str, upto: str = "override") -> Transform | None:
         """The frame's geometry composed up to `upto`; None when it has no base."""
@@ -546,7 +625,13 @@ class FrameSequence:
         base = self._base.get(pid)
         if base is None:
             return None
-        return compose(base, self._register.get(pid), self._pins.get(pid), upto=upto)
+        return compose(
+            base,
+            self._position.get(pid),
+            self._pins.get(pid),
+            upto=upto,
+            rotation_delta=self._rotation.get(pid),
+        )
 
     def row(self, pid: str, upto: str = "override") -> dict:
         """The frame's metadata, with the geometry fields composed up to `upto`.
@@ -631,7 +716,7 @@ def _fmt(v) -> str:
 # snapshot and diff (brief §5.5)
 # --------------------------------------------------------------------------
 
-SNAPSHOT_LAYERS = ("base", "after_register", "final")
+SNAPSHOT_LAYERS = ("base", "after_position", "final")
 REGISTER_SNAPSHOT_FIELDS = ("drow", "dcol", "canvas_drow", "canvas_dcol", "status", "chain_id")
 
 
@@ -644,10 +729,11 @@ def snapshot(conn: sqlite3.Connection) -> list[dict]:
 
     Record shape matches `scratch/geometry_snapshot.py` (which wrote the golden
     file this is diffed against): `frame, product_id, image_time, centering,
-    base, register, after_register, override, final`. `register` is the raw
-    `register` row's offsets and chain fields (or null); `override` is the
-    frame's `Pin` (or null) -- the golden file holds the delta-form row there,
-    and `diff` does not compare that field.
+    base, register, after_position, override, final`, the film's layers.
+    `register` is the raw `register` row's offsets and chain fields (or null);
+    `override` is the frame's `Pin` (or null) -- the golden file holds the
+    delta-form row there, and `diff` does not compare that field. Snapshots from
+    before turn 40 call `after_position` `after_register` (base + `register`).
     """
     seq = FrameSequence.load(conn)
     reg = {}
@@ -671,7 +757,7 @@ def snapshot(conn: sqlite3.Connection) -> list[dict]:
                 "centering": meta.get("centering"),
                 "base": base._asdict() if base is not None else None,
                 "register": reg.get(pid),
-                "after_register": _geometry(seq.row(pid, upto="register")),
+                "after_position": _geometry(seq.row(pid, upto="position")),
                 "override": pin._asdict() if pin is not None else None,
                 "final": _geometry(seq.row(pid, upto="override")),
             }
@@ -692,7 +778,7 @@ def diff(a: list[dict], b: list[dict], tol: float = 1e-6, top: int = 10) -> dict
     """Compare two snapshots frame by frame, matched by `product_id`.
 
     Reports frames only in `a` / only in `b`, how many common frames appear in
-    a different relative order, and for each of `base`, `after_register`,
+    a different relative order, and for each of `base`, `after_position`,
     `final` x {`zoom`, `rotation_deg`, `center_row`, `center_col`} the count of
     frames whose value moved by more than `tol`, with the `top` largest changes.
     A missing layer (null) compares as all-NULL fields.

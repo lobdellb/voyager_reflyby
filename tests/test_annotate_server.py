@@ -13,15 +13,17 @@ from voyager_flyby.annotate_server import _edit_state, create_app
 from voyager_flyby.stages.ingest import SCHEMA as METADATA_SCHEMA
 from voyager_flyby.stages.ingest import pickle_path
 from voyager_flyby.stages.normalize import SCHEMA as NORM_SCHEMA
+from voyager_flyby.stages.orb_solve import SCHEMA as ORB_SOLVE_SCHEMA
 from voyager_flyby.stages.register import SCHEMA as REGISTER_SCHEMA
 from voyager_flyby.stages.register_jump import SCHEMA as REGISTER_JUMP_SCHEMA
+from voyager_flyby.stages.rotation_fix import SCHEMA as ROTATION_FIX_SCHEMA
 from voyager_flyby.stages.saturn_centered_scaled import SCHEMA as SCALED_SCHEMA
 from voyager_flyby.stages.spice import SCHEMA_GEOMETRY
 
 CAMERA = config.INSTRUMENT_WA  # 1980-11-12 falls in the WA camera window
 
 
-def _frame(conn, images_dir, pid, hour, *, e=None, delta_e=None, bright_at=None):
+def _frame(conn, images_dir, pid, hour, *, e=None, delta_e=None, bright_at=None, review=None):
     conn.execute(
         "INSERT INTO image_metadata (product_id, image_time, instrument_name, filter_name, "
         "is_used) VALUES (?, ?, ?, 'CLEAR', 1)",
@@ -49,6 +51,17 @@ def _frame(conn, images_dir, pid, hour, *, e=None, delta_e=None, bright_at=None)
         "VALUES (?, ?, ?, 10.0, 10.0, 'both')",
         (pid, e, delta_e),
     )
+    conn.execute(
+        "INSERT INTO rotation_fix (product_id, frame_index, applied_delta_deg) VALUES (?, ?, 0.0)",
+        (pid, hour),
+    )
+    conn.execute(
+        "INSERT INTO orb_solve (product_id, frame_index, y_row, y_col, canvas_drow, canvas_dcol, "
+        "drow, dcol, rotation_deg, pinned, n_links, good_links, component, component_size, "
+        "component_pinned, review_kind, review_note) "
+        "VALUES (?, ?, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 1, 0, ?, ?)",
+        (pid, hour, review, None if review is None else "1 good link(s)"),
+    )
     image = np.full((1000, 1000), 50.0, dtype=np.float32)
     if bright_at is not None:
         r, c = bright_at
@@ -68,11 +81,17 @@ def app_and_db(tmp_path, images_dir):
         SCHEMA_GEOMETRY,
         REGISTER_SCHEMA,
         REGISTER_JUMP_SCHEMA,
+        ORB_SOLVE_SCHEMA,
+        ROTATION_FIX_SCHEMA,
     ):
         conn.executescript(schema)
     _frame(conn, images_dir, "F0", 0, bright_at=(500, 500))
-    _frame(conn, images_dir, "F1", 1, e=400.0, delta_e=400.0, bright_at=(500, 500))
-    _frame(conn, images_dir, "F2", 2, e=100.0, delta_e=100.0, bright_at=(500, 500))
+    _frame(
+        conn, images_dir, "F1", 1, e=400.0, delta_e=400.0, bright_at=(500, 500), review="few_links"
+    )
+    _frame(
+        conn, images_dir, "F2", 2, e=100.0, delta_e=100.0, bright_at=(500, 500), review="few_links"
+    )
     conn.commit()
     conn.close()
 
@@ -96,16 +115,19 @@ def test_index_serves_the_page(client):
     assert b"<html" in resp.data.lower()
 
 
-def test_group_returns_frames_in_bounds(client):
-    resp = client.get("/api/group?lower=0&upper=100")
+def test_group_returns_the_reviewed_frames(client):
+    resp = client.get("/api/group?kind=all")
     assert resp.status_code == 200
     pids = [f["product_id"] for f in resp.get_json()["frames"]]
-    assert pids == ["F1", "F2"]  # F0 is the chain seed, excluded
+    assert pids == ["F1", "F2"]  # F0 has no review kind
+    assert client.get("/api/group?kind=no_links").get_json()["frames"] == []
 
 
-def test_group_default_bounds_use_config(client):
+def test_group_defaults_to_all_and_refuses_an_unknown_kind(client):
     resp = client.get("/api/group")
     assert resp.status_code == 200  # does not error without query params
+    assert len(resp.get_json()["frames"]) == 2
+    assert client.get("/api/group?kind=nope").status_code == 400
 
 
 def test_frame_metadata_includes_prior_and_ellipse(client):
@@ -114,8 +136,9 @@ def test_frame_metadata_includes_prior_and_ellipse(client):
     body = resp.get_json()
     assert body["prior_product_id"] == "F0"
     assert body["frame_number"] == 1
-    assert body["delta_e"] == 400.0
-    assert body["attribution"] == "both"
+    assert body["good_links"] == 1
+    assert body["review_kind"] == "few_links"
+    assert body["review_note"] == "1 good link(s)"
     assert body["canvas_size"] == config.EXPORT_CANVAS_SIZE
     half = config.EXPORT_CANVAS_SIZE / 2.0
     xs = [p[0] for p in body["ellipse"]]
@@ -162,14 +185,16 @@ def _save_delta(conn, pid, drow, dcol, *, rot=0.0, scale=1.0):
 
 def test_edit_state_inverts_the_save_conversion(app_and_db):
     """Delta -> pin (save) -> delta (edit state) is the identity to 1e-9, at a
-    zoom that is not 1 and with a `register` offset under the frame."""
+    zoom that is not 1, with an ORB position under the frame and a rotation
+    correction on it."""
     _, db_path = app_and_db
     conn = db.connect(db_path)
     conn.execute("UPDATE saturn_centered_scaled SET zoom = 2.75, rotation_deg = -7.0")
     conn.execute(
-        "UPDATE register SET drow = 13.25, dcol = -41.5, canvas_drow = 36.4375, "
+        "UPDATE orb_solve SET drow = 13.25, dcol = -41.5, canvas_drow = 36.4375, "
         "canvas_dcol = -114.125"
     )
+    conn.execute("UPDATE rotation_fix SET applied_delta_deg = -1.8")
     conn.commit()
     rng = np.random.default_rng(31)
     for _ in range(25):
@@ -188,20 +213,20 @@ def test_edit_state_inverts_the_save_conversion(app_and_db):
             scale=delta["scale_factor"],
         )
         ctx = annotate.frame_context(conn, "F1")
-        state = _edit_state(annotate.get_override(conn, "F1"), ctx["current"])
+        state = _edit_state(annotate.get_override(conn, "F1"), ctx)
         for k, v in delta.items():
             assert state[k] == pytest.approx(v, abs=1e-9), k
     conn.close()
 
 
-def test_edit_state_follows_the_pin_when_register_moves(app_and_db, client):
-    """The pin is what was approved: after `register` moves under a pinned
+def test_edit_state_follows_the_pin_when_the_position_moves(app_and_db, client):
+    """The pin is what was approved: after the ORB position moves under a pinned
     frame, the edit state is the delta that still lands on the pin."""
     _, db_path = app_and_db
     conn = db.connect(db_path)
     _save_delta(conn, "F1", 7.0, 0.0)
     # zoom 1, so drow and canvas_drow are equal
-    conn.execute("UPDATE register SET drow = 5.0, canvas_drow = 5.0 WHERE product_id = 'F1'")
+    conn.execute("UPDATE orb_solve SET drow = 5.0, canvas_drow = 5.0 WHERE product_id = 'F1'")
     conn.commit()
     conn.close()
     state = client.get("/api/frame/F1").get_json()["edit_state"]
@@ -317,6 +342,8 @@ def test_save_endpoint_persists_and_stamps_jump_metrics(client):
     assert body["authored_base_zoom"] == 1.0
     assert body["authored_base_center_row"] == 500.0
     assert body["authored_register_drow"] == 0.0
+    assert body["authored_position_drow"] == 0.0
+    assert body["authored_rotation_fix_deg"] == 0.0
     # ... which converts back to the delta that was sent
     assert body["edit_state"]["canvas_drow"] == pytest.approx(3.0, abs=1e-9)
     assert body["edit_state"]["canvas_dcol"] == pytest.approx(-2.0, abs=1e-9)
@@ -325,7 +352,7 @@ def test_save_endpoint_persists_and_stamps_jump_metrics(client):
     assert body["attribution_at_flag"] == "both"
 
     # reflected back by the group listing and the frame endpoint
-    group = client.get("/api/group?lower=0&upper=100").get_json()["frames"]
+    group = client.get("/api/group").get_json()["frames"]
     assert next(f for f in group if f["product_id"] == "F1")["has_override"] is True
     state = client.get("/api/frame/F1").get_json()["edit_state"]
     assert state["canvas_drow"] == pytest.approx(3.0, abs=1e-9)

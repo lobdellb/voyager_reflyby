@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import numpy as np
 import pytest
+from orb_fresh import run_alignment
 from PIL import Image
 
 from voyager_flyby import config, db
@@ -248,6 +249,7 @@ def test_run_export_applies_register_override(conn, images_dir, tmp_path):
     )
     _fresh_register(conn, pid)
     conn.commit()
+    run_alignment(conn, images_dir)
 
     baseline_dir = run_export(
         "saturn_centered_scaled",
@@ -266,6 +268,7 @@ def test_run_export_applies_register_override(conn, images_dir, tmp_path):
         (pid, center + 60.0, center),
     )
     conn.commit()
+    run_alignment(conn, images_dir)  # a saved pin: re-solve, as `inv orb-solve` does
 
     overridden_dir = run_export(
         "saturn_centered_scaled",
@@ -815,7 +818,7 @@ def _fresh_register(conn, pid):
     db.mark_done(conn, "register", pid)
 
 
-def _scaled_rows(conn, zoom, rotation_deg):
+def _scaled_rows(conn, images_dir, zoom, rotation_deg):
     """Give every frame a saturn_centered_scaled row with this zoom and rotation
     (and a fresh zero `register` row on top)."""
     conn.execute(SCALED_SCHEMA)
@@ -829,6 +832,7 @@ def _scaled_rows(conn, zoom, rotation_deg):
         )
         _fresh_register(conn, r["product_id"])
     conn.commit()
+    run_alignment(conn, images_dir)
 
 
 @pytest.mark.parametrize(
@@ -856,7 +860,7 @@ def test_uncovered_canvas_is_black_on_every_render_path(
     is exactly the gap the bug came through (KI-10's lesson, again).
     """
     exportable.execute("UPDATE histogram_norm SET p01 = -50.0, p99 = 200.0")
-    _scaled_rows(exportable, zoom, rotation)
+    _scaled_rows(exportable, images_dir, zoom, rotation)
     out_dir = run_export(
         recipe,
         annotate=False,  # grayscale pixel comparison below; annotation is orthogonal

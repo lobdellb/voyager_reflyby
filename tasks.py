@@ -120,6 +120,104 @@ def register_jump(c, yes=False, db=None):
     _run_stage("register_jump", yes, db)
 
 
+@task(name="orb-features")
+def orb_features(c, yes=False, db=None):
+    """ORB keypoints for every film frame, blurred view (turn 40). Expensive (~10 min)."""
+    _run_stage("orb_features", yes, db)
+
+
+@task(name="orb-blemishes")
+def orb_blemishes(c, yes=False, db=None):
+    """The per-camera blemish map and each frame's surviving keypoints (seconds)."""
+    _run_stage("orb_blemishes", yes, db)
+
+
+@task(name="orb-matches")
+def orb_matches(c, yes=False, db=None):
+    """Every film frame matched against the 1-8, 10, 13 and 16 later. Expensive (~80 min)."""
+    _run_stage("orb_matches", yes, db)
+
+
+@task(name="rotation-fix")
+def rotation_fix(c, yes=False, db=None):
+    """Measure and correct episodes of wrong scheduled rotation, gated on the ring axis."""
+    _run_stage("rotation_fix", yes, db)
+
+
+@task(name="orb-links")
+def orb_links(c, yes=False, db=None):
+    """One shift per pair 1, 2, 3, 5 and 8 apart, under the corrected rotation (minutes)."""
+    _run_stage("orb_links", yes, db)
+
+
+@task(name="orb-solve")
+def orb_solve(c, yes=False, db=None):
+    """The film's positions from the ORB links and the hand pins (seconds), plus the
+    pinning review. Re-run after saving pins: `inv export` refuses until it has."""
+    _run_stage("orb_solve", yes, db)
+
+
+@task(name="orb-review")
+def orb_review(c, kind="all", out=None, db=None):
+    """List the frames worth a hand pin, from the last `inv orb-solve`.
+
+    Kinds: pin_conflict (a pin its links disagree with), no_links, loose_group
+    (one suggested frame per group not joined to the rest), few_links. Prints a
+    count per kind and writes the list (film order) to --out, default
+    scratch/orb_review.txt. Read-only.
+    """
+    from pathlib import Path
+
+    from voyager_flyby import annotate, config
+
+    conn = _connect_readonly(db or config.DB_PATH)
+    rows = annotate.review_group(conn, kind)
+    if not rows:
+        print("[orb-review] nothing listed (has `inv orb-solve` run?)")
+        return
+    path = Path(out) if out else config.REPO_ROOT / "scratch" / "orb_review.txt"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    times = dict(conn.execute("SELECT product_id, image_time FROM image_metadata"))
+    with path.open("w") as f:
+        f.write("frame\tproduct_id\timage_time\tgood_links\tkind\tpinned\tnote\n")
+        for r in rows:
+            f.write(
+                f"{r['frame_number']}\t{r['product_id']}\t{times.get(r['product_id'])}\t"
+                f"{r['good_links']}\t{r['review_kind']}\t{int(r['has_override'])}\t"
+                f"{r['review_note']}\n"
+            )
+    counts: dict[str, int] = {}
+    for r in rows:
+        counts[r["review_kind"]] = counts.get(r["review_kind"], 0) + 1
+    for k, v in counts.items():
+        print(f"[orb-review] {k}: {v}")
+    print(f"[orb-review] {len(rows)} frame(s) -> {path}")
+
+
+@task(name="vacuum-db")
+def vacuum_db(c, yes=False):
+    """Give the database file back the space dropped tables left (SQLite VACUUM).
+
+    Needs as much free disk again as the database while it runs. Prints the
+    sizes; does nothing without --yes.
+    """
+    import sqlite3
+
+    from voyager_flyby import config
+
+    size = config.DB_PATH.stat().st_size
+    conn = sqlite3.connect(config.DB_PATH)
+    free = conn.execute("PRAGMA freelist_count").fetchone()[0]
+    page = conn.execute("PRAGMA page_size").fetchone()[0]
+    print(f"[vacuum-db] {size / 1e9:.2f} GB, of which {free * page / 1e9:.2f} GB is free pages")
+    if not yes:
+        print("[vacuum-db] nothing done; re-run with --yes")
+        return
+    conn.execute("VACUUM")
+    conn.close()
+    print(f"[vacuum-db] now {config.DB_PATH.stat().st_size / 1e9:.2f} GB")
+
+
 @task(name="run-all")
 def run_all(c, yes=False, db=None):
     """Run every stage in dependency order (ingest through register_jump).
@@ -173,6 +271,12 @@ DERIVED = {
     "saturn_centered_scaled": "saturn_centered_scaled",
     "register": "register",
     "register_jump": "register_jump",
+    "orb_features": "orb_features",
+    "orb_blemishes": "orb_blemishes",
+    "orb_matches": "orb_matches",
+    "rotation_fix": "rotation_fix",
+    "orb_links": "orb_links",
+    "orb_solve": "orb_solve",
 }
 
 
@@ -375,18 +479,20 @@ def attribution_eval(c, out=None, n=None):
 
 @task(name="annotate-jumps")
 def annotate_jumps(c, port=None, allow_stale=False):
-    """Launch the browser-based jump-correction annotation tool.
+    """Launch the browser-based pin annotation tool.
 
-    Ensures register_jump is current (cheap, no image I/O), then serves the
-    tool at http://127.0.0.1:<port>/ until Ctrl-C. Open a browser to it
-    yourself; this task does not launch one. Saves land in `register_override`
-    (not derived, so `inv reset-derived` never touches it; its checked-in
-    backup is `inv export-overrides`, KI-44).
+    Ensures `orb_solve` is current (seconds once the ORB stages have run), then
+    serves the tool at http://127.0.0.1:<port>/ until Ctrl-C. Open a browser to
+    it yourself; this task does not launch one. Its frame list is the ORB
+    solve's pinning review (turn 40). Saves land in `register_override` (not
+    derived, so `inv reset-derived` never touches it; its checked-in backup is
+    `inv export-overrides`, KI-44). After saving, `inv orb-solve` re-solves and
+    refreshes the review; the tool does not re-solve by itself.
 
-    "Current" goes through the pipeline gate: while `register` is stale
-    and so pending, this exits until `inv register --yes` has run.
-    --allow-stale skips that gate (no stage runs, nothing is dirtied) and
-    serves the tool over whatever register_jump holds, with a warning.
+    "Current" goes through the pipeline gate: while an expensive ORB stage is
+    pending, this exits until it has run with --yes. --allow-stale skips that
+    gate (no stage runs, nothing is dirtied) and serves the tool over whatever
+    orb_solve holds, with a warning.
 
     Saves are stored as pins (absolute source-px centres) with the geometry
     they were authored against; the tool itself still edits deltas. Always
@@ -397,12 +503,12 @@ def annotate_jumps(c, port=None, allow_stale=False):
 
     if allow_stale:
         print(
-            "[annotate-jumps] WARNING: --allow-stale: register_jump was NOT brought up to "
-            "date; the ranking and geometry shown may be computed from stale inputs "
+            "[annotate-jumps] WARNING: --allow-stale: orb_solve was NOT brought up to "
+            "date; the review and geometry shown may be computed from stale inputs "
             "(see `inv status`)."
         )
     else:
-        _run_stage("register_jump")
+        _run_stage("orb_solve")
     app = create_app(_connect)
     app.run(port=port or config.REGISTER_ANNOTATE_PORT, debug=False)
 
@@ -1056,6 +1162,19 @@ def miss_gallery(c, min_inliers=8):
 def prep_video(c):
     """The plain and denoised ORB solves with pins, side by side in one video."""
     _frame_checks(c, "prep_video")
+
+
+@task(name="register-vs-orb-video")
+def register_vs_orb_video(c, yes=False):
+    """Off to the side (turn 40): the film as `register` placed it next to the film as
+    the rotation fix and ORB solve place it now, at gamma 0.5, with how far apart the
+    two are burned in. Writes data/cache/frame_checks/video/register_vs_orb.{mp4,csv,txt}.
+
+    Brings `orb_solve` and `register` up to date first (both gated behind --yes).
+    """
+    _run_stage("orb_solve", yes)
+    _run_stage("register", yes)
+    _frame_checks(c, "register_vs_orb_video")
 
 
 @task(pre=[orb_denoise_trial], name="miss-gallery-denoise")

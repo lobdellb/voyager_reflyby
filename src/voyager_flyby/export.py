@@ -543,7 +543,7 @@ def select_frames(
     Frame selection (is_used, camera-by-date, `EXPORT_EXCLUDED_FILTERS`,
     `since`/`until`, the dwell cut, the unnormalized-frame and nothing-to-export
     errors, `limit`) now lives in `placement.FrameSequence`; this returns its
-    rows composed `upto="register"`, the same centre as the old SQL fold
+    rows from `source="register"` composed `upto="position"`, the same centre as the old SQL fold
     (`center_row + COALESCE(register.drow, 0.0)`) on any row whose stamps are
     current, because the stage writes `drow = canvas_drow / zoom`. Rows are dicts
     rather than `sqlite3.Row`s; both support `r["x"]` and `r.keys()`.
@@ -552,13 +552,13 @@ def select_frames(
     `src/analysis/notebook_centering.py`). New code uses `FrameSequence`
     directly.
     """
-    seq = FrameSequence.load(conn, limit=limit, since=since, until=until)
-    return [seq.row(pid, upto="register") for pid in seq]
+    seq = FrameSequence.load(conn, limit=limit, since=since, until=until, source="register")
+    return [seq.row(pid, upto="position") for pid in seq]
 
 
 def preview_transform(base_row) -> Transform:
     """The geometry the annotation tool displays a frame at: a row composed
-    `upto="register"`, with a NULL zoom read as 1 and a NULL rotation as 0.
+    `upto="position"`, with a NULL zoom read as 1 and a NULL rotation as 0.
 
     The tool's deltas are authored against exactly this, so the save path
     (delta -> pin), the edit-state path (pin -> delta) and the preview
@@ -577,7 +577,7 @@ def effective_geometry(base_row, override_row) -> dict:
     """`base_row`'s placement adjusted by an override, through
     `placement.compose` -- the annotation tool's preview path.
 
-    `base_row` is a frame composed `upto="register"` (`FrameSequence.row`), or
+    `base_row` is a frame composed `upto="position"` (`FrameSequence.row`), or
     a candidate not-yet-saved edit state shaped the same way. `override_row`
     is one of:
 
@@ -591,6 +591,12 @@ def effective_geometry(base_row, override_row) -> dict:
 
     Either way the pin is applied by `compose`, so the tool's preview and
     `run_export` share one formula, not two that can drift (`KI-33`).
+
+    `base_row` is treated as the base: a stored pin that sets a rotation is
+    added to `base_row`'s rotation. That is the film's rule only when `base_row`
+    carries no rotation correction, so the annotation tool takes a stored pin's
+    placement from `FrameSequence.row(upto="override")` instead (turn 40) and
+    uses this for candidate deltas, whose rotation is relative to what it shows.
 
     A NULL zoom reads as 1 and a NULL rotation as 0, as this function always
     has. Returns `{center_row, center_col, zoom, rotation_deg}`.
@@ -623,14 +629,24 @@ def effective_geometry(base_row, override_row) -> dict:
 
 # The pipeline stages each recipe actually consumes. `basic` reads only the
 # brightness thresholds; `saturn_centered` adds SPICE's predicted centre; the
-# scaled recipes read the composed geometry -- base and `register` -- and
+# scaled recipes read the composed geometry -- the base, the rotation fix and
+# the ORB position solve (turn 40; `register` no longer places the film) -- and
 # nothing from spice_geometry directly (spice reaches them through the base,
-# whose own staleness the pipeline handles when the base is rebuilt).
+# whose own staleness the pipeline handles when the base is rebuilt). Every ORB
+# stage is listed, not just `orb_solve`, so a stale one upstream is named.
+ALIGN_STAGES = (
+    "orb_features",
+    "orb_blemishes",
+    "orb_matches",
+    "rotation_fix",
+    "orb_links",
+    "orb_solve",
+)
 RECIPE_STAGES = {
     "basic": ("normalize",),
     "saturn_centered": ("normalize", "spice"),
-    "saturn_centered_scaled": ("normalize", "saturn_centered_scaled", "register"),
-    "saturn_stabilized": ("normalize", "saturn_centered_scaled", "register"),
+    "saturn_centered_scaled": ("normalize", "saturn_centered_scaled", *ALIGN_STAGES),
+    "saturn_stabilized": ("normalize", "saturn_centered_scaled", *ALIGN_STAGES),
 }
 
 # Recipes that compose the geometry layers, so every frame needs a row in each.
@@ -663,8 +679,8 @@ def input_problems(conn: sqlite3.Connection, seq: FrameSequence, recipes: list[s
     recipes consume: a config change since the stage was recorded, stale
     consumed-input stamps, and pending work -- the last two restricted to the
     frames in *this* render, so `--limit`/`--since` judge only what they show.
-    For the geometry recipes, also every frame without a base or `register`
-    row. Empty when the render can be trusted.
+    For the geometry recipes, also every frame without a base, a rotation-fix
+    or an `orb_solve` row. Empty when the render can be trusted.
     """
     from voyager_flyby import pipeline
 
@@ -689,8 +705,13 @@ def input_problems(conn: sqlite3.Connection, seq: FrameSequence, recipes: list[s
             )
     if GEOMETRY_RECIPES & set(recipes):
         no_base = [pid for pid in seq if seq.transform(pid, upto="base") is None]
-        no_reg = [pid for pid in seq if seq.register_delta(pid) is None]
-        for what, ids in (("saturn_centered_scaled (base)", no_base), ("register", no_reg)):
+        no_rot = [pid for pid in seq if seq.rotation_delta(pid) is None]
+        no_pos = [pid for pid in seq if seq.position_delta(pid) is None]
+        for what, ids in (
+            ("saturn_centered_scaled (base)", no_base),
+            ("rotation_fix", no_rot),
+            ("orb_solve (position)", no_pos),
+        ):
             if ids:
                 out.append(
                     f"{len(ids)} of this render's {n} frame(s) have no {what} row, "
@@ -845,11 +866,10 @@ def run_export(
     if resume and not out_dir.is_dir():
         raise RuntimeError(f"cannot resume: {out_dir} does not exist")
 
-    # Every layer -- base, `register`, and the hand override (turn 31) -- is
-    # composed by `placement.compose` inside the sequence; the film is the one
-    # caller that asks for `upto="override"`. The `register` stage, the jump
-    # diagnostics and the annotation tool ask for lower layers, because they
-    # must keep seeing the un-annotated geometry they were built against.
+    # Every layer -- base, rotation fix, ORB position and the hand override --
+    # is composed by `placement.compose` inside the sequence; the film is the
+    # one caller that asks for `upto="override"`. The annotation tool asks for
+    # `upto="position"`, the geometry it overlays its candidate edit on.
     seq = FrameSequence.load(conn, limit=limit, since=since, until=until)
     frames = seq.rows  # metadata + base geometry; rendering uses seq.row(..., "override")
     if not frames:
@@ -926,6 +946,18 @@ def run_export(
             f"{dwell.total_seconds(dwell_entries):.0f}s = {held} frames, "
             f"inserted after video frame {dwell_at - 1}"
         )
+
+    # --triage also shows each frame's good ORB links and its pinning-review kind
+    link_review = {}
+    if triage_annotate and "orb_solve" in {
+        r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+    }:
+        link_review = {
+            r["product_id"]: (r["good_links"], r["review_kind"], r["pinned"])
+            for r in conn.execute(
+                "SELECT product_id, good_links, review_kind, pinned FROM orb_solve"
+            )
+        }
 
     font = _load_font() if annotate else None
     triage_font = _load_font(config.TRIAGE_ANNOTATE_FONT_SIZE) if triage_annotate else None
@@ -1026,6 +1058,12 @@ def run_export(
                     # pass turns up are explained the moment they're visible,
                     # with no notebook trip required.
                     flags = []
+                    if row["product_id"] in link_review:
+                        good, kind, pinned = link_review[row["product_id"]]
+                        lines.append(f"links {good}" + ("  pinned" if pinned else ""))
+                        colors.append(config.ANNOTATE_COLOR)
+                        if kind:
+                            flags.append(f"REVIEW: {kind.replace('_', ' ')}")
                     if is_fallback:
                         flags.append("FALLBACK: recipe placement failed, source-centred")
                     if was_clipped:

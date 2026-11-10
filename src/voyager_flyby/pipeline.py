@@ -109,6 +109,33 @@ class Stage:
         return None
 
 
+class WholeFilmStage(Stage):
+    """A stage computed over the whole film at once (turn 40), with one completion
+    row (`product_id = ''`).
+
+    Its inputs are other stages' rows and the hand pins, which a per-frame dirty or
+    a stamp cannot reach, so when it runs it records a digest of exactly what it
+    consumed (`db.record_inputs`, in the same transaction as its data and its
+    completion row), and it is pending whenever the current digest differs. Its
+    `run` returns at once when it is not pending, since `run_stages` calls every
+    stage in the order. Saving
+    a pin therefore makes `orb_solve` pending, and `inv export` refuses until it
+    has re-run.
+    """
+
+    def inputs_digest(self, conn: sqlite3.Connection) -> str | None:
+        """A digest of everything the stage reads; None while its inputs do not exist."""
+        raise NotImplementedError
+
+    def pending(self, conn: sqlite3.Connection) -> set[str]:
+        if STAGE_SCOPED not in db.done_ids(conn, self.name):
+            return {STAGE_SCOPED}
+        current = self.inputs_digest(conn)
+        if current is None or current != db.recorded_inputs(conn, self.name):
+            return {STAGE_SCOPED}
+        return set()
+
+
 def all_products_pending(
     conn: sqlite3.Connection, stage: str, present: set[str] | None = None, suffix: str = ""
 ) -> set[str]:
@@ -154,9 +181,15 @@ def registry() -> dict[str, Stage]:
     from voyager_flyby.stages.ingest import IngestStage
     from voyager_flyby.stages.normalize import NormalizeStage
     from voyager_flyby.stages.opus import OpusStage
+    from voyager_flyby.stages.orb_blemishes import OrbBlemishesStage
+    from voyager_flyby.stages.orb_features import OrbFeaturesStage
+    from voyager_flyby.stages.orb_links import OrbLinksStage
+    from voyager_flyby.stages.orb_matches import OrbMatchesStage
+    from voyager_flyby.stages.orb_solve import OrbSolveStage
     from voyager_flyby.stages.qc import QcStage
     from voyager_flyby.stages.register import RegisterStage
     from voyager_flyby.stages.register_jump import RegisterJumpStage
+    from voyager_flyby.stages.rotation_fix import RotationFixStage
     from voyager_flyby.stages.saturn_centered_scaled import SaturnCenteredScaledStage
     from voyager_flyby.stages.spice import SpiceStage
 
@@ -171,6 +204,12 @@ def registry() -> dict[str, Stage]:
         SaturnCenteredScaledStage(),
         RegisterStage(),
         RegisterJumpStage(),
+        OrbFeaturesStage(),
+        OrbBlemishesStage(),
+        OrbMatchesStage(),
+        RotationFixStage(),
+        OrbLinksStage(),
+        OrbSolveStage(),
     ]
     return {s.name: s for s in stages}
 
@@ -329,6 +368,8 @@ def _pending_reason(stage: Stage, conn: sqlite3.Connection, pending: set[str]) -
     if pending == {STAGE_SCOPED}:
         if not db.done_ids(conn, stage.name):
             return "never run (or its input does not exist yet)"
+        if isinstance(stage, WholeFilmStage):
+            return "its inputs have changed since it ran"
         return "the stage as a whole is pending"
     return f"{len(pending)} item(s) pending"
 

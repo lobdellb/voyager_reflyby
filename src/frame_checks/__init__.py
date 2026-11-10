@@ -10,6 +10,8 @@ Read in this order; each file can be run alone:
     rendering.py     film-style brightness, dwell stills, and the colour overlay
     inlier_video.py  one side-by-side video: minimum inliers 8 vs 5
     prep_video.py    one side-by-side video: the plain trial vs the denoised one
+    register_vs_orb_video.py  one side-by-side video: the film as `register` placed it vs
+                     the pipeline's rotation fix and ORB solve (turn 40)
     dense_matches.py every frame against many neighbours: keypoint matches, shifts, rotations
     rotation.py      measure rotation errors, solve for them, re-measure links with them fixed
     rotation_review.py  the rotation plot, stacked images and episode video

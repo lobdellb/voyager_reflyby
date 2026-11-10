@@ -1,7 +1,7 @@
 # Turn 40 (draft): ORB alignment and the rotation fix in the pipeline
 
-Status: a draft for discussion, written from the 2026-11-08 conversation. Nothing is built yet.
-The decisions are listed at the end; all are made.
+Status: approved on 2026-11-08 and built in this turn. The decisions are listed at the end; all
+are made. What the build found and measured is in `turns/40/results.md`.
 
 ## Why
 
@@ -151,7 +151,8 @@ Details:
 - **The annotation tool** shows frames with the corrected rotation applied, so any rotation set
   there includes it.
 - **Pins carry over to neighbours.** Pins go into the solve itself, so a pin pulls every frame
-  linked to it. This closes `KI-43`.
+  linked to it. That is a pin's translation; its rotation and scale stay its own frame's
+  (`KI-43` stays open for those).
 - **Stale check.** `inv export` refuses a render while `orb_solve` is out of date, so a pin saved
   without a re-solve is caught.
 
@@ -163,9 +164,12 @@ Details:
    - **linked groups not joined to the main group.** Link count misses these: a group can be well
      linked internally and still sit off as a block. The list names each group with a suggested
      frame to pin, and one pin moves the whole group;
-   - **pins that fight their links.** Each pin is held out in turn and its frame re-solved, which
-     takes about a minute for 109 pins. A frame that lands more than 25 px from its pin is listed.
-     That points to a bad pin or bad links nearby.
+   - **pins that fight their links.** A pinned frame is listed when at least two of its usable
+     links, and at least half, are off by more than 25 px in the final solve: the film breaks at
+     the pin. That points to a bad pin or bad links nearby. (Changed while building: holding each
+     pin out and re-solving flagged 78 of 109 pins, because a pin that corrects a drifting run
+     lands far from where its frame would be without it. That measures how much a pin moves its
+     frame, not whether it is wrong.)
 2. **The annotation tool** gets a way to pick frames from that list, or by link count, in place of
    `register_jump`'s ranking. Its auto-register refinement stays as it is.
 3. **Save a pin**, then run `inv orb-solve` (under a second), then `inv export --since … --until …`
@@ -207,6 +211,23 @@ Decided 2026-11-08:
    up to 2.5° in roll and link normally. Skipping it also means less code to read.
 7. **Keypoints and matches live in the pipeline database** (see *Storage* above).
 
+## Added while building (2026-11-08)
+
+- **Backups first:** the database copied to `data/cache/voyager_cache_pre_turn40.sqlite`, and the
+  pins exported to `data/cache/register_overrides_pre_turn40.json` (the checked-in pin file was
+  left alone).
+- **The review video is the real film:** `inv export --name saturn_stabilized --triage`, with a
+  `links N` line and a red `REVIEW: <kind>` line burned into each frame.
+- **An off-to-the-side comparison video** (requested): `inv register-vs-orb-video`, the film as
+  `register` placed it next to the film as the rotation fix and ORB solve place it, at gamma 0.5,
+  with how far apart they are and a list of the stretches that differ. It lives in
+  `src/frame_checks/`, not in the pipeline.
+- **The existing pinning tool** picks frames from a review-kind menu (all, no links, few links,
+  loose groups, pins that fight their links) in film order, shows the new placement, stores the
+  new placement it was made against (three stamp columns appended to the pin table, which is
+  never dropped), and brings `orb_solve` up to date when it starts.
+- **`inv run-all`** still runs `register` if it ever goes stale; `inv export` no longer needs it.
+
 ## Not in scope
 
 - Tuning ORB, the blur or the solve beyond what was judged.
@@ -218,6 +239,6 @@ Decided 2026-11-08:
 
 - `SPEC.md`: the new stages, the layer order, the pin rotation rule and the new tasks.
 - `KNOWN_ISSUES.md`:
-  - close `KI-63` and `KI-43`;
+  - close `KI-63`; note on `KI-43` that translation pins now carry to linked frames;
   - note on `KI-32` and `KI-35` that `register` is no longer what places the film;
   - add entries for whatever compromises the build makes.

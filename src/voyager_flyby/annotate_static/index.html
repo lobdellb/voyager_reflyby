@@ -7,8 +7,15 @@
 </head>
 <body>
 <header id="bar">
-  <label>lower % <input id="lower" type="number" min="0" max="100" step="1" value="0"></label>
-  <label>upper % <input id="upper" type="number" min="0" max="100" step="1" value="10"></label>
+  <label>review
+    <select id="kind">
+      <option value="all">all</option>
+      <option value="no_links">no links</option>
+      <option value="few_links">few links</option>
+      <option value="loose_group">loose groups</option>
+      <option value="pin_conflict">pins that fight their links</option>
+    </select>
+  </label>
   <label><input id="hide-annotated" type="checkbox"> hide annotated</label>
   <button id="reload-group">apply</button>
   <span id="group-readout">-</span>

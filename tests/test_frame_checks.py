@@ -164,3 +164,19 @@ def test_position_sd_is_small_when_pinned_and_large_when_alone():
     result.residual_px[:] = 1.0
     sd, _ = indicators.position_sd(4, links, result, pins, prior)
     assert sd[0] < sd[1] < sd[2] < sd[3]
+
+
+def test_local_apart_ignores_a_steady_offset_and_finds_a_one_frame_jump():
+    from types import SimpleNamespace
+
+    from frame_checks.register_vs_orb_video import local_apart
+
+    def at(row, col, zoom=2.0):
+        return SimpleNamespace(center_row=row, center_col=col, zoom=zoom)
+
+    left = [at(100.0 + k, 200.0) for k in range(40)]
+    right = [at(130.0 + k, 190.0) for k in range(40)]  # 60/20 canvas px off everywhere
+    right[20] = at(130.0 + 20 + 50, 190.0)  # one frame jumps 100 canvas px more
+    local = local_apart(left, right, window=11)
+    assert local[20] == np.float64(100.0)
+    assert np.delete(local, 20).max() < 1e-9

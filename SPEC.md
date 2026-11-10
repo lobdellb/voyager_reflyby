@@ -125,6 +125,17 @@ Guiding principles:
 | `saturn_centered_scaled` | `inv saturn-centered-scaled` | `saturn_centered_scaled` | `ingest`, `qc`, `spice` | yes (~15 min) |
 | `register`  | `inv register`  | `register`                                    | `ingest`, `qc`, `spice`, `normalize`, `cog`, `saturn_centered_scaled` | yes (~46 min) |
 | `register_jump` | `inv register-jump` | `register_jump`                       | `register`           | |
+| `orb_features` | `inv orb-features` | `orb_features`                       | `ingest`, `qc`, `normalize`, `saturn_centered_scaled` | yes (~15 min) |
+| `orb_blemishes` | `inv orb-blemishes` | `orb_blemishes`, `orb_blemish_map`   | `orb_features`       | |
+| `orb_matches` | `inv orb-matches` | `orb_matches`                          | `orb_blemishes`      | yes (~80 min) |
+| `rotation_fix` | `inv rotation-fix` | `rotation_fix`, `rotation_fix_episodes` | `orb_matches`, `normalize`, `cog` | |
+| `orb_links` | `inv orb-links` | `orb_links`                                | `rotation_fix`       | |
+| `orb_solve` | `inv orb-solve` | `orb_solve`                                | `orb_links`, `cog`   | |
+
+Since turn 40 the film is placed by the last six (*ORB alignment*). `register`
+and `register_jump` still run and stay current, but nothing the export renders
+reads them; they feed `inv register-jump-triage` and the off-to-the-side
+comparison video, and are to be retired once the ORB placement is trusted.
 
 `register` declares `cog` because it reads `image_cog` (the drag target and the
 correlator's anchor), and `normalize` because the film's frame list, which it
@@ -202,6 +213,30 @@ file is on disk; `register` and `register_jump` count **film frames**
 (`placement.FrameSequence`'s list) without a completion row, and `{""}` while
 that list cannot be built. Their `scope` is also the film's frames, so an
 orphan row for a frame since dropped from the film is never checked.
+`orb_features` does the same; `orb_matches` also counts a frame whose stored
+pairs are not the ones the film's list now calls for, or whose pairs' stamped
+`kept_digest`s no longer match `orb_blemishes` (*ORB alignment*).
+
+**Whole-film stages** (turn 40: `orb_blemishes`, `rotation_fix`, `orb_links`,
+`orb_solve`) are `pipeline.WholeFilmStage`s. Each is computed over the whole film
+at once and keeps one completion row (`product_id = ''`). Its inputs are other
+stages' rows and the hand pins, which a per-frame dirty or a stamp cannot reach,
+so when it runs it records a digest of exactly what it consumed, in the same
+transaction as its data and its completion row:
+
+```sql
+CREATE TABLE IF NOT EXISTS stage_inputs (
+  stage        TEXT PRIMARY KEY,
+  digest       TEXT NOT NULL,
+  recorded_at  TIMESTAMP NOT NULL
+);
+```
+
+Its `pending` is `{""}` when there is no completion row or when the current
+digest (`inputs_digest(conn)`, read-only) differs — reported as "its inputs have
+changed since it ran". Saving a pin changes `orb_solve`'s digest, so `inv export`
+refuses until `inv orb-solve` has re-run. Its `run` returns at once when it is not
+pending, since `run_stages` calls every stage in the order.
 
 **Config fingerprints.** A stage's fingerprint is `repr(value)` of every config
 key its code can read (derived, not declared — *Runtime config*), minus
@@ -281,30 +316,45 @@ other.
 A frame's placement is a `placement.Transform` — `(zoom, rotation_deg,
 center_row, center_col)`. The source pixel at `center_*` lands at the canvas
 centre; `zoom` magnifies and `rotation_deg` rotates about that centre. It is
-built from three kinds of layer, applied in one fixed order written down once,
-in `placement.LAYER_ORDER = ("base", "register", "override")`:
+built from four kinds of layer, applied in one fixed order written down once,
+in `placement.LAYER_ORDER = ("base", "rotation", "position", "override")`:
 
 1. **base** (absolute) — `saturn_centered_scaled`: the SPICE prediction plus
    the scale schedule, giving `zoom0`, `rot0` and `center0`. Scaling is part of
    the base, immediately following SPICE.
-2. **register** (translation delta) — a delta in **canvas px at base zoom**,
+2. **rotation** (rotation delta) — `rotation_fix.applied_delta_deg`, added to
+   the scheduled rotation: `rot = rot0 + delta`. Zero outside the episodes the
+   stage found and accepted. It is its own layer, not written into the base,
+   because `orb_features` depends on the base and the correction is measured from
+   its matches.
+3. **position** (translation delta) — a delta in **canvas px at base zoom**,
    converted once, inside the composer, by `center += delta / max(zoom0, 1e-6)`.
-   Row positive = down, col positive = right. Translations commute.
-   `register` measures on an unrotated, zoom-only view and its shift moves the
-   pivot before rotation, so the rotation pivot is the registered Saturn centre,
-   not a fixed canvas point. `register` runs before the hand override and never
-   sees it: a hand fix at frame N does not carry to frame N+1 (`KI-43`).
-3. **override** (a `placement.Pin`) — the hand correction. What a human approves
+   Row positive = down, col positive = right, unrotated, so the rotation pivot is
+   the corrected Saturn centre, not a fixed canvas point. For the film it is
+   `orb_solve.canvas_drow/dcol`: one least-squares fit over every frame, with the
+   hand pins inside it, so a pin at frame N moves every frame linked to it
+   (translation only: a pin's rotation and scale stay its own frame's, `KI-43`).
+4. **override** (a `placement.Pin`) — the hand correction. What a human approves
    in the annotation tool is "this source pixel sits at the canvas centre", so
    the translation is an **absolute** pin in source px (`pin_center_row/col`).
-   Where a pin exists it *is* the centre, whatever base and `register` say
-   beneath it, so a `register` re-run cannot move a frame the user has placed.
-   Rotation and scale stay **deltas on the base** (`rot = rot0 +
-   rotation_delta_deg`, `zoom = zoom0 * scale_factor`), applied once, last, about
-   the centre: they come from the schedule, and an absolute zoom would freeze the
-   frame's size so that a later schedule change made it pop against its
-   neighbours. A NULL base rotation counts as 0 when a pin applies and passes
-   through untouched otherwise.
+   Where a pin exists it *is* the centre, whatever the layers beneath it say, so
+   a re-run cannot move a frame the user has placed. Scale stays a **delta on
+   the base** (`zoom = zoom0 * scale_factor`) and rotation is relative to the base
+   too: a pin whose `rotation_delta_deg` is at least `PIN_ROTATION_TOL_DEG`
+   (0.01°) from 0 **sets** the rotation, `rot = rot0 + rotation_delta_deg`,
+   replacing the rotation layer; a pin without one keeps the rotation layer's
+   value (`placement.pin_sets_rotation`). Seven pins set a rotation by hand inside
+   the one episode the correction measures, and adding the two would count it
+   twice. Both apply once, last, about the centre: an absolute zoom would freeze
+   the frame's size so that a later schedule change made it pop against its
+   neighbours. A NULL base rotation counts as 0 when a rotation applies and
+   passes through untouched otherwise. `placement.effective_rotation(rot0, fix,
+   pin)` is the rotation rule alone, which the ORB stages vote and solve under.
+
+`FrameSequence.load(conn, source="register")` composes the film as it was before
+turn 40 — no rotation layer, `register.canvas_drow/dcol` as the position — for
+`jump_triage`, `export.select_frames`, the off-to-the-side trials and the
+`register`-vs-ORB comparison video.
 
 Worked example (frame 4223, `C3455607_GEOMED`):
 
@@ -321,9 +371,9 @@ Worked example (frame 4223, `C3455607_GEOMED`):
 `register` has since been re-run and now holds (45.0467, −6.0451) for this frame.
 The pin, and so the frame's final centre, did not move.)
 
-**`placement.compose(base, register_delta, pin, upto="override")`** is the one
-formula — pure, no DB. `upto` names the last layer applied; an unknown layer
-raises.
+**`placement.compose(base, position_delta, pin, upto="override",
+rotation_delta=None)`** is the one formula — pure, no DB. `upto` names the last
+layer applied; an unknown layer raises.
 
 **`placement.FrameSequence.load(conn, *, limit, since, until)`** builds the
 film's frame list once (`placement.select_rows`; the selection rules are under
@@ -331,10 +381,12 @@ film's frame list once (`placement.select_rows`; the selection rules are under
 
 - base — `saturn_centered_scaled` (a row with a NULL zoom or centre gives no
   base, and the frame's transform is `None`);
-- register — `canvas_drow/dcol`, the canvas px the stage measures in. A row whose
-  `zoom_used` differs from the current base zoom is stale and `inv export` refuses
-  it, so only an `--allow-stale` render can apply `canvas_*` at a zoom other than
-  the one it was measured at;
+- rotation — `rotation_fix.applied_delta_deg` (`source="film"`, the default);
+- position — `orb_solve.canvas_drow/dcol` (`source="film"`), or `register`'s
+  `canvas_drow/dcol` (`source="register"`), the canvas px each stage solves or
+  measures in. A `register` row whose `zoom_used` differs from the current base
+  zoom is stale; an `orb_features` row whose base stamps differ is stale, and
+  `inv export` refuses either;
 - override — a direct read of `register_override`'s pin columns (a table still in
   the old delta form raises, naming `inv migrate-overrides`).
 
@@ -347,11 +399,13 @@ upto)` is the one standard way to get neighbouring frames, clipped at the ends;
 raises `KeyError` for one. `override_review()` lists hand overrides that need a
 human look (*Jump-correction annotation tool*).
 
-Each caller asks for the layer it was built against: the `register` stage
-`upto="base"` (it produces the next layer and must never read its own output
-back), `jump_triage` and the annotation tool `upto="register"` (the
-un-annotated geometry `register_jump` measured and the tool overlays its edit
-on), and `run_export` `upto="override"`. `placement` must not import `export`
+Each caller asks for the layer it was built against: the `register` stage and the
+ORB stages `upto="base"` (they produce the next layers and must never read their
+own output back), `jump_triage` `upto="position"` of `source="register"` (the
+un-annotated geometry `register_jump` measured), the annotation tool
+`upto="position"` of the film (the geometry it overlays its edit on), and
+`run_export` `upto="override"`. `FrameSequence.position_delta(pid)` and
+`rotation_delta(pid)` return a frame's two delta layers. `placement` must not import `export`
 and no stage imports `export` (both enforced by tests), which keeps `register`'s
 derived config keys free of export-only keys.
 
@@ -434,8 +488,10 @@ invisible to the scan; no stage-reachable code uses it (`KI-49`).
 
 Derived key counts today (after exclusions): `ingest` 3, `qc` 0, `opus` 0,
 `horizons` 4, `normalize` 10, `cog` 5, `spice` 13, `saturn_centered_scaled` 21,
-`register` 36, `register_jump` 38. The sets are wider than strictly necessary
-(`KI-48`).
+`register` 36, `register_jump` 38, `orb_features` 41, `orb_blemishes` 41,
+`orb_matches` 42, `rotation_fix` 69, `orb_links` 43, `orb_solve` 67. The sets are
+wider than strictly necessary (`KI-48`): every ORB stage reaches the whole `orb`
+module, and `rotation_fix`/`orb_solve` the whole of `align`.
 
 **`config_exclude`** names keys whose value cannot shape a stage's output, each
 with a one-line reason; a test requires every excluded key to be in that stage's
@@ -445,7 +501,10 @@ keys** — `IMAGES_DIR`, `SOURCE_FILES_DIR`, `EXTERNAL_DIR`, `SPICE_DIR`,
 output depends on what is *at* the path, which its own completion rows track, not
 on the path string, and since paths are absolute, including them would dirty (and
 cascade from) the stage whenever the repo or cache moved. Plus `SPICE_NAIF_BASE`
-on `spice` (the download mirror; `SPICE_KERNELS` names the files). The
+on `spice` (the download mirror; `SPICE_KERNELS` names the files); `ORB_WORKERS`
+on `orb_features`, `orb_matches` and `orb_links` (how many processes share the
+work); and `PIN_ROTATION_TOL_DEG` on `register` and `register_jump`, which reach
+`placement.compose`'s override rule but never apply a pin. The
 consequence is that the **contents** of a data file a stage reads are not
 fingerprinted: after editing `image_quality_labels.json`, run `inv mark-dirty qc`
 (`KI-47`).
@@ -478,7 +537,14 @@ src/voyager_flyby/
 │   ├── spice.py
 │   ├── saturn_centered_scaled.py
 │   ├── register.py
-│   └── register_jump.py
+│   ├── register_jump.py
+│   ├── orb_common.py    # turn 40: film frames, stored keypoints, digests
+│   ├── orb_features.py
+│   ├── orb_blemishes.py
+│   ├── orb_matches.py
+│   ├── rotation_fix.py
+│   ├── orb_links.py
+│   └── orb_solve.py
 ├── spice_geom.py       # pure geometry maths (numpy only, kernel-free)
 ├── scale_schedule.py   # scale/centre/rotation maths
 │                       #   (numpy only, no DB, Pillow or SPICE)
@@ -488,6 +554,12 @@ src/voyager_flyby/
 ├── pointing_check.py   # is this frame's pointing contradicted by its own
 │                       #   pixels (numpy only); consumed by
 │                       #   saturn_centered_scaled
+├── orb.py              # turn 40: the blurred view, ORB keypoints, blemishes,
+│                       #   matches, the similarity fit, the shift vote;
+│                       #   binary columns (numpy + OpenCV, no DB)
+├── align.py            # turn 40: the least-squares position and rotation
+│                       #   solves, the pinning review, the ring-axis gate
+│                       #   (numpy/scipy/OpenCV, no DB)
 ├── register.py         # frame-to-frame alignment: output-scale patches,
 │                       #   global phase correlation, agreement-selected
 │                       #   peak, the drag's rate (numpy + PIL only)
@@ -506,7 +578,9 @@ src/voyager_flyby/
 
 `src/orb_trial/` is an off-to-the-side trial of ORB or SIFT keypoints plus a least-squares fit over
 all frames, and is **not a pipeline stage**: nothing in the film reads it, and the pipeline doesn't
-depend on it. It opens the pipeline database read-only, reads the image pickles, and writes only to
+depend on it. Its denoised ORB run and the rotation check below were moved into the pipeline in
+turn 40 (*ORB alignment*); the trial still compares against the pre-turn-40 film
+(`FrameSequence.load(source="register")`). It opens the pipeline database read-only, reads the image pickles, and writes only to
 `data/cache/orb_trial/` or, with `ORB_TRIAL_DETECTOR=SIFT`, `data/cache/sift_trial/` (each with its
 own `orb_trial.sqlite`, `features/`, `blemishes/`, `video/`, `report/`, `inspect/`). The detector is
 the only difference between the two runs. `compare_detectors` reads both and writes
@@ -532,6 +606,12 @@ pipeline database read-only and the trial's database. It does four things:
 - **Minimum inliers 8 vs 5.** One side-by-side video of the ORB solve with pins at both settings,
   with how far apart the two place each frame burned in, plus a CSV and a list of the stretches
   that differ. Its renders use the film's brightness and include the dwell stills.
+- **`register` vs the pipeline's ORB placement** (turn 40, `register_vs_orb_video.py`). The same
+  kind of video, read from the pipeline database: left the film as `register` placed it, right
+  the film as the rotation fix and ORB solve place it, pins on both, at gamma 0.5. Two measures:
+  `apart` (canvas px between the two placements, mostly slow drift in where the whole film sits)
+  and `local` (that difference less its 31-frame running median: a frame one film moves against
+  its neighbours and the other does not). The `<<<` flag and the `.txt` stretches use `local`.
 - **Plain vs denoised preparation.** The same kind of video (`video/orb_plain_vs_denoise.*`): the
   ORB solve with pins from the `plain` trial on the left and the `denoise` trial on the right, read
   from their two databases, at the trial videos' gamma 0.5. Its `.txt` lists, by stretch, the
@@ -1213,7 +1293,118 @@ The pure maths lives in `voyager_flyby.scale_schedule` (numpy only, no DB,
 Pillow or SPICE), so it unit-tests without fixtures.
 
 
+### ORB alignment (turn 40)
+
+Six stages that place the film: keypoints, a blemish map, matches between
+neighbouring frames, a correction to the scheduled rotation, one shift per pair,
+and one least-squares fit over every frame with the hand pins inside it. They
+replace `register` as the film's position (*Geometry model*). Every setting is
+the one the turn 37-39 trials were judged on (`src/orb_trial/`,
+`src/frame_checks/`; `turns/37`-`turns/39`), with the blurred preparation of
+`KI-63`. The maths is in `orb.py` and `align.py` (no DB); the stages are in
+`stages/orb_*.py` and `stages/rotation_fix.py`. All of it is stored in the
+pipeline database; arrays are **binary columns**: an array's raw little-endian
+bytes in the column's fixed type (`orb.to_blob`/`from_blob`), never pickles.
+
+**Run order and placement order differ.** The stages run features → blemishes →
+matches → rotation fix → links → solve, but the rotation correction is applied
+directly on the scheduled rotation, before the position (*Geometry model*). It has
+to be measured after matching, because it is measured from the matches; nothing
+before `orb_links` uses a rotation. ORB describes each keypoint relative to its own
+orientation, so a few degrees between frames do not stop a match, and keypoints
+are found on the frame's own unrotated view.
+
+**`orb_features`** (per film frame; expensive, ~15 min with `ORB_WORKERS` = 2).
+Each frame is prepared (`orb.build_view`): padding is only exact zeros joined
+(4-connected) to the border, so the scattered exact-zero pixels of a clear-filter
+sky stay scene; dropouts are only runs of at least `ORB_DROPOUT_MIN_RUN_PX` (9)
+sub-floor pixels along a row; the image is clamped to `NORMALIZE_PEDESTAL_FLOOR_DN`
+and blurred by a Gaussian of `ORB_BLUR_SIGMA_SOURCE_PX` (1 source px), then
+square-root stretched between the 1st and 99.8th percentiles of its own scene
+pixels, resampled by the frame's zoom without rotation, reaching
+`ORB_VIEW_REACH_PX` (1100) canvas px from the base centre. Keypoints are not taken
+within `ORB_EDGE_ERODE_SOURCE_PX` (15) source px of padding or a dropout. ORB:
+`ORB_MAX_FEATURES` (4000) strongest, `ORB_FAST_THRESHOLD` 3, OpenCV's 8 levels at
+1.2. Workers read only the image pickles; the main process writes each row with
+its completion row.
+
+| column | meaning |
+|---|---|
+| `n_keypoints`, `mask_fraction` | how many; the share of the view they were allowed in |
+| `source_rc` | float32 (row, col) pairs, source px |
+| `response`, `octave` | float32, int16 |
+| `descriptors` | 32 uint8 per keypoint |
+| `features_digest` | a hash of the keypoints, which `orb_blemishes` digests |
+| `in_base_zoom`, `in_base_center_row`, `in_base_center_col` | stamps against `saturn_centered_scaled` |
+
+A view position is not stored: `v = (source − c0) · zoom` (`orb.view_positions`).
+
+**`orb_blemishes`** (whole film). Per camera, the number of frames with a keypoint
+in each 4-source-px bin; a bin is a blemish when it is in at least 1% of frames and
+at least 3× its 15-bin neighbourhood's median (relative, because Saturn sits in
+much the same place all mission). `orb_blemish_map` holds `counts` (int32) and
+`flagged` (uint8) per camera; `orb_blemishes` holds per frame `kept` (one packed
+bit per keypoint, `numpy.packbits`), `n_kept`, `n_removed` and `kept_digest`
+(the features digest and the kept bits).
+
+**`orb_matches`** (per film frame, a frame owning the pairs that start at it;
+expensive, ~80 min). Every frame against the frames `ORB_MATCH_OFFSETS` (1-8, 10,
+13, 16) later in the film list, over surviving keypoints: Hamming brute force,
+Lowe's ratio 0.8, the `ORB_MAX_MATCHES` (800) closest. Each pair row stores the
+matches as `ia`, `ib` (uint16 keypoint indices into `orb_features`) and `dist`
+(uint16), the stamps `kept_digest_a/b`, and a RANSAC rotation + scale + shift fit
+(`fit_inliers`, `fit_rot_deg` as θ in `v_b = s R(θ) v_a + t`, `fit_scale`,
+`fit_spread_px`), which assumes no rotation. The workers never touch the
+database: the main process hands each block of 200 frames its keypoints and
+writes the results.
+
+**`rotation_fix`** (whole film). Each believed fit (≥15 inliers spread ≥60 px, scale
+within 3% of 1) measures `delta_a − delta_b = θ − (rot_a − rot_b)`. Two robust
+solves (`align.solve_rotation`, on the position solver with one axis): a strong
+pull toward the schedule (0.1) detects episodes, a weak one (0.001) measures their
+size. Both are median-smoothed over 5 frames **within each filter**, since the
+roll differs between the filters of a colour sequence. An episode is a run of
+supported frames with a smoothed error ≥0.75°, merged across gaps of 15, of at
+least 5 frames. **The ring-axis gate** (decided 2026-11-08): each frame of the
+episode, centred on its CoG, is rendered at film brightness at its scheduled and
+its corrected rotation, and the long axis of its bright pixels is measured from
+second moments (frames touching the pane edge or less elongated than 1.5 are not
+used); the episode is applied only if the scatter of that axis inside it, about
+the median corrected axis of the episode and 40 frames either side, falls by at
+least `ROTFIX_AXIS_MIN_CUT` (25%). Hand pin rotations are not used. Tables:
+`rotation_fix` (one row per film frame: raw, smoothed and detection values,
+`episode_first_index`, `applied_delta_deg` — the rotation layer — and
+`pin_delta_deg` for comparison) and `rotation_fix_episodes` (bounds, peak, the
+axis scatter before and after, `accepted`).
+
+**`orb_links`** (whole film). For the pairs `ALIGN_LINK_OFFSETS` (1, 2, 3, 5, 8)
+apart, each match becomes a candidate shift `R_b v_b − R_a v_a` at each frame's
+effective rotation, and the largest group within a tolerance of
+`max(3, 1.5 · zoom)` canvas px wins (`orb.vote`, deterministic), tightened once
+about its mean; the largest group well away from it is the runner-up. A row whose
+kept digests, rotations and zooms are unchanged is carried over, so a pin that
+changes one frame's rotation re-votes only that frame's pairs.
+
+**`orb_solve`** (whole film, under two seconds). A link is usable with ≥8 inliers
+and at least 1.5× its runner-up; its weight is `min(inliers, 50)/50`. The solve
+(`align.solve`) has one unknown per frame in rotated canvas px: links, pins at
+weight 10⁴ (each pin's centre as a `y` at its frame's effective rotation), a pull
+of 10⁻³ toward the CoG target, a ridge of 10⁻⁸, Cauchy reweighting tightening from
+200 to 6 px. The row stores `y`, the position layer `canvas_drow/dcol` (`R⁻¹ y`)
+and `drow/dcol` (source px), and **the pinning review** (`align.review`):
+
+| column | meaning |
+|---|---|
+| `n_links`, `good_links` | usable links touching the frame; of those, final robust weight > 0.5 |
+| `component`, `component_size`, `component_pinned` | the group joined by good links |
+| `pin_link_px` | a pinned frame: the median final residual of its usable links |
+| `review_kind`, `review_note` | first that applies: `pin_conflict` (a pinned frame where the film breaks: at least two of its usable links, and at least half, are off by >25 px in the final solve -- the pin wins the fit, so either it or the frames around it are wrong), `no_links`, `loose_group` (the middle frame of a group of ≥2 not joined to the largest and holding no pin), `few_links` (1-2 good links) |
+
 ### Frame-to-frame registration
+
+Since turn 40 this stage no longer places the film; `orb_solve` does. It still
+runs and stays current, for `register_jump`, `inv register-jump-triage` and the
+`register`-vs-ORB comparison video.
 
 **Depends on:** `ingest`, `qc`, `spice`, `normalize`, `cog`, `saturn_centered_scaled`
 **Populates:** `register` (one row per **rendered** frame — the chain runs over
@@ -1575,8 +1766,8 @@ and dirties nothing; `--db PATH` reads another database (e.g. a scratch copy).
 
 **Placement comes from the geometry model.** `run_export` loads
 `FrameSequence.load(conn, limit, since, until)` once and renders each frame from
-`seq.row(pid, upto="override")` — base, `register` and the hand override composed
-by `placement.compose` (*Geometry model*). There is no SQL fold of `register`
+`seq.row(pid, upto="override")` — base, rotation fix, ORB position and the hand
+override composed by `placement.compose` (*Geometry model*). There is no SQL fold
 and no separate override merge in the export.
 
 **Stale or incomplete inputs stop the render before anything is written** —
@@ -1588,17 +1779,18 @@ before the run directory exists, so a refused export leaves nothing behind.
 |---|---|
 | `basic` | `normalize` |
 | `saturn_centered` | `normalize`, `spice` |
-| `saturn_centered_scaled` | `normalize`, `saturn_centered_scaled`, `register` |
-| `saturn_stabilized` | `normalize`, `saturn_centered_scaled`, `register` |
+| `saturn_centered_scaled` | `normalize`, `saturn_centered_scaled`, and the six ORB stages (`export.ALIGN_STAGES`) |
+| `saturn_stabilized` | the same |
 
 A config change is reported whole; stale stamps and pending work are counted only
 over **this render's frames**, so `--limit`/`--since` judge only what they show.
-For the two geometry recipes every frame must also have a base and a `register`
-row. Any problem raises `StaleInputs`; `inv export` prints the list and exits 1.
+For the two geometry recipes every frame must also have a base, a `rotation_fix`
+and an `orb_solve` row. A pin saved since `orb_solve` last ran makes it pending,
+so the export refuses until `inv orb-solve`. Any problem raises `StaleInputs`; `inv export` prints the list and exits 1.
 **`--allow-stale`** renders anyway: it writes the list to `<run_dir>/stale.txt`,
 prints it, and burns `STALE INPUTS: see stale.txt` into every frame's caption,
-forcing annotation on (as `--triage` does). While `register` is stale, every
-scaled or stabilized export needs it.
+forcing annotation on (as `--triage` does). `register` is no longer checked: the
+film does not read it.
 
 **Every run writes `<run_dir>/override_review.txt`** — `product_id<TAB>reason`
 per entry of `FrameSequence.override_review()`, empty when there are none — and
@@ -1661,7 +1853,9 @@ text (`TRIAGE_ANNOTATE_FONT_SIZE` vs `ANNOTATE_FONT_SIZE`) on a solid background
 box (`TRIAGE_ANNOTATE_BG_COLOR`), so it stays legible against whatever the frame
 holds. It implies annotation even with `--no-annotate`, and always wins if both
 are given. It draws the same three lines as the default annotation
-(frame/time/product_id), plus a red (`TRIAGE_FLAG_COLOR`) `FALLBACK` line when
+(frame/time/product_id), then (turn 40, when `orb_solve` exists) `links N` — the
+frame's good ORB links — with `pinned` on a pinned frame, and a red `REVIEW:
+<kind>` line when the pinning review lists it, plus a red (`TRIAGE_FLAG_COLOR`) `FALLBACK` line when
 that recipe's placement fell back to source-centred and/or a `CLIPPED` line
 when the source ran past the canvas edge — the two failure modes the render
 loop already computes per frame, surfaced on the frame itself. The intended
@@ -2153,23 +2347,23 @@ loop as `register-jump-triage`, just fed a different bucketing.
 
 **`inv annotate-jumps [--port N] [--allow-stale]`** serves a local browser page, at
 `http://127.0.0.1:5057/` by default (`REGISTER_ANNOTATE_PORT`), for
-hand-correcting the frames `register_jump` flags — the tool `KI-32`'s
-resolution was pointed at (turn 29/30's finding that further correlator work
-was not expected to close it). Ensures `register_jump` is current first,
-same as `inv register-jump-triage`, through the pipeline — so while `register`
-is stale it exits at the expensive gate. `--allow-stale` skips that
-step (no stage runs, nothing is dirtied) and serves the tool over whatever
-`register_jump` holds, with a warning. It writes nothing else to the database
+hand-pinning the frames the ORB solve's pinning review lists (turn 40; before
+that, the frames `register_jump` flagged). Ensures `orb_solve` is current first,
+through the pipeline — so while an expensive ORB stage is pending it exits at the
+gate. `--allow-stale` skips that step (no stage runs, nothing is dirtied) and
+serves the tool over whatever `orb_solve` holds, with a warning. The loop is: pin
+a frame, `inv orb-solve`, export the stretch, look; the tool does not re-solve by
+itself, and one pin moves every frame linked to it, so pin one frame of a bad
+stretch and re-solve before pinning its neighbours. It writes nothing else to the database
 until a frame is explicitly saved. It has no `--db` (`KI-53`).
 
-**Selection.** The page's top bar sets a lower/upper `delta_e` percentile
-bound (default 0–10%, `REGISTER_ANNOTATE_DEFAULT_LOWER_PCT`/`_UPPER_PCT`,
-matching turn 30's `worst_10pct`), live-adjustable rather than fixed to the
-three canned triage bands — `annotate.ranked_group` slices
-`jump_triage.ranked_jumps`'s full worst-first list by **count**
-(`round(n * pct / 100)`), the same boundary convention as
-`jump_triage.band_for_rank`. Navigation (prev/next) moves within that group
-only.
+**Selection.** The page's top bar picks a review kind — all, no links, few
+links, loose groups, pins that fight their links — and `annotate.review_group`
+lists the film frames `orb_solve` gave that kind, in film order, each with its
+good links and note (`GET /api/group?kind=`; an unknown kind is a 400). "hide
+annotated" drops frames that already have a pin. Navigation (prev/next) moves
+within that group only. The frame readout shows the frame number, good links and
+the review note; the list is as current as the last `inv orb-solve`.
 
 **Two panels**, both built from the current frame and its predecessor:
 
@@ -2232,42 +2426,52 @@ already placed it roughly right. Rotation/scale are not auto-refined.
 | `authored_base_zoom`, `authored_base_rotation_deg`, `authored_base_center_row`, `authored_base_center_col` | stamps: the `saturn_centered_scaled` row it was authored against |
 | `authored_register_drow`, `authored_register_dcol` | stamps: the `register` `drow/dcol` (source px) it was authored against |
 | `updated_at` | ISO timestamp |
+| `authored_rotation_fix_deg`, `authored_position_drow`, `authored_position_dcol` | turn 40 stamps: the rotation correction and `orb_solve` `drow/dcol` (source px) it was authored against. Appended in place (`db.ensure_columns`), so NULL on pins saved before |
 
-The stamps are read **raw** from `saturn_centered_scaled` and `register`
-(`annotate.authored_stamps`, NULLs included). They are an audit trail, and they
+The stamps are read **raw** from `saturn_centered_scaled`, `register`,
+`rotation_fix` and `orb_solve` (`annotate.authored_stamps`, NULLs included). They are an audit trail, and they
 drive the review list.
 
 **The tool still edits in deltas** — a canvas translation at the displayed zoom
-plus rotation and scale deltas — on top of the frame composed `upto="register"`
-(`annotate.frame_context`), and converts at the edges:
+plus rotation and scale deltas — on top of the frame composed `upto="position"`
+(`annotate.frame_context`: base, rotation fix and ORB position, so the rotation
+shown carries the correction), and converts at the edges:
 
 - **Save** (`POST /api/frame/<id>/save`) receives the delta, as it always has;
   `annotate.save_from_delta` turns it into a pin against the geometry the tool is
   displaying (`placement.pin_from_delta` of `export.preview_transform(current)`:
   `pin = centre + canvas_d / zoom`, NULL zoom read as 1) and upserts the full row
-  with the stamps. A save always replaces the row rather than composing with it
+  with the stamps. The stored rotation delta is relative to the base: the
+  frame's rotation correction plus the edit, so a save with no rotation edit keeps
+  exactly the rotation shown (a total within `PIN_ROTATION_TOL_DEG` of 0 on a
+  corrected frame reads as "not set" and keeps the correction: `KI-64`). A save always replaces the row rather than composing with it
   (the frontend tracks the total correction). The response is the stored row
   plus the `edit_state` it converts back to (the frontend does not read it). A
   frame not in the film's frame list gets a 404.
-- **Edit state** (`annotate_server._edit_state(override, current)`) turns a
+- **Edit state** (`annotate_server._edit_state(override, ctx)`) turns a
   stored pin back into the delta the frontend edits, against the same displayed
-  geometry (`placement.delta_from_pin`: `canvas_d = (pin − centre) * zoom`) —
-  the exact inverse of the save. If `register` has moved under a pinned frame
-  since the save, the delta shown is whatever now places the frame at its pin.
-- **Readers of a stored row** — `prior.png` and auto-register's prior frame — go
-  through `export.effective_geometry`'s pin path.
+  geometry (`placement.delta_from_pin`: `canvas_d = (pin − centre) * zoom`; a
+  set rotation less the correction, else 0) — the exact inverse of the save. If
+  the ORB position has moved under a pinned frame since the save, the delta shown
+  is whatever now places the frame at its pin.
+- **Readers of a stored row's placement** — `prior.png` and auto-register's prior
+  frame — take the film's own composed geometry, `frame_context(...)["prior_final"]`
+  (`FrameSequence.row(upto="override")`).
 
 `export.effective_geometry(base_row, override_row)` is a thin wrapper over
 `placement.compose`: given a pin-form row it reads the pin with
 `placement.pin_from_row` (the same read `FrameSequence` does); given the tool's
 candidate delta it builds a `Pin` with `placement.pin_from_delta`; either way the
 pin is applied by `compose`, so the tool's preview and the film share one formula
-(`KI-33`). It lives in `export.py` so the export never imports `annotate`, and
-`annotate.py` re-exports it.
+(`KI-33`). It treats `base_row` as the base, which is the film's rule only for a
+frame with no rotation correction, so the tool uses it for the candidate delta
+(whose rotation is relative to what is shown) and not for stored pins. It lives in
+`export.py` so the export never imports `annotate`, and `annotate.py` re-exports
+it.
 
 **`run_export` applies the pins** through `FrameSequence` (`upto="override"`);
 the `register` stage, `register_jump` and `jump_triage` ask for lower layers and
-never see them. **`FrameSequence.override_review()`** lists, in film order,
+never see them. `orb_solve` does see them: they are anchors of its fit. **`FrameSequence.override_review()`** lists, in film order,
 `(product_id, reason)` for an override whose rotation delta is non-zero and
 whose `authored_base_rotation_deg` differs from the current base rotation by
 more than 1e-9, or whose scale factor is not 1 and whose `authored_base_zoom`
@@ -2452,16 +2656,27 @@ database without running a stage: `status`, `geometry-snapshot`,
 pair, `lint`, `test`, and the notebook launchers.
 
 - `inv ingest`, `inv qc`, `inv opus`, `inv horizons`, `inv normalize`, `inv cog`,
-  `inv spice`, `inv saturn-centered-scaled`, `inv register`, `inv register-jump`
-  — each `[--yes] [--db PATH]`. Without `--yes`, a chain containing an expensive
+  `inv spice`, `inv saturn-centered-scaled`, `inv register`, `inv register-jump`,
+  `inv orb-features`, `inv orb-blemishes`, `inv orb-matches`, `inv rotation-fix`,
+  `inv orb-links`, `inv orb-solve` — each `[--yes] [--db PATH]`. Without `--yes`, a chain containing an expensive
   stage with pending work starts nothing, names every such stage with why and
   its cost, and exits 1. `--db PATH` runs against another database (e.g. a
   scratch copy).
 - `inv run-all [--yes] [--db PATH]` — every stage exactly once in dependency
-  order, `ingest` through `register-jump`, through the same gate.
+  order, `ingest` through `orb-solve`, through the same gate.
+- `inv orb-review [--kind K] [--out P] [--db PATH]` — the pinning review from the
+  last `inv orb-solve`: a count per kind, and the list in film order (frame,
+  product id, time, good links, kind, pinned, note) written to
+  `scratch/orb_review.txt` by default. Read-only.
+- `inv vacuum-db [--yes]` — SQLite `VACUUM`: gives the file back the space dropped
+  tables leave (dropping `orb_features` frees about 1.6 GB inside the file, not on
+  disk). Needs as much free disk again while it runs; prints sizes only without
+  `--yes`.
 - `inv reset-derived [--yes]` — drop every table derived from QC's verdicts
   (`histogram_norm`, `image_cog`, `spice_geometry`, `saturn_centered_scaled`,
-  `register`, `register_jump`) and
+  `register`, `register_jump`, and the six ORB stages' main tables; their second
+  tables, `orb_blemish_map` and `rotation_fix_episodes`, are rewritten when the
+  stage re-runs) and
   clear their `pipeline_state` rows, so the next `run-all` rebuilds them from
   nothing. Without `--yes` it prints what it would drop and exits. It leaves
   `ingest` alone (expensive, and independent of the labels) along with
@@ -2509,9 +2724,9 @@ pair, `lint`, `test`, and the notebook launchers.
   `register_jump.attribution`'s classification, bucketed into
   `fail_correlator`/`fail_anchor`/`fail_both`/`good`. Blocked likewise.
 - `inv annotate-jumps [--port N] [--allow-stale]` — serve the browser-based
-  jump-correction annotation tool at `http://127.0.0.1:5057/` (`KI-32`).
-  `--allow-stale` skips bringing `register_jump` up to date (needed while
-  `register` is stale). No `--db` (`KI-53`).
+  pin annotation tool at `http://127.0.0.1:5057/`, over the ORB solve's pinning
+  review. `--allow-stale` skips bringing `orb_solve` up to date. No `--db`
+  (`KI-53`).
 - `inv export-overrides [--path P] [--db PATH]` / `inv import-overrides [--path P]
   [--db PATH]` — dump `register_override` to / restore it from
   `data/inputs/register_overrides.json` (format 2; import also accepts format 1)
@@ -2554,6 +2769,12 @@ pair, `lint`, `test`, and the notebook launchers.
 - Frame checks on the ORB trial (`src/frame_checks/`; writes `data/cache/frame_checks/` only):
   - `inv inlier-video` — the ORB solve with pins at minimum inliers 8 and 5, side by side.
   - `inv prep-video` — the plain and denoised ORB solves with pins, side by side.
+  - `inv register-vs-orb-video [--yes]` — the film as `register` placed it (left) next to the
+    film as the rotation fix and ORB solve place it (right), at gamma 0.5, with the distance
+    between them, the rotation difference, `register`'s agreement and the ORB good links
+    burned in; `video/register_vs_orb.{mp4,csv,txt}`, the `.txt` listing the stretches that
+    differ locally (one film jumps, the other does not) with video times. Brings `orb_solve` and
+    `register` up to date first.
   - `inv miss-gallery-denoise` — dense matching, rotation, indicators, planted errors, gallery and
     summary on the denoised trial, in `data/cache/frame_checks_denoise/`.
   - `inv frame-checks-matches` — dense matching; finished chunks are skipped.

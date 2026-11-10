@@ -50,10 +50,10 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-29 | Some telemetry arrives as random bytes, giving bright noise bands | Limitation | Open (external) — documented in turn 15 |
 | KI-30 | The archive's `_CALIB` product renders 18 frames at half scale | Defect | Open (external) — excluded in turn 15 |
 | KI-31 | Registration's confidence measure was evaluated at the negated shift | Defect | **Fixed in turn 19** |
-| KI-32 | Large frame-to-frame shifts near closest approach are applied with nothing to gate them | Compromise | Open — mitigated turn 21 (KI-35), not closed |
+| KI-32 | Large frame-to-frame shifts near closest approach are applied with nothing to gate them | Compromise | Open — mitigated turn 21 (KI-35), not closed; since turn 40 `register` does not place the film |
 | KI-33 | `notebook-centering`'s correlation-surface panel assumes its `df` ordering matches `register`'s chain, unverified per-frame | Compromise | Open (deliberate) |
 | KI-34 | Registration whitening is now γ=0.25 (was full PHAT); a real improvement on one pair, a real regression on the closing-WA tail | Compromise | Open — adopted, not validated |
-| KI-35 | Closing-WA loss of lock (KI-32): an offset clamp and a CoG-proximity prior, measured — unmatched 43%→2.5% on the bad segment, but not a cure | Compromise | Open — improved, not closed |
+| KI-35 | Closing-WA loss of lock (KI-32): an offset clamp and a CoG-proximity prior, measured — unmatched 43%→2.5% on the bad segment, but not a cure | Compromise | Open — improved, not closed; since turn 40 `register` does not place the film |
 | KI-36 | Rotation zeroed during untrusted pointing (turn 7) read as a visible tilt snap/wobble; now carries the last trusted value forward instead | Compromise | Fixed in turn 23 for KI-16 clusters; degraded window improved, not closed |
 | KI-37 | The filter-comparison video (`inv filter-compare`) reuses per-image `histogram_norm` normalization, which can mask the absolute brightness differences it exists to show | Compromise | Open, by design (turn 24) |
 | KI-38 | CLEAR frames from 1980-08-23..11-08 (approach) are genuinely overexposed at source — ~4x the passband width of a color filter, shot at longer exposure, not shorter; median disk DN sits at the frame's own 99th percentile | Limitation | Open — measured, not fixed |
@@ -61,7 +61,7 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-40 | `register.prepare_working`'s robust scale estimate is exactly 0 (reporting "no usable pixels") on a synthetic render whose background is >50% exactly-flat black — real frames never trigger this, since sensor noise means "empty" sky always has some variance | Limitation | Found and mitigated in turn 29 (`add_noise_floor`, outside `register.py`); `register.py` itself unchanged. Direction parked as of turn 29, not pursued further |
 | KI-41 | `register.select_shift`'s `ok`/`agreement` gate isn't a reliable confidence signal on low-texture synthetic frames: 8.2% of `ok=True` results in the full turn 29 run have >20px recovery error, some as bad as 486px, concentrated at large `distance_frac` and large offsets where the frame is mostly flat ring edge/limb with little texture | Limitation | Found in turn 29's full 5,184-configuration run; not fixed. Direction parked as of turn 29, not pursued further |
 | KI-42 | `register_jump`'s correlator/anchor `attribution` is a heuristic ratio split, not an exact decomposition of the drag recurrence, and does not separately account for the offset clamp | Compromise | Open (turn 33: found not to work) |
-| KI-43 | the annotation tool's rotation/scale corrections (`register_override.rotation_delta_deg`/`scale_factor`) are independent per frame, not propagated down the chain the way translation is; whether bad-rotation/scale frames cluster into runs the way bad-position frames do (`KI-32`) is unknown | Limitation | Open (by design, turn 31) |
+| KI-43 | the annotation tool's rotation/scale corrections (`register_override.rotation_delta_deg`/`scale_factor`) are independent per frame, not propagated down the chain the way translation is; whether bad-rotation/scale frames cluster into runs the way bad-position frames do (`KI-32`) is unknown | Limitation | Open (by design, turn 31) — since turn 40 a pin's translation carries to every linked frame through `orb_solve`; rotation and scale still do not |
 | KI-44 | `register_override` lives only in the gitignored cache DB; hours of hand-correction work has no checked-in backup yet | Compromise | Mitigated (turn 34): `data/inputs/register_overrides.json` via `inv export-overrides`; manual step. Format 2 (pins + authored-against stamps) since turn 35; format 1 still imports |
 | KI-45 | `register` (and so `register_jump`) was computed at the pre-turn-21 zoom on 4,983 frames: turn 21 moved `CAMERA_SWITCH_START` (= the `cut1` scale anchor), and turn 23 recomputed the schedule without rebuilding `register`, which sat outside `pipeline_state` | Defect | **Fixed in turn 36** (`register` and `register_jump` re-run; the adapter reads `canvas_*`). Prevention shipped in turn 35 (stamps, fingerprints, the gate, export refusal) |
 | KI-46 | A config edit dirties a stage and all its dependents stage-wide: any `saturn_centered_scaled` key (even rotation-only `TILT_*`) or `normalize` key forces a full ~46-min `register` re-run although its stamps would not change | Compromise | Open (turn 35) — accepted over-dirtying |
@@ -81,7 +81,10 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-60 | The ORB trial solves translation only and loses most links in frames 5000–6000 | Compromise | Open (turn 37) — off-to-the-side trial, not in the film |
 | KI-61 | The feature trials' renders differ from the film, their blemish filter does almost nothing, and SIFT locks onto a pattern fixed to the camera | Compromise | Open (turn 38) — off-to-the-side trial, not in the film |
 | KI-62 | The frame checks' thresholds are untuned, their indicators cannot see a linked group off-centre, and rotation drift needed a second, stronger solve to rule out | Compromise | Open (turn 39) — off-to-the-side, not in the film |
-| KI-63 | The ORB trial's plain preparation lets sky noise take every keypoint on colour-filter frames, and mistakes exact-zero sky pixels for padding | Defect | Open (turn 39 follow-up) — `ORB_TRIAL_PREP=denoise` judged a fix by eye on 2026-11-08; closes when it moves into the pipeline |
+| KI-63 | The ORB trial's plain preparation lets sky noise take every keypoint on colour-filter frames, and mistakes exact-zero sky pixels for padding | Defect | Fixed in turn 40 — the blurred preparation is the pipeline's (`orb_features`) |
+| KI-64 | A pin's rotation counts as set only beyond 0.01°: a hand rotation that cancels the correction to within that, or a pin rotation under it, is treated as not set | Compromise | Open (turn 40) |
+| KI-65 | The six ORB stages have no diagnostic notebooks, re-hash their inputs on every status check, and keep `register` running though the film no longer reads it | Compromise | Open (turn 40) |
+| KI-66 | 48 of the 109 pins break the new film against their own ORB links; they were placed against `register`'s neighbours | Limitation | Open (turn 40) |
 
 ---
 
@@ -2493,8 +2496,14 @@ entry is marked accepted rather than open.
 
 ## KI-43 — the annotation tool's rotation/scale corrections don't propagate down the chain
 
-**Category:** Limitation **Status:** Open (by design, turn 31)
+**Category:** Limitation **Status:** Open (by design, turn 31) — since turn 40 a pin's translation carries to every linked frame through `orb_solve`; rotation and scale still do not
 **Found:** turn 31 build **Where:** `src/voyager_flyby/annotate.py`, `register_override`
+
+**Turn 40.** The film's position now comes from `orb_solve`, which has the pins inside its fit, so
+a translation pin moves every frame linked to it and the "walk the fix forward" below no longer
+applies to translation. A pin's rotation and scale are still its own frame's. `rotation_fix` now
+corrects runs of wrong rotation automatically, and a pin that sets a rotation replaces that
+correction for its frame only (`KI-64`).
 
 `register`'s translation correction is **chained**: frame N+1 is measured
 relative to frame N's already-corrected position, so a hand fix to one
@@ -3054,7 +3063,7 @@ links) and judged the correction to work pretty well; the decision is to build i
 
 ## KI-63 — The ORB trial's plain preparation lets sky noise take every keypoint on colour-filter frames, and mistakes exact-zero sky pixels for padding
 
-**Category:** Defect **Status:** Open (turn 39 follow-up) — `ORB_TRIAL_PREP=denoise` judged a fix by eye on 2026-11-08; closes when it moves into the pipeline
+**Category:** Defect **Status:** Fixed in turn 40 — the blurred preparation is the pipeline's (`orb_features`)
 **Found:** turn 39 follow-up **Where:** `src/orb_trial/frames.py` (`build_view`, `valid_mask`)
 
 **Symptom.** Frames 5250–5725 (Nov 17–18, wide-angle, alternating colour filters) have no usable ORB
@@ -3084,4 +3093,67 @@ preparation vastly better, fixing the 5250–5725 stretch. The decision is to bu
 pipeline rather than make it the trial's default.
 
 **Closes when** the denoised preparation is the pipeline's ORB preparation.
+
+**Fixed in turn 40.** `orb_features` uses it (`orb.build_view`); the trial's `plain` preparation was
+not carried over. The pipeline's keypoints were checked against the denoised trial's on five frames
+(identical counts and descriptors, positions within 0.0001 px), and its matches, fits and votes on
+five pairs (identical).
+
+## KI-64 — A pin's rotation counts as set only beyond 0.01°
+
+**Category:** Compromise **Status:** Open (turn 40)
+**Found:** turn 40 build **Where:** `placement.compose`, `placement.pin_sets_rotation`, `annotate.save_from_delta`
+
+Since turn 40 a pin's `rotation_delta_deg` either **sets** the frame's rotation (base + delta,
+replacing `rotation_fix`'s correction) or, if it is within `PIN_ROTATION_TOL_DEG` (0.01°) of 0,
+counts as **not set** (the correction applies). The rule is what keeps the seven hand-rotated pins
+inside the 4163–4252 episode from having the correction added on top of them. Two consequences:
+
+- The tool stores the rotation it shows (correction + edit) relative to the base. A hand edit that
+  exactly cancels the correction, leaving a total within 0.01° of 0, is read as "not set" and the
+  correction comes back. With the tool's rotation steps this needs an edit equal to minus the
+  correction to 0.01°, so it is unlikely, but nothing prevents it.
+- A pin rotation between 0 and 0.01° used to be added and is now ignored, a change of under 0.01°.
+  No current pin has one (102 are exactly 0, 7 are −2 to −3°).
+
+**Closes when** a pin stores whether its rotation was set, rather than inferring it from the value.
+
+## KI-65 — The ORB stages have no notebooks, re-hash their inputs, and `register` still runs
+
+**Category:** Compromise **Status:** Open (turn 40)
+**Found:** turn 40 build **Where:** `src/voyager_flyby/stages/orb_*.py`, `rotation_fix.py`, `pipeline.WholeFilmStage`
+
+- **No diagnostic notebooks.** The architecture gives every stage a Marimo notebook. The six ORB
+  stages have none; `inv orb-review`, `inv export --triage` (good links and review kind on every
+  frame) and `inv register-vs-orb-video` stand in, at less code to read.
+- **Digests on every check.** A whole-film stage's `pending` hashes what it consumes: about 100,000
+  `orb_matches` rows for `rotation_fix`, the 44,000 links for `orb_solve`, and the film's frames for
+  all four. `inv status` and `inv export` therefore spend a second or two on it.
+- **`register` and `register_jump` still run** (`inv run-all`, `inv register-vs-orb-video`) though
+  nothing the export renders reads them, so a schedule change still costs `register`'s 46 minutes.
+  Kept, by decision, until the ORB placement is trusted; then they are to be retired.
+- **`orb_links` holds every frame's keypoint positions in memory** (about 300 MB) while it votes.
+
+**Closes when** `register` is retired and either notebooks are written or the stand-ins are judged
+enough.
+
+## KI-66 — 48 pins break the new film against their own links
+
+**Category:** Limitation **Status:** Open (turn 40)
+**Found:** turn 40 build **Where:** `orb_solve` (`review_kind = 'pin_conflict'`), `data/inputs` pins
+
+The 109 pins were placed by eye against the film as `register` placed it. In the ORB solve a pin
+weighs 10⁴, so it always holds; where its links disagree, the robust fit lets those links go and the
+neighbours stay where their other links put them. The film then breaks at the pin. In the first
+full run, 48 pinned frames have at least two usable links, and at least half of them, off by more
+than 25 px (`pin_conflict`), and most sit in 4783–4884, the known hard stretch. Whether the pin or
+the links around it are wrong is not known; the film shows which.
+
+Two measures were tried for this and dropped: holding each pin out with the link weights fixed
+(86 flagged; a downweighted link stays downweighted, so the frame falls back to the CoG pull) and
+holding it out with a full re-solve (78 flagged at 25 px, 46 s). Both measure how far a pin moves
+its frame, which is large for a good pin that corrects a drifting run.
+
+**Closes when** each flagged pin has been re-checked in the annotation tool against the new film,
+and re-saved or deleted.
 

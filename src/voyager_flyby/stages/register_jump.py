@@ -107,6 +107,8 @@ class RegisterJumpStage(Stage):
     config_exclude = {
         "IMAGES_DIR": LOCATION_REASON,  # reached via stages.register; no image loads here
         "SOURCE_FILES_DIR": LOCATION_REASON,  # reached only via stages.ingest (pickle_path)
+        # turn 40: placement.compose's override layer, reached via stages.register
+        "PIN_ROTATION_TOL_DEG": "how compose applies a pin's rotation; no pin is applied here",
     }
 
     def pending(self, conn: sqlite3.Connection) -> set[str]:

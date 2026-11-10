@@ -1,7 +1,7 @@
 """Core logic for the browser-based jump-correction annotation tool (turn 31).
 
 Flask-free on purpose: `annotate_server.py` is the only thing that imports
-Flask, so this module (and everything it touches -- `register`, `jump_triage`,
+Flask, so this module (and everything it touches -- `register`,
 `export`, `placement`, `geometry`) can be exercised by plain `pytest` without
 a web layer, and a future headless re-run could import it directly.
 
@@ -18,16 +18,20 @@ listed for review (`FrameSequence.override_review`) rather than silently
 re-applied.
 
 **The tool itself still works in deltas** on top of the frame composed
-`upto="register"` (`frame_context`), until its own turn adapts it. The
+`upto="position"` (`frame_context`): since turn 40 the film's base, rotation fix
+and ORB position, so the rotation shown already carries the correction. The
 conversion happens at the edges: `save_from_delta` turns the tool's delta into
 a pin against the geometry the tool is displaying (`export.preview_transform`
-of `frame_context(...)["current"]`), and `annotate_server._edit_state` turns a
+of `frame_context(...)["current"]`), storing the rotation relative to the base
+(the correction plus the edit), and `annotate_server._edit_state` turns a
 stored pin back into a delta against the same geometry
-(`placement.delta_from_pin`). Readers of a stored row -- `prior.png`,
-`auto_register` -- go through `export.effective_geometry`'s pin path, which is
-`placement.pin_from_row` + `placement.compose`: the formula the film uses
-(`KI-33`). Re-exported here (`from voyager_flyby.export import
-effective_geometry`) so existing call sites keep working unchanged.
+(`placement.delta_from_pin`). Readers of a stored row's placement -- `prior.png`,
+`auto_register` -- take the film's own composed geometry
+(`FrameSequence.row(upto="override")`, `frame_context(...)["prior_final"]`).
+`export.effective_geometry` is re-exported here for the candidate edit.
+
+**Which frames it shows** (turn 40): `review_group`, the ORB solve's pinning
+review (`orb_solve.review_kind`), in film order.
 
 Before turn 35 the table stored deltas (`canvas_drow/dcol`) on top of base +
 `register`; `migrate_overrides_to_pins` (`inv migrate-overrides`) is the
@@ -48,7 +52,7 @@ import pickle
 import sqlite3
 from pathlib import Path
 
-from voyager_flyby import config, db, export, geometry, jump_triage, placement, register
+from voyager_flyby import config, db, export, geometry, placement, register
 from voyager_flyby.export import effective_geometry  # noqa: F401 -- re-exported, see above
 from voyager_flyby.placement import FrameSequence, Pin, Transform
 from voyager_flyby.stages.ingest import pickle_path
@@ -70,7 +74,10 @@ CREATE TABLE {if_not_exists}{table} (
   authored_base_center_col    REAL,
   authored_register_drow      REAL,           -- register drow/dcol, source px
   authored_register_dcol      REAL,
-  updated_at                  TEXT
+  updated_at                  TEXT,
+  authored_rotation_fix_deg   REAL,           -- turn 40: rotation_fix's correction
+  authored_position_drow      REAL,           -- and orb_solve's drow/dcol, source px
+  authored_position_dcol      REAL
 )
 """
 
@@ -85,6 +92,16 @@ STAMP_COLUMNS = (
     "authored_register_dcol",
 )
 
+# Added in turn 40, when the ORB solve began placing the film. Appended in place
+# (`db.ensure_columns`), hence after `updated_at`; NULL on pins saved before.
+ALIGN_STAMP_COLUMNS = (
+    "authored_rotation_fix_deg",
+    "authored_position_drow",
+    "authored_position_dcol",
+)
+
+ALL_STAMP_COLUMNS = (*STAMP_COLUMNS, *ALIGN_STAMP_COLUMNS)
+
 COLUMN_NAMES = (
     "product_id",
     "pin_center_row",
@@ -97,6 +114,7 @@ COLUMN_NAMES = (
     "attribution_at_flag",
     *STAMP_COLUMNS,
     "updated_at",
+    *ALIGN_STAMP_COLUMNS,
 )
 
 COLUMNS = ", ".join(COLUMN_NAMES)
@@ -133,6 +151,7 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     if placement.override_shape(conn) == "legacy":
         raise placement.LegacyOverrideTable(placement.LEGACY_MESSAGE)
     conn.execute(SCHEMA)
+    db.ensure_columns(conn, "register_override", dict.fromkeys(ALIGN_STAMP_COLUMNS, "REAL"))
     db.assert_schema(conn, "register_override", COLUMNS)
     conn.commit()
 
@@ -151,11 +170,11 @@ def _has_table(conn: sqlite3.Connection, name: str) -> bool:
 
 
 def authored_stamps(conn: sqlite3.Connection, product_id: str) -> dict:
-    """The frame's current base geometry and `register` offset, as the
-    `authored_*` stamp columns: what an override saved (or migrated) now is
-    authored against. Raw stored values, NULLs included -- a stamp records,
-    it does not interpret."""
-    out = dict.fromkeys(STAMP_COLUMNS)
+    """The frame's current base geometry, `register` offset, rotation correction
+    and ORB position, as the `authored_*` stamp columns: what an override saved
+    (or migrated) now is authored against. Raw stored values, NULLs included --
+    a stamp records, it does not interpret."""
+    out = dict.fromkeys(ALL_STAMP_COLUMNS)
     if _has_table(conn, "saturn_centered_scaled"):
         s = conn.execute(
             "SELECT zoom, rotation_deg, center_row, center_col FROM saturn_centered_scaled "
@@ -174,6 +193,19 @@ def authored_stamps(conn: sqlite3.Connection, product_id: str) -> dict:
         if r is not None:
             out["authored_register_drow"] = r["drow"]
             out["authored_register_dcol"] = r["dcol"]
+    if _has_table(conn, "rotation_fix"):
+        r = conn.execute(
+            "SELECT applied_delta_deg FROM rotation_fix WHERE product_id = ?", (product_id,)
+        ).fetchone()
+        if r is not None:
+            out["authored_rotation_fix_deg"] = r["applied_delta_deg"]
+    if _has_table(conn, "orb_solve"):
+        r = conn.execute(
+            "SELECT drow, dcol FROM orb_solve WHERE product_id = ?", (product_id,)
+        ).fetchone()
+        if r is not None:
+            out["authored_position_drow"] = r["drow"]
+            out["authored_position_dcol"] = r["dcol"]
     return out
 
 
@@ -201,10 +233,10 @@ def save_override(
 ) -> None:
     """Upsert the full pin-form row -- a save always replaces whatever was
     there, rather than composing with it (the frontend tracks the *total*
-    correction). `stamps` holds every `STAMP_COLUMNS` key (`authored_stamps`
+    correction). `stamps` holds every `ALL_STAMP_COLUMNS` key (`authored_stamps`
     builds it)."""
-    if set(stamps) != set(STAMP_COLUMNS):
-        raise ValueError(f"stamps must have exactly {STAMP_COLUMNS}, got {sorted(stamps)}")
+    if set(stamps) != set(ALL_STAMP_COLUMNS):
+        raise ValueError(f"stamps must have exactly {ALL_STAMP_COLUMNS}, got {sorted(stamps)}")
     ensure_schema(conn)
     conn.execute(
         _UPSERT,
@@ -220,6 +252,7 @@ def save_override(
             attribution_at_flag,
             *(stamps[c] for c in STAMP_COLUMNS),
             dt.datetime.now(dt.UTC).isoformat(),
+            *(stamps[c] for c in ALIGN_STAMP_COLUMNS),
         ),
     )
     conn.commit()
@@ -240,10 +273,18 @@ def save_from_delta(
 ) -> Pin:
     """The tool's save path (brief §2.3): its delta becomes a pin against the
     geometry the tool is displaying -- `frame_context(...)["current"]`,
-    composed `upto="register"`, through `export.preview_transform` (the same
+    composed `upto="position"`, through `export.preview_transform` (the same
     construction the preview uses, so what is saved is exactly what was on
     screen) -- and is stored with the authored-against stamps. Returns the
-    pin. Raises `ValueError` for a frame not in the film."""
+    pin. Raises `ValueError` for a frame not in the film.
+
+    The tool's rotation delta is relative to what it shows, which carries the
+    rotation correction; the stored pin's is relative to the base, so the
+    correction is added. A pin's set rotation replaces the correction in the
+    film (`placement.compose`), so a frame saved with no rotation edit keeps
+    exactly the rotation it was shown at. (A total within PIN_ROTATION_TOL_DEG of
+    0 on a corrected frame reads as "not set" and keeps the correction instead:
+    `KI-64`.)"""
     ctx = frame_context(conn, product_id)
     if ctx is None:
         raise ValueError(f"{product_id}: not in the export frame list")
@@ -251,7 +292,7 @@ def save_from_delta(
         export.preview_transform(ctx["current"]),
         canvas_drow,
         canvas_dcol,
-        rotation_delta_deg,
+        ctx["rotation_fix_deg"] + (rotation_delta_deg or 0.0),
         scale_factor,
     )
     save_override(
@@ -270,51 +311,82 @@ def save_from_delta(
     return pin
 
 
-def ranked_group(conn: sqlite3.Connection, lower_pct: float, upper_pct: float) -> list[dict]:
-    """The working group: `jump_triage.ranked_jumps`'s full worst-first list
-    (unlike `jump_triage.candidates`, not pre-filtered to the three canned
-    bands -- the whole point of this tool is a *live-adjustable* range),
-    sliced by **count**, not a continuous percentile value -- same convention
-    as `jump_triage.band_for_rank`, for the same reason (unambiguous at ties).
-    `lower_pct`/`upper_pct` are in `[0, 100]`; lower inclusive, upper exclusive.
+REVIEW_KINDS = ("pin_conflict", "no_links", "loose_group", "few_links")
+
+
+def review_group(conn: sqlite3.Connection, kind: str = "all") -> list[dict]:
+    """The working group (turn 40): film frames the ORB solve's review lists,
+    one `kind` of `REVIEW_KINDS` or `"all"`, in film order.
+
+    Empty when `orb_solve` has not run. Its review is only as current as its
+    last run: after saving pins, `inv orb-solve` re-runs it.
     """
-    ranked = jump_triage.ranked_jumps(conn)
-    n = len(ranked)
-    lo = round(n * lower_pct / 100.0)
-    hi = round(n * upper_pct / 100.0)
-    out = []
-    for rank0, c in enumerate(ranked[lo:hi], start=lo):
-        pid = c["product_id"]
-        out.append(
-            {
-                "product_id": pid,
-                "rank0": rank0,
-                "e": c["e"],
-                "delta_e": c["delta_e"],
-                "attribution": c["attribution"],
-                "has_override": get_override(conn, pid) is not None,
-            }
-        )
-    return out
+    if kind != "all" and kind not in REVIEW_KINDS:
+        raise ValueError(f"unknown review kind {kind!r}; kinds are: all, {', '.join(REVIEW_KINDS)}")
+    if not _has_table(conn, "orb_solve"):
+        return []
+    # read-only: `inv orb-review` calls this on a `mode=ro` connection
+    pinned = (
+        {r[0] for r in conn.execute("SELECT product_id FROM register_override")}
+        if _has_table(conn, "register_override")
+        else set()
+    )
+    sql = (
+        "SELECT product_id, frame_index, good_links, review_kind, review_note FROM orb_solve "
+        "WHERE review_kind IS NOT NULL"
+        + ("" if kind == "all" else " AND review_kind = ?")
+        + " ORDER BY frame_index"
+    )
+    return [
+        {
+            "product_id": r["product_id"],
+            "frame_number": r["frame_index"],
+            "good_links": r["good_links"],
+            "review_kind": r["review_kind"],
+            "review_note": r["review_note"],
+            "has_override": r["product_id"] in pinned,
+        }
+        for r in conn.execute(sql, () if kind == "all" else (kind,))
+    ]
+
+
+def review_row(conn: sqlite3.Connection, product_id: str) -> sqlite3.Row | None:
+    """The frame's `orb_solve` review columns, or None."""
+    if not _has_table(conn, "orb_solve"):
+        return None
+    return conn.execute(
+        "SELECT good_links, n_links, review_kind, review_note FROM orb_solve WHERE product_id = ?",
+        (product_id,),
+    ).fetchone()
 
 
 def frame_context(conn: sqlite3.Connection, product_id: str) -> dict | None:
-    """`{current, prior, frame_number}` from `placement.FrameSequence` -- the
-    identical frame list/order `register`/`register_jump` themselves walked,
-    not a re-derived query (`KI-33`). `current` and `prior` are composed
-    `upto="register"`: the un-overridden geometry the tool overlays its
-    candidate delta on. `prior` is `None` only for the very first frame,
-    which should never be in a ranked group (its `delta_e` is null, excluded
-    by `jump_triage.candidates`) but is guarded rather than assumed, same
-    discipline as `jump_triage.run`'s own lookup."""
+    """The frame and its predecessor from `placement.FrameSequence` -- the
+    film's own frame list, not a re-derived query (`KI-33`):
+
+    * `current`, `prior`: composed `upto="position"` (base, rotation fix, ORB
+      position), the un-overridden geometry the tool overlays its candidate
+      delta on;
+    * `prior_final`: the predecessor as the film places it, its pin included
+      (`upto="override"`), which is what the red panel and auto-register use;
+    * `rotation_fix_deg`: the current frame's rotation correction, which the
+      displayed rotation carries and a stored pin's rotation is relative to;
+    * `frame_number`.
+
+    `prior`/`prior_final` are `None` only for the very first frame."""
     seq = FrameSequence.load(conn)
     i = seq.index(product_id)
     if i is None:
         return None
-    rows = seq.window(product_id, before=1, upto="register")
+    rows = seq.window(product_id, before=1, upto="position")
+    prior = rows[0] if i > 0 else None
     return {
         "current": rows[-1],
-        "prior": rows[0] if i > 0 else None,
+        "prior": prior,
+        "prior_final": (
+            seq.row(prior["product_id"], upto="override") if prior is not None else None
+        ),
+        "rotation_fix_deg": seq.rotation_delta(product_id) or 0.0,
         "frame_number": i,
     }
 
@@ -366,8 +438,8 @@ def auto_register(
     it (`register.constrained_shift`) rather than the whole surface -- the
     human has already picked roughly where Saturn is.
 
-    The prior frame is taken at its *effective* placement: its stored pin, if
-    it has one, through `effective_geometry`'s pin path.
+    The prior frame is taken at its *effective* placement: as the film places
+    it, pin included (`frame_context(...)["prior_final"]`).
 
     Returns a `PairShift` whose `drow`/`dcol` are the **total** refined
     canvas offset (manual placement composed with the measured residual,
@@ -379,8 +451,7 @@ def auto_register(
     if ctx is None or ctx["prior"] is None:
         raise ValueError(f"{product_id}: no prior frame to register against")
     current, prior = ctx["current"], ctx["prior"]
-
-    prior_eff = effective_geometry(prior, get_override(conn, prior["product_id"]))
+    prior_eff = ctx["prior_final"]
     cur_zoom = current["zoom"] or 1.0
     work = register.work_size(prior_eff["zoom"], cur_zoom)
 
@@ -437,6 +508,7 @@ def _migrated_row(old: dict, pin: Pin, stamps: dict) -> tuple:
         old["attribution_at_flag"],
         *(stamps[c] for c in STAMP_COLUMNS),
         old["updated_at"],
+        *(stamps.get(c) for c in ALIGN_STAMP_COLUMNS),
     )
 
 
@@ -713,7 +785,7 @@ def _row_from_v1(entry: dict) -> tuple:
     """A format-1 (delta-form) entry as a pin-form row, converted with the
     file's own `context` -- the base and `register` values the delta sat on
     when the file was written -- by the same steps the migration takes
-    (`register` adapter: `drow * base.zoom`; `compose` to `upto="register"`;
+    (`register` adapter: `drow * base.zoom`; `compose` to `upto="position"`;
     `pin_from_delta`). Stamps come from the same `context`."""
     pid, ctx = entry["product_id"], entry.get("context") or {}
     need = ("base_zoom", "base_center_row", "base_center_col")
@@ -734,7 +806,7 @@ def _row_from_v1(entry: dict) -> tuple:
         if drow is None and dcol is None
         else ((drow or 0.0) * base.zoom, (dcol or 0.0) * base.zoom)
     )
-    at = placement.compose(base, delta, None, upto="register")
+    at = placement.compose(base, delta, None, upto="position")
     pin = placement.pin_from_delta(
         at,
         entry["canvas_drow"],
@@ -763,7 +835,11 @@ def import_overrides(conn: sqlite3.Connection, path: Path) -> int:
     doc = json.loads(Path(path).read_text())
     fmt = doc.get("format")
     if fmt == OVERRIDES_FORMAT:
-        rows = [tuple(e[c] for c in COLUMN_NAMES) for e in doc["overrides"]]
+        # files written before turn 40 have no ALIGN_STAMP_COLUMNS: NULL
+        rows = [
+            tuple(e[c] if c not in ALIGN_STAMP_COLUMNS else e.get(c) for c in COLUMN_NAMES)
+            for e in doc["overrides"]
+        ]
     elif fmt == 1:
         rows = [_row_from_v1(e) for e in doc["overrides"]]
     else:

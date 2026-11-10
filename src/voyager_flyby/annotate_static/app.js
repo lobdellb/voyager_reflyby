@@ -1,7 +1,9 @@
 "use strict";
 
 /*
- * Jump-correction annotation tool (turn 31).
+ * Jump-correction annotation tool (turn 31; since turn 40 it works through the
+ * ORB solve's pinning review: frames with few links, loose groups, pins that
+ * fight their links).
  *
  * All geometry (the predicted limb ellipse, the current frame's candidate
  * placement) is computed server-side -- this file only draws what the
@@ -20,8 +22,7 @@
  */
 
 const state = {
-  lower: 0,
-  upper: 10,
+  kind: "all",
   group: [],
   groupIndex: 0,
   meta: null, // last /api/frame/<pid> response
@@ -104,7 +105,7 @@ function drawEllipseView(points) {
 
 function updateReadouts() {
   const g = state.group;
-  el("group-readout").textContent = `${g.length} frame(s) [${state.lower}-${state.upper}%)`;
+  el("group-readout").textContent = `${g.length} frame(s) [${state.kind}]`;
   if (!g.length) {
     el("frame-readout").textContent = "-";
     el("state-readout").textContent = "-";
@@ -114,7 +115,10 @@ function updateReadouts() {
   const m = state.meta;
   el("frame-readout").textContent =
     `${state.groupIndex + 1}/${g.length}  ${row.product_id}` +
-    (m ? `  frame#${m.frame_number}  e=${fmt(m.e)}  delta_e=${fmt(m.delta_e)}  [${m.attribution}]` : "") +
+    (m
+      ? `  frame#${m.frame_number}  links=${m.good_links ?? "n/a"}` +
+        (m.review_kind ? `  [${m.review_kind}] ${m.review_note || ""}` : "")
+      : "") +
     (row.has_override ? "  ✓saved" : "");
   const e = state.editState;
   el("state-readout").textContent =
@@ -167,15 +171,14 @@ async function refreshLive() {
 }
 
 async function loadGroup() {
-  state.lower = Number(el("lower").value);
-  state.upper = Number(el("upper").value);
-  const { frames } = await fetchJSON(`/api/group?lower=${state.lower}&upper=${state.upper}`);
+  state.kind = el("kind").value;
+  const { frames } = await fetchJSON(`/api/group?kind=${encodeURIComponent(state.kind)}`);
   state.group = el("hide-annotated").checked ? frames.filter((f) => !f.has_override) : frames;
   state.groupIndex = 0;
   if (!frames.length) {
-    setStatus("no frames in this range", true);
+    setStatus("no frames of this kind", true);
   } else if (!state.group.length) {
-    setStatus("no unannotated frames in this range", true);
+    setStatus("no unannotated frames of this kind", true);
   }
   await loadFrame();
 }
