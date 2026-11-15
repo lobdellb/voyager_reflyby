@@ -85,7 +85,9 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-64 | A pin's rotation counts as set only beyond 0.01°: a hand rotation that cancels the correction to within that, or a pin rotation under it, is treated as not set | Compromise | Open (turn 40) |
 | KI-65 | The six ORB stages have no diagnostic notebooks, re-hash their inputs on every status check, and keep `register` running though the film no longer reads it | Compromise | Open (turn 40) |
 | KI-66 | 48 of the 109 pins break the new film against their own ORB links; they were placed against `register`'s neighbours | Limitation | Open (turn 40) |
-| KI-67 | Frames marked bad in the annotation tool are recorded but not removed from the film | Compromise | Open (turn 40) |
+| KI-67 | Frames marked bad in the annotation tool are recorded but not removed from the film | Compromise | **Fixed (turn 40)** — `qc` reads `marked_bad.json` |
+| KI-68 | A frame marked bad leaves the film only after `inv mark-dirty qc`, and once it has left, the tool can no longer open it to clear the mark | Limitation | Open (turn 40) |
+| KI-69 | Pins saved before the stale-pin record existed are checked by save times only: one whose unpinned frame-before moved in a re-solve is not flagged | Limitation | Open (turn 40) |
 
 ---
 
@@ -3160,7 +3162,7 @@ and re-saved or deleted.
 
 ## KI-67 — Frames marked bad in the tool are not removed yet
 
-**Category:** Compromise **Status:** Open (turn 40)
+**Category:** Compromise **Status:** **Fixed in turn 40**
 **Found:** turn 40 build **Where:** `data/inputs/marked_bad.json`, `annotate.set_marked_bad`
 
 The annotation tool's "mark bad" button records frames in `data/inputs/marked_bad.json`, and
@@ -3171,4 +3173,47 @@ changes the film's frame pairs, so `orb_matches` must match the new pairs across
 every whole-film stage after it re-runs.
 
 **Closes when** marked frames are removed from the film by the pipeline.
+
+**Fixed.** `qc` reads the marks file (`qc.load_marked_bad`, which the tool reuses) and sets
+`is_hand_flagged_bad` for every marked frame. Applied to the first 32 marks, `orb_matches`
+re-matched 7,473 of the 8,776 frames (70 min), not just the 432 whose pairs changed: before the
+re-run it counted 432 pending, so the rest were most likely re-dirtied by `orb_blemishes`, whose
+per-camera map is rebuilt over the new frame list and can change which keypoints every frame keeps
+(not confirmed). What remains is `KI-68`.
+
+---
+
+## KI-68 — Marks apply only after `inv mark-dirty qc`, and a removed frame cannot be unmarked in the tool
+
+**Category:** Limitation **Status:** Open (turn 40)
+**Found:** turn 40 build **Where:** `stages/qc.py`, `annotate_server.py` (`POST /api/frame/<id>/bad`)
+
+QC does not notice that the marks file changed (`KI-47`: data-file contents are not
+fingerprinted), so a new mark does nothing to the film until `inv mark-dirty qc` and a re-run;
+until then the frame stays in the film and in the review, hidden by "hide annotated". Once a
+marked frame has left the film the tool cannot open it (the route answers 404 outside the film),
+so it cannot clear the mark: delete the entry from `data/inputs/marked_bad.json` by hand, then
+`inv mark-dirty qc`. Applying marks costs close to a full `orb_matches` run (about 70 min for the
+first 32), so batch them. A mark's `frame` is the frame number when it was marked; removals shift
+later numbers.
+
+**Closes when** the tool can list and clear marks on frames outside the film, and QC picks up a
+changed marks file without a hand dirty.
+
+---
+
+## KI-69 — Older pins are checked for staleness by save times only
+
+**Category:** Limitation **Status:** Open (turn 40)
+**Found:** turn 40 build **Where:** `annotate.stale_pins`
+
+A pin goes stale when the frame before it, which it was lined up against, moves. Since the
+stale-pin check was added, each save records that frame's placement (`authored_prior_*`), so any
+move is caught. The 272 pins saved before have no record. For them the check falls back to two
+rules: the frame before was re-pinned later, or the pin predates the ORB solve (no
+`authored_position_*` stamp). A pin saved after the ORB solve whose frame-before was *not*
+pinned, and moved when a later `inv orb-solve` ran, is not flagged. In 4900–5030, where nearly
+every frame is pinned, the save-time rule covers it.
+
+**Closes when** every pin has been saved since the record existed (re-saving a pin records it).
 

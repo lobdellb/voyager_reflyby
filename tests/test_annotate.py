@@ -1,6 +1,7 @@
 """Tests for `annotate.py`: the jump-correction tool's core logic, no Flask."""
 
 import datetime as dt
+import math
 import pickle
 
 import numpy as np
@@ -1008,3 +1009,117 @@ def test_marked_bad_file_round_trips_and_refuses_another_format(tmp_path):
     path.write_text(json.dumps({"format": 99, "marks": {}}))
     with pytest.raises(ValueError):
         annotate.load_marked_bad(path)
+
+
+# --------------------------------------------------------------------------
+# stale pins: a pin is absolute, so it goes stale when the frame before it moves
+
+
+def _three_frames(conn, images_dir):
+    _schema(conn)
+    _frame(conn, images_dir, "F0", 0, status="seeded")
+    _frame(conn, images_dir, "F1", 1)
+    _frame(conn, images_dir, "F2", 2)
+    conn.commit()
+
+
+def test_placement_shift_px_measures_centre_rotation_and_zoom_in_canvas_px():
+    from voyager_flyby.placement import Transform
+
+    a = Transform(2.0, 0.0, 500.0, 500.0)
+    assert annotate.placement_shift_px(a, a) == 0.0
+    assert annotate.placement_shift_px(a, Transform(2.0, 0.0, 503.0, 504.0)) == pytest.approx(10.0)
+    half = config.EXPORT_CANVAS_SIZE / 2.0
+    turned = annotate.placement_shift_px(a, Transform(2.0, 1.0, 500.0, 500.0))
+    assert turned == pytest.approx(half * math.radians(1.0))
+    assert annotate.placement_shift_px(a, Transform(2.02, 0.0, 500.0, 500.0)) == pytest.approx(
+        half * 0.01
+    )
+
+
+def test_a_save_records_the_frame_before_it_as_the_film_placed_it(conn, images_dir):
+    _three_frames(conn, images_dir)
+    _save_delta(conn, "F1", 10.0, 0.0)
+    _save_delta(conn, "F2", 10.0, 0.0)
+    row = annotate.get_override(conn, "F2")
+    assert row["authored_prior_product_id"] == "F1"
+    # the record is F1 where the film puts it, i.e. with its pin applied
+    f1 = annotate.get_override(conn, "F1")
+    assert f1["pin_center_row"] != pytest.approx(500.0)
+    assert row["authored_prior_center_row"] == pytest.approx(f1["pin_center_row"])
+    assert row["authored_prior_center_col"] == pytest.approx(f1["pin_center_col"])
+    assert annotate.get_override(conn, "F1")["authored_prior_product_id"] == "F0"
+
+
+def test_a_pin_goes_stale_when_the_frame_before_it_is_re_pinned(conn, images_dir):
+    _three_frames(conn, images_dir)
+    _save_delta(conn, "F1", 10.0, 0.0)
+    _save_delta(conn, "F2", 10.0, 0.0)
+    assert annotate.stale_pins(conn) == {}
+    # re-saved where it was: nothing moved
+    _save_delta(conn, "F1", 10.0, 0.0)
+    assert annotate.stale_pins(conn) == {}
+    _save_delta(conn, "F1", 30.0, 0.0)
+    stale = annotate.stale_pins(conn)
+    assert list(stale) == ["F2"]
+    assert "moved 20 px" in stale["F2"]
+    # re-checking F2 against F1's new place clears it
+    _save_delta(conn, "F2", 30.0, 0.0)
+    assert annotate.stale_pins(conn) == {}
+
+
+def test_a_pin_goes_stale_when_an_unpinned_frame_before_it_moves_in_a_re_solve(conn, images_dir):
+    _three_frames(conn, images_dir)
+    _save_delta(conn, "F2", 0.0, 0.0)
+    _position(conn, 1.0, 0.0, 1.0, "WHERE product_id = 'F1'")
+    assert annotate.stale_pins(conn) == {}  # 1 px is within ANNOTATE_STALE_PIN_PX
+    _position(conn, 5.0, 0.0, 1.0, "WHERE product_id = 'F1'")
+    assert list(annotate.stale_pins(conn)) == ["F2"]
+
+
+def test_a_pin_goes_stale_when_the_frame_before_it_is_now_another_frame(conn, images_dir):
+    _three_frames(conn, images_dir)
+    _save_delta(conn, "F2", 0.0, 0.0)
+    conn.execute("UPDATE image_metadata SET is_used = 0 WHERE product_id = 'F1'")
+    conn.commit()
+    stale = annotate.stale_pins(conn)
+    assert "lined up against F1; the frame before it is now F0" in stale["F2"]
+
+
+def test_a_pin_on_the_first_frame_is_never_stale(conn, images_dir):
+    _three_frames(conn, images_dir)
+    _save_delta(conn, "F0", 25.0, 0.0)
+    assert annotate.stale_pins(conn) == {}
+
+
+def test_pins_without_a_record_go_by_save_time_and_the_orb_stamp(conn, images_dir):
+    _three_frames(conn, images_dir)
+    _save_pin(conn, "F1", 500.0, 500.0)  # _STAMPS has an ORB position stamp
+    _save_pin(conn, "F2", 500.0, 500.0)
+    assert annotate.stale_pins(conn) == {}
+    conn.execute("UPDATE register_override SET updated_at = '2026-01-02' WHERE product_id = 'F1'")
+    conn.execute("UPDATE register_override SET updated_at = '2026-01-01' WHERE product_id = 'F2'")
+    conn.commit()
+    assert annotate.stale_pins(conn) == {
+        "F2": "the frame before it was re-pinned after this pin was saved"
+    }
+    _save_pin(conn, "F2", 500.0, 500.0, stamps={**_STAMPS, "authored_position_drow": None})
+    assert "before the ORB solve" in annotate.stale_pins(conn)["F2"]
+
+
+def test_review_group_lists_stale_pins_live_and_ahead_of_the_solves_kind(conn, images_dir):
+    _schema(conn)
+    _frame(conn, images_dir, "F0", 0, status="seeded")
+    _frame(conn, images_dir, "F1", 1)
+    _frame(conn, images_dir, "F2", 2, review_kind="pin_conflict")
+    _frame(conn, images_dir, "F3", 3, review_kind="few_links")
+    conn.commit()
+    _save_delta(conn, "F2", 0.0, 0.0)
+    assert annotate.review_group(conn, "stale_pin") == []
+    _save_delta(conn, "F1", 8.0, 0.0)
+    (row,) = annotate.review_group(conn, "stale_pin")
+    assert (row["product_id"], row["has_override"]) == ("F2", False)
+    everything = {g["product_id"]: g["review_kind"] for g in annotate.review_group(conn)}
+    assert everything == {"F2": "stale_pin", "F3": "few_links"}
+    # the solve's own list still shows it under its own kind
+    assert [g["product_id"] for g in annotate.review_group(conn, "pin_conflict")] == ["F2"]

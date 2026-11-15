@@ -328,6 +328,7 @@ def export(
     resume=None,
     allow_stale=False,
     db=None,
+    overlay=True,
 ):
     """Run the untracked export: PNG frames + video.
 
@@ -357,6 +358,11 @@ def export(
 
     Frames whose filter is in config.EXPORT_EXCLUDED_FILTERS never appear.
 
+    Also writes overlay/overlay_NNNNN.jpg for every film frame after the first,
+    numbered like its image_NNNNN.png: the frame before in red and this one in
+    green, placed as in the video, for leafing through to find a failed
+    registration (yellow where they agree). --no-overlay skips them (~4 GB).
+
     Refuses stale or incomplete inputs (turn 35): a config change since a
     consumed stage was computed, stale consumed-input stamps, pending work, or
     a frame missing a base/register row -- it prints the list and exits
@@ -383,6 +389,7 @@ def export(
             resume=resume,
             conn=_connect(db) if db else None,
             allow_stale=allow_stale,
+            overlay=overlay,
         )
     except StaleInputs as e:
         raise Exit(f"[export] refused: {e}", code=1) from None
@@ -488,8 +495,9 @@ def annotate_jumps(c, port=None, allow_stale=False):
     derived, so `inv reset-derived` never touches it; its checked-in backup is
     `inv export-overrides`, KI-44). After saving, `inv orb-solve` re-solves and
     refreshes the review; the tool does not re-solve by itself. "mark bad & next"
-    (key b) records a frame in data/inputs/marked_bad.json; nothing removes
-    those frames yet (KI-67).
+    (key b) records a frame in data/inputs/marked_bad.json, which qc reads:
+    `inv mark-dirty qc` then `inv orb-solve --yes` takes marked frames out of
+    the film (KI-67).
 
     "Current" goes through the pipeline gate: while an expensive ORB stage is
     pending, this exits until it has run with --yes. --allow-stale skips that

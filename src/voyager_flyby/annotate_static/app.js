@@ -117,7 +117,7 @@ function updateReadouts() {
     `${state.groupIndex + 1}/${g.length}  ${row.product_id}` +
     (m
       ? `  frame#${m.frame_number}  links=${m.good_links ?? "n/a"}` +
-        (m.review_kind ? `  [${m.review_kind}] ${m.review_note || ""}` : "")
+        (row.review_kind ? `  [${row.review_kind}] ${row.review_note || ""}` : "")
       : "") +
     (row.has_override ? "  ✓saved" : "") +
     (row.marked_bad ? "  ✗MARKED BAD" : "");
@@ -173,12 +173,17 @@ async function refreshLive() {
   }
 }
 
-async function loadGroup() {
+async function fetchGroup() {
   state.kind = el("kind").value;
   const { frames } = await fetchJSON(`/api/group?kind=${encodeURIComponent(state.kind)}`);
   state.group = el("hide-annotated").checked
     ? frames.filter((f) => !f.has_override && !f.marked_bad)
     : frames;
+  return frames;
+}
+
+async function loadGroup() {
+  const frames = await fetchGroup();
   state.groupIndex = 0;
   if (!frames.length) {
     setStatus("no frames of this kind", true);
@@ -381,31 +386,25 @@ el("save").addEventListener("click", async () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...state.editState, auto_refined: state.autoRefined }),
     });
-    await advanceAfter("has_override", "saved");
+    await advanceAfter("saved");
   } catch (err) {
     setStatus(String(err), true);
   }
 });
 
-// After a save or a mark: flag the row and move on. With "hide annotated" the
-// frame no longer belongs in the list -- drop it rather than advancing past it,
-// so the next frame slides into the same index instead of being skipped.
-async function advanceAfter(flag, what) {
-  let reachedEnd = false;
-  if (el("hide-annotated").checked) {
-    state.group.splice(state.groupIndex, 1);
-    if (state.groupIndex >= state.group.length) {
-      state.groupIndex = Math.max(state.group.length - 1, 0);
-      reachedEnd = true;
-    }
-  } else {
-    state.group[state.groupIndex][flag] = true;
-    if (state.groupIndex < state.group.length - 1) state.groupIndex += 1;
-    else reachedEnd = true;
-  }
-  if (state.group.length && !reachedEnd) {
+// After a save or a mark: re-read the list and go on to the first listed frame
+// after this one in film order. Re-reading matters for stale pins: saving a
+// frame takes it off that list and can put the frame after it on.
+async function advanceAfter(what) {
+  const done = state.group[state.groupIndex].frame_number;
+  await fetchGroup();
+  const next = state.group.findIndex((f) => f.frame_number > done);
+  if (next >= 0) {
+    state.groupIndex = next;
     await loadFrame();
   } else {
+    const here = state.group.findIndex((f) => f.frame_number === done);
+    state.groupIndex = here >= 0 ? here : Math.max(state.group.length - 1, 0);
     if (!state.group.length) state.meta = null;
     updateReadouts();
     setStatus(`${what} (end of group)`, false);
@@ -424,7 +423,7 @@ async function toggleBad() {
       body: JSON.stringify({ bad }),
     });
     if (bad) {
-      await advanceAfter("marked_bad", "marked bad");
+      await advanceAfter("marked bad");
     } else {
       row.marked_bad = false;
       updateReadouts();

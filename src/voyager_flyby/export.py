@@ -813,6 +813,54 @@ def _render_dwell_section(
     return index
 
 
+def place_frame(row, recipe: str, image: np.ndarray, v_native: np.ndarray | None = None):
+    """One film frame placed on the canvas as `recipe` places it in the video:
+    (uint8 canvas, fell back to source-centred, clipped at the canvas edge).
+    `v_native` is `image` already rescaled, when the caller has it."""
+    placement = RECIPES[recipe](row)
+    is_fallback = placement is None
+    if placement is None:
+        placement = place_basic(row)
+
+    half = config.EXPORT_CANVAS_SIZE / 2.0
+    offset = (
+        int(round(half - placement.zoom * placement.center_row)),
+        int(round(half - placement.zoom * placement.center_col)),
+    )
+    was_clipped = is_clipped(offset, (config.EXPORT_SOURCE_SIZE,) * 2)
+
+    if placement.zoom == 1.0 and not placement.rotation_deg:
+        # Already uint8, so the canvas's own 0 is black.
+        if v_native is None:
+            v_native = rescale(image, row["p01"], row["p99"])
+        canvas_arr = paste_on_canvas(v_native, offset)
+    else:
+        # Still float32 and un-rescaled, so the uncovered canvas must be
+        # filled with p01 -- it is what rescales to 0. Filling with 0
+        # instead put a frame-varying grey behind ~85% of every approach
+        # and departure frame, and shipped (KI-22).
+        placed = place_on_canvas(
+            image,
+            placement.zoom,
+            placement.rotation_deg,
+            placement.center_row,
+            placement.center_col,
+            fill=row["p01"],
+        )
+        canvas_arr = rescale(placed, row["p01"], row["p99"])
+    return canvas_arr, is_fallback, was_clipped
+
+
+def overlay_image(prior: np.ndarray, current: np.ndarray) -> Image.Image:
+    """The frame before in red and this frame in green, added: where the two
+    agree the picture is yellow, and a misplacement shows as red and green
+    fringes. Both are canvases placed exactly as in the video."""
+    rgb = np.zeros((*current.shape, 3), dtype=np.uint8)
+    rgb[..., 0] = prior
+    rgb[..., 1] = current
+    return Image.fromarray(rgb, mode="RGB")
+
+
 def run_export(
     name: str = "basic",
     annotate: bool = True,
@@ -828,8 +876,16 @@ def run_export(
     dwell_sequence: list[dwell.DwellEntry] | None = None,
     resume: Path | str | None = None,
     allow_stale: bool = False,
+    overlay: bool = True,
 ) -> Path:
     """Render the film (PNG frames + manifest, then ffmpeg).
+
+    With `overlay` (the default) each film frame after the first also gets
+    `overlay/overlay_<frame>.jpg` (`overlay_<recipe>/` with `compare`), numbered
+    like its `image_<frame>.png`: the film frame before it in red and this one in
+    green, both placed as in the video (`overlay_image`), captioned with both
+    product ids. For leafing through to find a failed registration. The dwell
+    stills, which are not placed, get none.
 
     Refuses stale or incomplete inputs (turn 35 brief §5.4): before anything is
     written, `input_problems` checks every stage the recipes consume, and any
@@ -883,6 +939,13 @@ def run_export(
     frame_dirs = {r: out_dir / (f"images_{r}" if compare else "images") for r in recipes}
     for d in frame_dirs.values():
         d.mkdir(parents=True, exist_ok=bool(resume))
+    overlay_dirs = (
+        {r: out_dir / (f"overlay_{r}" if compare else "overlay") for r in recipes}
+        if overlay
+        else {}
+    )
+    for d in overlay_dirs.values():
+        d.mkdir(parents=True, exist_ok=True)
     print(f"[export] {len(frames)} frames, recipes: {', '.join(recipes)}")
 
     banner = None
@@ -967,6 +1030,13 @@ def run_export(
     started = time.monotonic()
     index = -1  # output frame counter; dwell stills consume several each
     manifest = FrameManifest(out_dir / "frames.csv")
+    overlay_font = _load_font(config.TRIAGE_ANNOTATE_FONT_SIZE) if overlay else None
+    # the previous film frame's caption-free canvas per recipe, for its overlay
+    prev_canvas: dict[str, tuple[str, np.ndarray]] = {}
+    film = list(seq)
+
+    def _overlay_path(recipe: str, index: int) -> Path:
+        return overlay_dirs[recipe] / f"overlay_{index:05d}.jpg"
 
     for position, pid in enumerate(seq):
         row = seq.row(pid, upto="override")
@@ -995,8 +1065,13 @@ def run_export(
             kind="video",
             centering=row["centering"] if "centering" in keys else "",
         )
-        if resume and all((frame_dirs[r] / f"image_{index:05d}.png").exists() for r in recipes):
+        if resume and all(
+            (frame_dirs[r] / f"image_{index:05d}.png").exists()
+            and (not overlay or position == 0 or _overlay_path(r, index).exists())
+            for r in recipes
+        ):
             skipped += 1
+            prev_canvas = {}  # not placed this time; re-placed below if needed
             continue
 
         with open(pickle_path(images_dir, row["product_id"]), "rb") as f:
@@ -1006,38 +1081,36 @@ def run_export(
         v_native = rescale(image, row["p01"], row["p99"])
 
         for recipe in recipes:
-            placement = RECIPES[recipe](row)
-            is_fallback = placement is None
-            if placement is None:
-                placement = place_basic(row)
+            canvas_arr, is_fallback, was_clipped = place_frame(row, recipe, image, v_native)
+            if is_fallback:
                 fallbacks[recipe] += 1
-
-            half = config.EXPORT_CANVAS_SIZE / 2.0
-            offset = (
-                int(round(half - placement.zoom * placement.center_row)),
-                int(round(half - placement.zoom * placement.center_col)),
-            )
-            was_clipped = is_clipped(offset, (config.EXPORT_SOURCE_SIZE,) * 2)
             if was_clipped:
                 clipped[recipe] += 1
 
-            if placement.zoom == 1.0 and not placement.rotation_deg:
-                # Already uint8, so the canvas's own 0 is black.
-                canvas_arr = paste_on_canvas(v_native, offset)
-            else:
-                # Still float32 and un-rescaled, so the uncovered canvas must be
-                # filled with p01 -- it is what rescales to 0. Filling with 0
-                # instead put a frame-varying grey behind ~85% of every approach
-                # and departure frame, and shipped (KI-22).
-                placed = place_on_canvas(
-                    image,
-                    placement.zoom,
-                    placement.rotation_deg,
-                    placement.center_row,
-                    placement.center_col,
-                    fill=row["p01"],
+            if overlay and position > 0:
+                if recipe not in prev_canvas:  # the frame before was skipped by --resume
+                    before = seq.row(film[position - 1], upto="override")
+                    with open(pickle_path(images_dir, before["product_id"]), "rb") as f:
+                        before_image = pickle.load(f)
+                    prev_canvas[recipe] = (
+                        before["product_id"],
+                        place_frame(before, recipe, before_image)[0],
+                    )
+                before_pid, before_arr = prev_canvas[recipe]
+                over = overlay_image(before_arr, canvas_arr)
+                _annotate(
+                    over,
+                    overlay_font,
+                    [
+                        f"frame {index:05d}   red: frame before, green: this frame",
+                        f"this   {row['product_id']}",
+                        f"before {before_pid}",
+                    ],
+                    bg_color=config.TRIAGE_ANNOTATE_BG_COLOR,
+                    colors=[(255, 255, 255)] * 3,
                 )
-                canvas_arr = rescale(placed, row["p01"], row["p99"])
+                over.save(_overlay_path(recipe, index), quality=90, subsampling=0)
+            prev_canvas[recipe] = (row["product_id"], canvas_arr)
 
             img = Image.fromarray(canvas_arr, mode="L")
             if annotate or triage_annotate:

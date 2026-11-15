@@ -506,8 +506,8 @@ on `orb_features`, `orb_matches` and `orb_links` (how many processes share the
 work); and `PIN_ROTATION_TOL_DEG` on `register` and `register_jump`, which reach
 `placement.compose`'s override rule but never apply a pin. The
 consequence is that the **contents** of a data file a stage reads are not
-fingerprinted: after editing `image_quality_labels.json`, run `inv mark-dirty qc`
-(`KI-47`).
+fingerprinted: after editing `image_quality_labels.json`, or marking frames bad in
+the annotation tool (`marked_bad.json`), run `inv mark-dirty qc` (`KI-47`).
 
 **`VERSION`** is the stage's hand-bumped code version, in the fingerprint as
 `__VERSION__`. Bump it when a code change alters a stage's output; the geometry
@@ -712,9 +712,11 @@ recorded. If the pickle is missing on disk, treat that `product_id` as pending.
 `is_used`.
 
 Reads `IMAGE_QUALITY_LABELS_JSON` — the hand review, keyed by `product_id` —
-and, for every row in `image_metadata`, sets:
+and `MARKED_BAD_JSON` — the frames marked bad in the annotation tool, keyed the
+same way; a missing file means no marks — and, for every row in `image_metadata`,
+sets:
 
-- `is_hand_flagged_bad = 1 if labels[product_id].verdict == "bad" else 0`
+- `is_hand_flagged_bad = 1 if labels[product_id].verdict == "bad" or product_id in marks else 0`
 - `is_saturn_target   = 1 if target_name == "SATURN" else 0` — strictly. No
   rings, moons, sky.
 - `is_used            = 1 if (not is_hand_flagged_bad) and is_saturn_target else 0`
@@ -1759,7 +1761,7 @@ for the rendered output this feeds.
 ### Export & compilation
 
 **`inv export [--name RECIPE] [--no-annotate] [--triage] [--compare] [--limit N]
-[--since D] [--until D] [--resume DIR] [--allow-stale] [--db PATH]`**
+[--since D] [--until D] [--resume DIR] [--allow-stale] [--db PATH] [--no-overlay]`**
 
 Not tracked in the DB. Overwrite-safe by output-path timestamping. Runs no stage
 and dirties nothing; `--db PATH` reads another database (e.g. a scratch copy).
@@ -2061,6 +2063,9 @@ output/export_{recipe}_{yyyyMMdd_hhmmss}/
 ├── images/
 │   ├── image_00000.png
 │   └── ...
+├── overlay/              # unless --no-overlay
+│   ├── overlay_00001.jpg # numbered like the image it goes with
+│   └── ...
 ├── frames.csv
 ├── override_review.txt   # every run; empty when nothing needs review
 ├── stale.txt             # only with --allow-stale and a problem to report
@@ -2069,6 +2074,8 @@ output/export_{recipe}_{yyyyMMdd_hhmmss}/
 output/export_compare_{yyyyMMdd_hhmmss}/       # --compare
 ├── images_basic/
 ├── images_saturn_centered/
+├── overlay_basic/
+├── overlay_saturn_centered/
 ├── frames.csv
 ├── video_basic.mp4
 └── video_saturn_centered.mp4
@@ -2129,6 +2136,16 @@ Frame numbers are zero-padded to 5 digits, starting at `00000`.
     - If `--triage`: draw the same three lines at `TRIAGE_ANNOTATE_FONT_SIZE` on
       a `TRIAGE_ANNOTATE_BG_COLOR` box, plus a `TRIAGE_FLAG_COLOR` line per
       `FALLBACK`/`CLIPPED` condition that fired for this frame and recipe.
+    - Unless `--no-overlay`, and for every film frame but the first: save
+      `overlay/overlay_{i:05d}.jpg` (`export.overlay_image`; JPEG quality 90, no
+      chroma subsampling, about 0.4 GB per thousand frames): the film frame before
+      this one in the red channel and this one in green, both the caption-free
+      canvas exactly as placed for the video, so agreement is yellow and a
+      misplacement shows as red and green fringes. A white-on-black caption gives
+      the output frame number and both product ids. The frame after the dwell
+      section is paired with the last film frame before it; the dwell stills get
+      none. `--resume` re-places the frame before when it was not rendered this
+      time.
     - Save `images/image_{i:05d}.png` (Pillow, mode `L`; promoted to RGB unless
       `--no-annotate`, or by `--triage` regardless).
 7. Stitch: `ffmpeg -y -framerate {EXPORT_FRAMERATE} -i images/image_%05d.png
@@ -2359,16 +2376,33 @@ until a frame is explicitly saved. It has no `--db` (`KI-53`). The page's text i
 the two panels are the largest squares that fit side by side between the top bar and the
 controls; they follow the window's size.
 
-**Selection.** The page's top bar picks a review kind — all, no links, few
+**Selection.** The page's top bar picks a review kind — all, stale pins, no links, few
 links, loose groups, pins that fight their links; choosing one loads it, and "reload"
 re-reads it (after `inv orb-solve`) — and `annotate.review_group`
-lists the film frames `orb_solve` gave that kind, in film order, each with its
-good links and note (`GET /api/group?kind=`; an unknown kind is a 400). "hide
+lists those film frames in film order, each with its good links and note
+(`GET /api/group?kind=`; an unknown kind is a 400). Stale pins are computed on each request
+(below); the other kinds are the ones `orb_solve` gave, as current as its last run. Under
+"all" a frame on both lists is listed once, as a stale pin. "hide
 annotated" drops frames marked bad, and frames pinned since `orb_solve` last ran (a pin's
 `updated_at` after the stage's `completed_at`). A pin the solve already took into account does
-not count: the frame is still listed despite it, and every `pin_conflict` frame has one. Navigation (prev/next) moves
-within that group only. The frame readout shows the frame number, good links and
-the review note; the list is as current as the last `inv orb-solve`.
+not count: the frame is still listed despite it, and every `pin_conflict` frame has one. A
+stale pin never counts as annotated: saving it again takes it off the list. Navigation
+(prev/next) moves within that group only. After a save or a mark the page re-reads the list and
+moves to the first listed frame after this one in film order, so a pass over stale pins runs
+front to back. The frame readout shows the frame number, good links and the review note.
+
+**Stale pins.** A pin is absolute, and it was lined up by eye against the frame before it as
+the tool showed it then (that frame's film placement, pin included: `prior_final`). Each save
+records that placement (`authored_prior_*`). `annotate.stale_pins` lists a pin as stale when
+the frame before it is now a different frame (one was added or removed), or has moved more than
+`ANNOTATE_STALE_PIN_PX` (2) canvas px since: `annotate.placement_shift_px` takes the largest of
+the centre's move, a rotation's sweep, and a zoom change's stretch, at half a canvas from the
+centre. Re-pinning a frame therefore puts the next frame on the list at once if it was pinned
+against the old placement, and a re-solve that moves an unpinned frame does the same for a
+pinned frame after it. Pins saved before the record existed are stale when the frame before
+them was re-pinned after them, or when they predate the ORB solve (no `authored_position_*`
+stamp: lined up against `register`); an older pin whose unpinned frame-before moved in a
+re-solve is not caught (`KI-69`).
 
 **Two panels**, both built from the current frame and its predecessor:
 
@@ -2424,8 +2458,14 @@ already placed it roughly right. Rotation/scale are not auto-refined.
 `{"bad": true|false}`) and moves on; on a frame already marked it clears the mark instead. A
 mark holds the frame number, image time, camera, filter, review kind and when it was made. The
 file is checked in, rewritten whole and swapped in by rename, and is not a table, so a database
-reset cannot lose it. Nothing removes marked frames from the film yet (`KI-67`). A frame can be
-both pinned and marked.
+reset cannot lose it. `qc` reads the file and flags every marked frame bad, so after
+`inv mark-dirty qc` the frame leaves the film and `orb_matches` re-matches the frames whose pairs
+now span the gap, and every frame whose kept keypoints change when `orb_blemishes` rebuilds its
+map over the new frame list (in practice most of the film, about 70 min). A mark takes effect only
+then: until QC re-runs, a marked frame stays in the film and in the review, hidden by "hide
+annotated". Once a frame has left the film the tool cannot open it, so it cannot clear the mark
+(`KI-68`). A mark's frame number is the one it had when marked. A frame can be both pinned and
+marked.
 
 **`register_override` stores a pin** (*Geometry model*):
 
@@ -2440,6 +2480,7 @@ both pinned and marked.
 | `authored_register_drow`, `authored_register_dcol` | stamps: the `register` `drow/dcol` (source px) it was authored against |
 | `updated_at` | ISO timestamp |
 | `authored_rotation_fix_deg`, `authored_position_drow`, `authored_position_dcol` | turn 40 stamps: the rotation correction and `orb_solve` `drow/dcol` (source px) it was authored against. Appended in place (`db.ensure_columns`), so NULL on pins saved before |
+| `authored_prior_product_id` (TEXT), `authored_prior_zoom`, `authored_prior_rotation_deg`, `authored_prior_center_row`, `authored_prior_center_col` | the frame before it as the tool showed it at save time: its product id and film placement (pin included), for the stale-pin check. Appended in place; NULL on pins saved before, and on the first frame. A backup file without them imports as NULL |
 
 The stamps are read **raw** from `saturn_centered_scaled`, `register`,
 `rotation_fix` and `orb_solve` (`annotate.authored_stamps`, NULLs included). They are an audit trail, and they
@@ -2698,8 +2739,8 @@ pair, `lint`, `test`, and the notebook launchers.
   `mark-dirty --cascade` when the *input set* changes: dirtying re-runs the
   stages but leaves orphan rows for products that are no longer `is_used`.
 - `inv export [--name RECIPE] [--no-annotate] [--triage] [--compare] [--limit N]
-  [--since D] [--until D] [--resume DIR] [--allow-stale] [--db PATH]` — run the
-  untracked export. `--triage` is the problem-frame-hunting overlay; it refuses
+  [--since D] [--until D] [--resume DIR] [--allow-stale] [--db PATH] [--no-overlay]` — run the
+  untracked export, with a red/green overlay image per frame unless `--no-overlay`. `--triage` is the problem-frame-hunting overlay; it refuses
   stale or incomplete inputs unless `--allow-stale` (§ Export & compilation).
 - `inv mark-dirty <stage> [--product <pid>] [--cascade]` — manual dirty control,
   for what the automatic checks cannot see.
@@ -2738,7 +2779,8 @@ pair, `lint`, `test`, and the notebook launchers.
   `fail_correlator`/`fail_anchor`/`fail_both`/`good`. Blocked likewise.
 - `inv annotate-jumps [--port N] [--allow-stale]` — serve the browser-based
   pin annotation tool at `http://127.0.0.1:5057/`, over the ORB solve's pinning
-  review, with a "mark bad" button that writes `data/inputs/marked_bad.json`.
+  review, with a "mark bad" button that writes `data/inputs/marked_bad.json`
+  (`qc` reads it; `inv mark-dirty qc` applies new marks).
   `--allow-stale` skips bringing `orb_solve` up to date. No `--db` (`KI-53`).
 - `inv export-overrides [--path P] [--db PATH]` / `inv import-overrides [--path P]
   [--db PATH]` — dump `register_override` to / restore it from

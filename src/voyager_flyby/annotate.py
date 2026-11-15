@@ -56,6 +56,7 @@ from voyager_flyby import config, db, export, geometry, placement, register
 from voyager_flyby.export import effective_geometry  # noqa: F401 -- re-exported, see above
 from voyager_flyby.placement import FrameSequence, Pin, Transform
 from voyager_flyby.stages.ingest import pickle_path
+from voyager_flyby.stages.qc import MARKED_BAD_FORMAT, load_marked_bad
 
 _SCHEMA_TEMPLATE = """
 CREATE TABLE {if_not_exists}{table} (
@@ -77,7 +78,12 @@ CREATE TABLE {if_not_exists}{table} (
   updated_at                  TEXT,
   authored_rotation_fix_deg   REAL,           -- turn 40: rotation_fix's correction
   authored_position_drow      REAL,           -- and orb_solve's drow/dcol, source px
-  authored_position_dcol      REAL
+  authored_position_dcol      REAL,
+  authored_prior_product_id   TEXT,           -- the frame before it, as the tool showed it
+  authored_prior_zoom         REAL,           -- when saved (its film placement, pin included)
+  authored_prior_rotation_deg REAL,
+  authored_prior_center_row   REAL,
+  authored_prior_center_col   REAL
 )
 """
 
@@ -102,6 +108,24 @@ ALIGN_STAMP_COLUMNS = (
 
 ALL_STAMP_COLUMNS = (*STAMP_COLUMNS, *ALIGN_STAMP_COLUMNS)
 
+# Added after turn 40's first pinning passes, also in place: what the pin was
+# lined up against -- the frame before it, placed as the film placed it then
+# (`frame_context`'s `prior_final`). `stale_pins` compares it with where that frame
+# is now. NULL on pins saved before, and on the film's first frame.
+PRIOR_STAMP_COLUMNS = (
+    "authored_prior_product_id",
+    "authored_prior_zoom",
+    "authored_prior_rotation_deg",
+    "authored_prior_center_row",
+    "authored_prior_center_col",
+)
+PRIOR_STAMP_TYPES = dict.fromkeys(PRIOR_STAMP_COLUMNS, "REAL") | {
+    "authored_prior_product_id": "TEXT"
+}
+
+# Columns a backup file may lack (it was written before they existed): NULL on import.
+OPTIONAL_COLUMNS = (*ALIGN_STAMP_COLUMNS, *PRIOR_STAMP_COLUMNS)
+
 COLUMN_NAMES = (
     "product_id",
     "pin_center_row",
@@ -115,6 +139,7 @@ COLUMN_NAMES = (
     *STAMP_COLUMNS,
     "updated_at",
     *ALIGN_STAMP_COLUMNS,
+    *PRIOR_STAMP_COLUMNS,
 )
 
 COLUMNS = ", ".join(COLUMN_NAMES)
@@ -152,6 +177,7 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
         raise placement.LegacyOverrideTable(placement.LEGACY_MESSAGE)
     conn.execute(SCHEMA)
     db.ensure_columns(conn, "register_override", dict.fromkeys(ALIGN_STAMP_COLUMNS, "REAL"))
+    db.ensure_columns(conn, "register_override", PRIOR_STAMP_TYPES)
     db.assert_schema(conn, "register_override", COLUMNS)
     conn.commit()
 
@@ -230,13 +256,18 @@ def save_override(
     delta_e_at_flag: float | None,
     attribution_at_flag: str | None,
     stamps: dict,
+    prior: dict | None = None,
 ) -> None:
     """Upsert the full pin-form row -- a save always replaces whatever was
     there, rather than composing with it (the frontend tracks the *total*
     correction). `stamps` holds every `ALL_STAMP_COLUMNS` key (`authored_stamps`
-    builds it)."""
+    builds it); `prior` every `PRIOR_STAMP_COLUMNS` key (`prior_stamps`), or
+    None to store NULLs."""
     if set(stamps) != set(ALL_STAMP_COLUMNS):
         raise ValueError(f"stamps must have exactly {ALL_STAMP_COLUMNS}, got {sorted(stamps)}")
+    prior = prior if prior is not None else dict.fromkeys(PRIOR_STAMP_COLUMNS)
+    if set(prior) != set(PRIOR_STAMP_COLUMNS):
+        raise ValueError(f"prior must have exactly {PRIOR_STAMP_COLUMNS}, got {sorted(prior)}")
     ensure_schema(conn)
     conn.execute(
         _UPSERT,
@@ -253,9 +284,82 @@ def save_override(
             *(stamps[c] for c in STAMP_COLUMNS),
             dt.datetime.now(dt.UTC).isoformat(),
             *(stamps[c] for c in ALIGN_STAMP_COLUMNS),
+            *(prior[c] for c in PRIOR_STAMP_COLUMNS),
         ),
     )
     conn.commit()
+
+
+def prior_stamps(prior_final) -> dict:
+    """The `PRIOR_STAMP_COLUMNS` for a pin lined up against `prior_final` (the
+    frame before it as the film places it, `frame_context`); NULLs when there
+    is none."""
+    if prior_final is None:
+        return dict.fromkeys(PRIOR_STAMP_COLUMNS)
+    t = export.preview_transform(prior_final)
+    return {
+        "authored_prior_product_id": prior_final["product_id"],
+        "authored_prior_zoom": t.zoom,
+        "authored_prior_rotation_deg": t.rotation_deg,
+        "authored_prior_center_row": t.center_row,
+        "authored_prior_center_col": t.center_col,
+    }
+
+
+def placement_shift_px(a: Transform, b: Transform) -> float:
+    """How far apart two placements of one frame put its pixels, in canvas px, at
+    worst within half a canvas of the centre: the centre's move, a rotation's
+    sweep at that radius, or a zoom change's stretch there, whichever is largest."""
+    radius = config.EXPORT_CANVAS_SIZE / 2.0
+    centre = a.zoom * math.hypot(a.center_row - b.center_row, a.center_col - b.center_col)
+    turn = radius * math.radians(abs(a.rotation_deg - b.rotation_deg))
+    stretch = radius * abs(a.zoom - b.zoom) / a.zoom
+    return max(centre, turn, stretch)
+
+
+def stale_pins(conn: sqlite3.Connection, seq: FrameSequence | None = None) -> dict[str, str]:
+    """Pins whose frame-before has moved since the pin was lined up against it,
+    {product_id: why}. A pin is absolute: re-pinning (or re-solving) the frame
+    before it moves that frame and leaves this one where it was.
+
+    * With a `PRIOR_STAMP_COLUMNS` record: stale when the frame before it is now
+      a different frame (one was added or removed), or has moved more than
+      ANNOTATE_STALE_PIN_PX (`placement_shift_px`).
+    * Without one (saved before the record existed): stale when the frame before
+      it was re-pinned later, or when the pin predates the ORB solve (no
+      `authored_position_*` stamp; it was lined up against `register`). Such a
+      pin whose unpinned frame-before has moved in a re-solve is not caught.
+
+    Read-only; computed live, so a save shows up on the next call."""
+    if not _has_table(conn, "register_override"):
+        return {}
+    pins = {r["product_id"]: r for r in conn.execute("SELECT * FROM register_override")}
+    if not pins:
+        return {}
+    seq = seq if seq is not None else FrameSequence.load(conn)
+    film = list(seq)
+    out = {}
+    for i, pid in enumerate(film):
+        pin = pins.get(pid)
+        if pin is None or i == 0:
+            continue
+        before = film[i - 1]
+        keys = pin.keys()
+        recorded = pin["authored_prior_product_id"] if "authored_prior_product_id" in keys else None
+        if recorded is not None:
+            if recorded != before:
+                out[pid] = f"lined up against {recorded}; the frame before it is now {before}"
+                continue
+            then = Transform(*(pin[c] for c in PRIOR_STAMP_COLUMNS[1:]))
+            now = export.preview_transform(seq.row(before, upto="override"))
+            moved = placement_shift_px(then, now)
+            if moved > config.ANNOTATE_STALE_PIN_PX:
+                out[pid] = f"the frame before it has moved {moved:.0f} px since this pin was saved"
+        elif before in pins and str(pins[before]["updated_at"]) > str(pin["updated_at"]):
+            out[pid] = "the frame before it was re-pinned after this pin was saved"
+        elif pin["authored_position_drow"] is None:
+            out[pid] = "saved before the ORB solve placed the film (lined up against register)"
+    return out
 
 
 def save_from_delta(
@@ -307,24 +411,32 @@ def save_from_delta(
         delta_e_at_flag=delta_e_at_flag,
         attribution_at_flag=attribution_at_flag,
         stamps=authored_stamps(conn, product_id),
+        prior=prior_stamps(ctx["prior_final"]),
     )
     return pin
 
 
-REVIEW_KINDS = ("pin_conflict", "no_links", "loose_group", "few_links")
+# The solve's kinds (`orb_solve.REVIEW_KINDS`), plus `stale_pin`, which the tool
+# computes live (`stale_pins`) rather than reading from the last solve.
+SOLVE_REVIEW_KINDS = ("pin_conflict", "no_links", "loose_group", "few_links")
+REVIEW_KINDS = ("stale_pin", *SOLVE_REVIEW_KINDS)
 
 
 def review_group(conn: sqlite3.Connection, kind: str = "all") -> list[dict]:
-    """The working group (turn 40): film frames the ORB solve's review lists,
-    one `kind` of `REVIEW_KINDS` or `"all"`, in film order.
+    """The working group: film frames to look at, one `kind` of `REVIEW_KINDS`
+    or `"all"`, in film order.
 
-    Empty when `orb_solve` has not run. Its review is only as current as its
-    last run: after saving pins, `inv orb-solve` re-runs it.
+    `stale_pin` (`stale_pins`) is computed now, so re-pinning a frame puts the
+    frame after it on the list at once if it was pinned against the old
+    placement, and takes this one off. The others are the ORB solve's review,
+    only as current as its last run (`inv orb-solve`); empty when it has not
+    run. Under `"all"` a frame on both lists is listed once, as `stale_pin`.
 
     `has_override` is whether the frame was pinned *since* `orb_solve` last ran:
     a pin the solve already took into account does not count, since the frame is
     still listed despite it (every `pin_conflict` frame has one). Without a
-    record of the solve's run, any pin counts.
+    record of the solve's run, any pin counts. A `stale_pin` row never has one:
+    saving the frame again takes it off the list instead.
     """
     if kind != "all" and kind not in REVIEW_KINDS:
         raise ValueError(f"unknown review kind {kind!r}; kinds are: all, {', '.join(REVIEW_KINDS)}")
@@ -350,23 +462,33 @@ def review_group(conn: sqlite3.Connection, kind: str = "all") -> list[dict]:
         if _has_table(conn, "register_override")
         else set()
     )
-    sql = (
+    stale = stale_pins(conn) if kind in ("all", "stale_pin") else {}
+    rows = conn.execute(
         "SELECT product_id, frame_index, good_links, review_kind, review_note FROM orb_solve "
-        "WHERE review_kind IS NOT NULL"
-        + ("" if kind == "all" else " AND review_kind = ?")
-        + " ORDER BY frame_index"
+        "ORDER BY frame_index"
     )
-    return [
-        {
-            "product_id": r["product_id"],
-            "frame_number": r["frame_index"],
-            "good_links": r["good_links"],
-            "review_kind": r["review_kind"],
-            "review_note": r["review_note"],
-            "has_override": r["product_id"] in pinned,
-        }
-        for r in conn.execute(sql, () if kind == "all" else (kind,))
-    ]
+    out = []
+    for r in rows:
+        pid = r["product_id"]
+        if pid in stale:
+            row_kind, note = "stale_pin", stale[pid]
+        elif kind in ("all", r["review_kind"]) and r["review_kind"] is not None:
+            row_kind, note = r["review_kind"], r["review_note"]
+        else:
+            continue
+        if kind not in ("all", row_kind):
+            continue
+        out.append(
+            {
+                "product_id": pid,
+                "frame_number": r["frame_index"],
+                "good_links": r["good_links"],
+                "review_kind": row_kind,
+                "review_note": note,
+                "has_override": pid in pinned and row_kind != "stale_pin",
+            }
+        )
+    return out
 
 
 def review_row(conn: sqlite3.Connection, product_id: str) -> sqlite3.Row | None:
@@ -528,6 +650,7 @@ def _migrated_row(old: dict, pin: Pin, stamps: dict) -> tuple:
         *(stamps[c] for c in STAMP_COLUMNS),
         old["updated_at"],
         *(stamps.get(c) for c in ALIGN_STAMP_COLUMNS),
+        *(None for _ in PRIOR_STAMP_COLUMNS),
     )
 
 
@@ -700,7 +823,9 @@ OVERRIDES_UNITS = {
     "authored_*": (
         "the geometry this override was authored against: "
         "saturn_centered_scaled zoom / rotation_deg (degrees) / centre (source px), "
-        "and register drow/dcol (source px). Read back on import. A rotation or "
+        "and register drow/dcol (source px); authored_prior_*: the frame before it "
+        "and its film placement (zoom, rotation_deg, centre in source px) when saved, "
+        "for the stale-pin check. Read back on import. A rotation or "
         "scale delta whose base has since changed is listed for review."
     ),
     "context.*": (
@@ -854,9 +979,9 @@ def import_overrides(conn: sqlite3.Connection, path: Path) -> int:
     doc = json.loads(Path(path).read_text())
     fmt = doc.get("format")
     if fmt == OVERRIDES_FORMAT:
-        # files written before turn 40 have no ALIGN_STAMP_COLUMNS: NULL
+        # files written before a column existed lack it (OPTIONAL_COLUMNS): NULL
         rows = [
-            tuple(e[c] if c not in ALIGN_STAMP_COLUMNS else e.get(c) for c in COLUMN_NAMES)
+            tuple(e[c] if c not in OPTIONAL_COLUMNS else e.get(c) for c in COLUMN_NAMES)
             for e in doc["overrides"]
         ]
     elif fmt == 1:
@@ -878,23 +1003,8 @@ def import_overrides(conn: sqlite3.Connection, path: Path) -> int:
 
 
 # --------------------------------------------------------------------------
-# frames marked bad in the tool (turn 40): a checked-in JSON file, not a table, so
-# a database reset cannot lose them. Nothing removes the frames yet (`KI-67`).
-
-MARKED_BAD_FORMAT = 1
-
-
-def load_marked_bad(path: Path) -> dict[str, dict]:
-    """The marks, keyed by product_id; empty if the file does not exist yet."""
-    import json
-
-    path = Path(path)
-    if not path.exists():
-        return {}
-    doc = json.loads(path.read_text())
-    if doc.get("format") != MARKED_BAD_FORMAT or not isinstance(doc.get("marks"), dict):
-        raise ValueError(f"{path}: expected format {MARKED_BAD_FORMAT} with a 'marks' object")
-    return doc["marks"]
+# frames marked bad in the tool (turn 40): `qc` reads the file (and owns its
+# format and loader) and flags each marked frame bad after `inv mark-dirty qc`.
 
 
 def set_marked_bad(path: Path, product_id: str, bad: bool, info: dict | None = None) -> None:
@@ -915,8 +1025,8 @@ def set_marked_bad(path: Path, product_id: str, bad: bool, info: dict | None = N
     doc = {
         "format": MARKED_BAD_FORMAT,
         "description": (
-            "Frames marked bad in the annotation tool (inv annotate-jumps). Not yet "
-            "removed from the film (KI-67)."
+            "Frames marked bad in the annotation tool (inv annotate-jumps). QC flags "
+            "them bad after `inv mark-dirty qc`."
         ),
         "marks": dict(sorted(marks.items())),
     }

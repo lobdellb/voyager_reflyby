@@ -25,7 +25,7 @@ SOURCE_FILES_DIR = REPO_ROOT / "source_files"
 # replaced `passthrough_images.json` (KI-13). Neither file exists any more.
 IMAGE_QUALITY_LABELS_JSON = REPO_ROOT / "data/inputs/image_quality_labels.json"
 # Frames marked bad in the annotation tool (turn 40), one entry per frame with when it
-# was marked. Written by the tool only; nothing removes the frames yet (`KI-67`).
+# was marked. Written by the tool; `qc` flags each marked frame bad (`KI-67`, `KI-68`).
 MARKED_BAD_JSON = REPO_ROOT / "data/inputs/marked_bad.json"
 # Which dwell-flagged frames actually appear in the video, and for how long.
 DWELL_SEQUENCE_JSON = REPO_ROOT / "data/inputs/dwell_sequence.json"
@@ -556,6 +556,10 @@ ALIGN_GOOD_LINK_WEIGHT = 0.5  # a link whose final robust weight is above this i
 # The pinning review list (`orb_solve`'s review columns, `inv orb-review`).
 ALIGN_REVIEW_FEW_LINKS = 2  # 1..this many good links: "few links"
 ALIGN_REVIEW_PIN_CONFLICT_PX = 25.0  # a pin's links off by this much: "pin conflict"
+# A pin is stale when the frame before it, which it was lined up against in the
+# annotation tool, has since moved by more than this many canvas px anywhere
+# within half a canvas of the centre (`annotate.stale_pins`).
+ANNOTATE_STALE_PIN_PX = 2.0
 
 # --------------------------------------------------------------------------
 # Filter comparison (turn 24) -- diagnostic only, no pipeline stage, no table

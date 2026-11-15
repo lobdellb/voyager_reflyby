@@ -1068,3 +1068,88 @@ def test_a_pedestal_region_does_not_relevel_the_rendered_frame(
     assert sky <= 10, f"{name}: sky renders at {sky}/255, so the pedestal still set p01"
     assert region.max() == 0, f"{name}: the absent region renders up to {region.max()}, not black"
     assert disc == 255, f"{name}: the disc renders at {disc}, so the frame is not a black square"
+
+
+# --------------------------------------------------------------------------
+# red/green overlays: the frame before in red, this frame in green
+
+
+def _patched(images_dir, pid, row, col):
+    image = np.full((1000, 1000), 10.0, dtype=np.float32)
+    image[row : row + 100, col : col + 100] = 90.0
+    with open(pickle_path(images_dir, pid), "wb") as f:
+        pickle.dump(image, f, protocol=5)
+
+
+@pytest.fixture
+def distinct_frames(exportable, images_dir):
+    """The three film frames of `exportable`, each with a bright patch in its own place."""
+    _patched(images_dir, "APPROACH_GEOMED", 300, 300)
+    _patched(images_dir, "CLOSEIN0_GEOMED", 500, 500)
+    _patched(images_dir, "DEPART00_GEOMED", 700, 700)
+    return exportable
+
+
+def _channels_match_the_frames(out_dir, index):
+    """Below the caption, red is frame index-1's PNG and green is frame index's."""
+    over = np.asarray(Image.open(out_dir / "overlay" / f"overlay_{index:05d}.jpg")).astype(int)
+    before = np.asarray(Image.open(out_dir / "images" / f"image_{index - 1:05d}.png")).astype(int)
+    this = np.asarray(Image.open(out_dir / "images" / f"image_{index:05d}.png")).astype(int)
+    below = slice(400, None)
+    assert np.abs(over[below, :, 0] - before[below]).mean() < 2.0
+    assert np.abs(over[below, :, 1] - this[below]).mean() < 2.0
+    assert over[below, :, 2].mean() < 1.0  # no blue, bar JPEG ringing at edges
+    assert not np.array_equal(before[below], this[below])  # the test can tell them apart
+
+
+def test_run_export_writes_a_red_green_overlay_for_each_frame_after_the_first(
+    distinct_frames, images_dir, tmp_path
+):
+    out_dir = run_export(
+        "basic",
+        annotate=False,
+        conn=distinct_frames,
+        images_dir=images_dir,
+        output_root=tmp_path / "output",
+        run_ffmpeg=False,
+    )
+    names = sorted(p.name for p in (out_dir / "overlay").iterdir())
+    assert names == ["overlay_00001.jpg", "overlay_00002.jpg"]
+    _channels_match_the_frames(out_dir, 1)
+    _channels_match_the_frames(out_dir, 2)
+
+
+def test_run_export_without_overlay_writes_none(distinct_frames, images_dir, tmp_path):
+    out_dir = run_export(
+        "basic",
+        conn=distinct_frames,
+        images_dir=images_dir,
+        output_root=tmp_path / "output",
+        run_ffmpeg=False,
+        overlay=False,
+    )
+    assert not (out_dir / "overlay").exists()
+
+
+def test_a_resumed_export_rebuilds_a_missing_overlay_from_the_frame_before(
+    distinct_frames, images_dir, tmp_path
+):
+    """The frame before was not rendered on resume, so it has to be placed again."""
+    out_dir = run_export(
+        "basic",
+        annotate=False,
+        conn=distinct_frames,
+        images_dir=images_dir,
+        output_root=tmp_path / "output",
+        run_ffmpeg=False,
+    )
+    (out_dir / "overlay" / "overlay_00002.jpg").unlink()
+    run_export(
+        "basic",
+        annotate=False,
+        conn=distinct_frames,
+        images_dir=images_dir,
+        run_ffmpeg=False,
+        resume=out_dir,
+    )
+    _channels_match_the_frames(out_dir, 2)
