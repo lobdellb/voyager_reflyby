@@ -1,6 +1,6 @@
 {
  "format": 1,
- "description": "Frames marked bad in the annotation tool (inv annotate-jumps). Not yet removed from the film (KI-67).",
+ "description": "Frames marked bad in the annotation tool (inv annotate-jumps). QC flags them bad after `inv mark-dirty qc`.",
  "marks": {
   "C3255413_GEOMED": {
    "frame": 105,
@@ -241,6 +241,14 @@
    "filter": "BLUE",
    "review_kind": "few_links",
    "marked_at": "2026-11-11T05:40:00+00:00"
+  },
+  "C3492632_GEOMED": {
+   "frame": 5027,
+   "image_time": "1980-11-12 09:44:34+00:00",
+   "instrument": "IMAGING SCIENCE SUBSYSTEM - WIDE ANGLE",
+   "filter": "VIOLET",
+   "review_kind": null,
+   "marked_at": "2026-11-18T02:56:11+00:00"
   },
   "C3532224_GEOMED": {
    "frame": 6099,
