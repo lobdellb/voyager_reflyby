@@ -88,6 +88,7 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-67 | Frames marked bad in the annotation tool are recorded but not removed from the film | Compromise | **Fixed (turn 40)** — `qc` reads `marked_bad.json` |
 | KI-68 | A frame marked bad leaves the film only after `inv mark-dirty qc`, and once it has left, the tool can no longer open it to clear the mark | Limitation | Open (turn 40) |
 | KI-69 | Pins saved before the stale-pin record existed are checked by save times only: one whose unpinned frame-before moved in a re-solve is not flagged | Limitation | Open (turn 40) |
+| KI-70 | Saturn jumps ~75–110 px at the Dec 1 camera switch: the wide- and narrow-angle sides are separate linked groups with no ORB link between them | Defect | Open (found 2026-11-18) |
 
 ---
 
@@ -954,6 +955,24 @@ that is not high-passed above ~100 px will find it.
 archived `RESLOC.DAT` tables, which the volumes do supply. That is a much larger
 change than the video needs, and the patches are 2% features. Recorded so the
 grid is not rediscovered as a bug, and so item 4 knows to filter it out.
+
+**Update (2026-11-19, colour composites).**
+- **In colour the patches are coloured spots.** In a colour composite each
+  filter frame is pointed differently, so a patch on an edge is usually in one
+  channel only. It shows as a blue, yellow, red or green blob 20–45 px across in
+  the film (a ~3–4 px mark; the CLEANED step repaints ~9 RAW px around it;
+  ×1.25 in GEOMED; then the film's zoom).
+- **Camera blemishes are repainted too.** CLEANED also repaints ~5×5 RAW px
+  blemishes at fixed spots per camera: 11 on the wide angle, 12 on the narrow.
+  They make the same kind of coloured spot.
+- **The archive's own positions are usable.** GEOMA's output positions are
+  already in GEOMED pixels, despite the label (the centre mark maps to 500,
+  500), and they are identical in every frame of a camera. So the patches sit
+  at fixed GEOMED pixels.
+- **Status of a fix.** The off-pipeline colour prototype
+  (`scratch/flicker/color/`) masks both kinds and rebuilds each channel there
+  from the other channels. `reseau_mask.py` builds the masks; `common.refill`
+  does the rebuild. Not in the pipeline; the greyscale film is unchanged.
 
 
 ---
@@ -3217,3 +3236,23 @@ every frame is pinned, the save-time rule covers it.
 
 **Closes when** every pin has been saved since the record existed (re-saving a pin records it).
 
+---
+
+## KI-70 — Saturn jumps at the Dec 1 camera switch: no ORB link crosses it
+
+**Category:** Defect **Status:** Open (found 2026-11-18, after turn 41)
+**Found:** colour + CLEAR-fill prototype (`scratch/flicker/color/clear_fill.py`)
+**Where:** `orb_solve`, around `CAMERA_SWITCH_END` (1980-12-01 21:00)
+
+Wide-angle frames up to 20:55 and narrow-angle frames from 21:00 are two separate linked groups
+(907 and 1,857 frames). No ORB link joins them, so where they meet is set only by pins inside
+each group and the weak centre-of-brightness pull. In the run of 2026-11-18 the position
+correction (`canvas_drow`, `canvas_dcol`) is about (−80, −86) on the last wide-angle frames and
+(−157 to −190, −108) on the first narrow-angle ones. That is a jump of roughly 75–110 px down and
+20–25 px across on the 2000 px canvas, visible in the film between frames 7359 and 7364. The
+first narrow-angle frames also alternate by about 30 px in row from one frame to the next. The
+colour video used to hide this, because it went straight from Nov 19 to Dec 1. With CLEAR frames
+filling that gap, the jump shows. Which side is off has not been checked.
+
+**Closes when** the frames either side of the switch line up in the rendered film, e.g. by a pin
+on the first narrow-angle frame lined up against the last wide-angle one.
