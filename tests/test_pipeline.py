@@ -116,16 +116,16 @@ def test_real_registry_matches_spec():
         "cog",
         "spice",
         "saturn_centered_scaled",
-        "register",
-        "register_jump",
         "orb_features",
         "orb_blemishes",
         "orb_matches",
         "rotation_fix",
         "orb_links",
         "orb_solve",
+        "repair_mask",
     ]
     assert stages["ingest"].depends_on == ()
+    assert stages["repair_mask"].depends_on == ("ingest",)
     assert stages["qc"].depends_on == ("ingest",)
     assert stages["opus"].depends_on == ("ingest",)
     assert stages["horizons"].depends_on == ("ingest",)
@@ -133,15 +133,6 @@ def test_real_registry_matches_spec():
     assert stages["cog"].depends_on == ("ingest", "qc")
     assert stages["spice"].depends_on == ("ingest", "qc")
     assert stages["saturn_centered_scaled"].depends_on == ("ingest", "qc", "spice")
-    assert stages["register"].depends_on == (
-        "ingest",
-        "qc",
-        "spice",
-        "normalize",
-        "cog",
-        "saturn_centered_scaled",
-    )
-    assert stages["register_jump"].depends_on == ("register",)
     assert stages["orb_features"].depends_on == (
         "ingest",
         "qc",

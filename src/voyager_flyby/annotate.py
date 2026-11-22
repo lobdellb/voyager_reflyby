@@ -212,13 +212,6 @@ def authored_stamps(conn: sqlite3.Connection, product_id: str) -> dict:
             out["authored_base_rotation_deg"] = s["rotation_deg"]
             out["authored_base_center_row"] = s["center_row"]
             out["authored_base_center_col"] = s["center_col"]
-    if _has_table(conn, "register"):
-        r = conn.execute(
-            "SELECT drow, dcol FROM register WHERE product_id = ?", (product_id,)
-        ).fetchone()
-        if r is not None:
-            out["authored_register_drow"] = r["drow"]
-            out["authored_register_dcol"] = r["dcol"]
     if _has_table(conn, "rotation_fix"):
         r = conn.execute(
             "SELECT applied_delta_deg FROM rotation_fix WHERE product_id = ?", (product_id,)
@@ -756,11 +749,28 @@ def _migrate_in_transaction(conn: sqlite3.Connection) -> dict:
 
     conn.execute("DROP TABLE IF EXISTS register_override_new")
     conn.execute(_SCHEMA_TEMPLATE.format(if_not_exists="", table="register_override_new"))
+    # A delta-form table sat on `register`, so its stamps include `register`'s
+    # source-px offsets (`authored_stamps` no longer reads that table, turn 42).
+    raw = (
+        {
+            r["product_id"]: {
+                "authored_register_drow": r["drow"],
+                "authored_register_dcol": r["dcol"],
+            }
+            for r in conn.execute("SELECT product_id, drow, dcol FROM register")
+        }
+        if _has_table(conn, "register")
+        else {}
+    )
     conn.executemany(
         f"INSERT INTO register_override_new ({COLUMNS}) "
         f"VALUES ({', '.join('?' for _ in COLUMN_NAMES)})",
         [
-            _migrated_row(r, legacy[r["product_id"]], authored_stamps(conn, r["product_id"]))
+            _migrated_row(
+                r,
+                legacy[r["product_id"]],
+                authored_stamps(conn, r["product_id"]) | raw.get(r["product_id"], {}),
+            )
             for r in old
         ],
     )
@@ -793,7 +803,7 @@ def _migrate_in_transaction(conn: sqlite3.Connection) -> dict:
     db.assert_schema(conn, "register_override", COLUMNS)
     # The renamed table through the real pin reader. `register` stays on the
     # legacy reading: this checks the overrides, and a KI-45 row would differ
-    # under `load_register` on a frame the migration never touched.
+    # under its `canvas_*` columns on a frame the migration never touched.
     reloaded = FrameSequence(before.rows, base, reg, placement.load_pins(conn, base))
     worst_reload = _compare_sequences(before, reloaded, "after the swap")
     return {
@@ -823,10 +833,11 @@ OVERRIDES_UNITS = {
     "authored_*": (
         "the geometry this override was authored against: "
         "saturn_centered_scaled zoom / rotation_deg (degrees) / centre (source px), "
-        "and register drow/dcol (source px); authored_prior_*: the frame before it "
-        "and its film placement (zoom, rotation_deg, centre in source px) when saved, "
-        "for the stale-pin check. Read back on import. A rotation or "
-        "scale delta whose base has since changed is listed for review."
+        "and (pins saved before turn 42) register drow/dcol (source px); "
+        "authored_prior_*: the frame before it and its film placement (zoom, "
+        "rotation_deg, centre in source px) when saved, for the stale-pin check. "
+        "Read back on import. A rotation or scale delta whose base has since "
+        "changed is listed for review."
     ),
     "context.*": (
         "read-only snapshot of the frame's geometry when this file was written; "
@@ -839,20 +850,13 @@ _CONTEXT_SQL = """
 SELECT m.image_time, m.instrument_name, m.filter_name,
        s.zoom AS base_zoom, s.center_row AS base_center_row, s.center_col AS base_center_col,
        s.rotation_deg AS base_rotation_deg, s.centering,
-       r.drow AS register_drow, r.dcol AS register_dcol,
-       r.canvas_drow AS register_canvas_drow, r.canvas_dcol AS register_canvas_dcol,
-       r.status AS register_status, r.chain_id AS register_chain_id,
-       r.agreement AS register_agreement,
        g.saturn_row AS spice_saturn_row, g.saturn_col AS spice_saturn_col,
        g.saturn_eq_radius_px, g.saturn_polar_radius_px, g.pole_pos_angle_deg,
-       c.cog_row, c.cog_col,
-       j.e AS jump_e, j.delta_e AS jump_delta_e
+       c.cog_row, c.cog_col
 FROM image_metadata m
 LEFT JOIN saturn_centered_scaled s USING (product_id)
-LEFT JOIN register r USING (product_id)
 LEFT JOIN spice_geometry g USING (product_id)
 LEFT JOIN image_cog c USING (product_id)
-LEFT JOIN register_jump j USING (product_id)
 WHERE m.product_id = ?
 """
 

@@ -14,8 +14,6 @@ from voyager_flyby.stages.ingest import SCHEMA as METADATA_SCHEMA
 from voyager_flyby.stages.ingest import pickle_path
 from voyager_flyby.stages.normalize import SCHEMA as NORM_SCHEMA
 from voyager_flyby.stages.orb_solve import SCHEMA as ORB_SOLVE_SCHEMA
-from voyager_flyby.stages.register import SCHEMA as REGISTER_SCHEMA
-from voyager_flyby.stages.register_jump import SCHEMA as REGISTER_JUMP_SCHEMA
 from voyager_flyby.stages.rotation_fix import SCHEMA as ROTATION_FIX_SCHEMA
 from voyager_flyby.stages.saturn_centered_scaled import SCHEMA as SCALED_SCHEMA
 from voyager_flyby.stages.spice import SCHEMA_GEOMETRY
@@ -23,7 +21,7 @@ from voyager_flyby.stages.spice import SCHEMA_GEOMETRY
 CAMERA = config.INSTRUMENT_WA  # 1980-11-12 falls in the WA camera window
 
 
-def _frame(conn, images_dir, pid, hour, *, e=None, delta_e=None, bright_at=None, review=None):
+def _frame(conn, images_dir, pid, hour, *, bright_at=None, review=None):
     conn.execute(
         "INSERT INTO image_metadata (product_id, image_time, instrument_name, filter_name, "
         "is_used) VALUES (?, ?, ?, 'CLEAR', 1)",
@@ -40,16 +38,6 @@ def _frame(conn, images_dir, pid, hour, *, e=None, delta_e=None, bright_at=None,
         "saturn_eq_radius_px, saturn_polar_radius_px, pole_pos_angle_deg) "
         "VALUES (?, 1, 500.0, 500.0, 50.0, 40.0, 0.0)",
         (pid,),
-    )
-    conn.execute(
-        "INSERT INTO register (product_id, drow, dcol, canvas_drow, canvas_dcol, status, "
-        "chain_id) VALUES (?, 0.0, 0.0, 0.0, 0.0, ?, 1)",
-        (pid, "seeded" if delta_e is None else "chained"),
-    )
-    conn.execute(
-        "INSERT INTO register_jump (product_id, e, delta_e, shift_px, dtarget_px, attribution) "
-        "VALUES (?, ?, ?, 10.0, 10.0, 'both')",
-        (pid, e, delta_e),
     )
     conn.execute(
         "INSERT INTO rotation_fix (product_id, frame_index, applied_delta_deg) VALUES (?, ?, 0.0)",
@@ -79,19 +67,13 @@ def app_and_db(tmp_path, images_dir):
         NORM_SCHEMA,
         SCALED_SCHEMA,
         SCHEMA_GEOMETRY,
-        REGISTER_SCHEMA,
-        REGISTER_JUMP_SCHEMA,
         ORB_SOLVE_SCHEMA,
         ROTATION_FIX_SCHEMA,
     ):
         conn.executescript(schema)
     _frame(conn, images_dir, "F0", 0, bright_at=(500, 500))
-    _frame(
-        conn, images_dir, "F1", 1, e=400.0, delta_e=400.0, bright_at=(500, 500), review="few_links"
-    )
-    _frame(
-        conn, images_dir, "F2", 2, e=100.0, delta_e=100.0, bright_at=(500, 500), review="few_links"
-    )
+    _frame(conn, images_dir, "F1", 1, bright_at=(500, 500), review="few_links")
+    _frame(conn, images_dir, "F2", 2, bright_at=(500, 500), review="few_links")
     conn.commit()
     conn.close()
 
@@ -336,22 +318,22 @@ def test_save_endpoint_persists_and_stamps_jump_metrics(client):
     )
     assert resp.status_code == 200
     body = resp.get_json()
-    # stored as a pin (zoom 1, base centre 500, no register offset) ...
+    # stored as a pin (zoom 1, base centre 500, no ORB offset) ...
     assert body["pin_center_row"] == 503.0
     assert body["pin_center_col"] == 498.0
     assert body["rotation_delta_deg"] == 1.0
     assert body["scale_factor"] == 1.01
     assert body["authored_base_zoom"] == 1.0
     assert body["authored_base_center_row"] == 500.0
-    assert body["authored_register_drow"] == 0.0
+    assert body["authored_register_drow"] is None  # register retired in turn 42
     assert body["authored_position_drow"] == 0.0
     assert body["authored_rotation_fix_deg"] == 0.0
     # ... which converts back to the delta that was sent
     assert body["edit_state"]["canvas_drow"] == pytest.approx(3.0, abs=1e-9)
     assert body["edit_state"]["canvas_dcol"] == pytest.approx(-2.0, abs=1e-9)
-    assert body["e_at_flag"] == 400.0
-    assert body["delta_e_at_flag"] == 400.0
-    assert body["attribution_at_flag"] == "both"
+    assert body["e_at_flag"] is None  # register_jump's numbers, retired in turn 42
+    assert body["delta_e_at_flag"] is None
+    assert body["attribution_at_flag"] is None
 
     # reflected back by the group listing and the frame endpoint
     group = client.get("/api/group").get_json()["frames"]

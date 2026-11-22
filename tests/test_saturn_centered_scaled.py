@@ -236,9 +236,10 @@ def test_render_honours_the_stored_centring_mode(conn):
     mode and checks it matches a recomputation from `center_row/col`."""
     import pickle
 
-    from voyager_flyby.export import crop_resize, paste_on_canvas, rescale, select_frames
+    from voyager_flyby.export import crop_resize, paste_on_canvas, rescale
+    from voyager_flyby.placement import FrameSequence
 
-    frames = select_frames(conn)
+    frames = FrameSequence.load(conn).rows  # base geometry: the stored centring mode
     by_mode = {}
     for r in frames:
         if r["zoom"] and r["zoom"] != 1.0 and r["centering"] not in by_mode:

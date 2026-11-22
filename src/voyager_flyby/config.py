@@ -276,7 +276,7 @@ SCALE_ROTATION_CARRY_FORWARD = True
 
 EXPORT_SOURCE_SIZE = 1000
 EXPORT_CANVAS_SIZE = 2000
-EXPORT_FRAMERATE = 30
+EXPORT_FRAMERATE = 10  # 30 until turn 42; Bryce chose 10 fps after the turn 41 trials
 EXPORT_FFMPEG_ARGS = ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18"]
 ANNOTATE_COLOR = (100, 180, 255)  # RGB
 ANNOTATE_POS_XY = (10, 10)  # canvas pixels, top-left origin
@@ -422,33 +422,6 @@ REGISTER_WHITENING_GAMMA = 0.25
 # re-run over the new frame list.
 
 # --------------------------------------------------------------------------
-# Registration jump ranking (turn 30) -- `register_jump` stage + `jump_triage`
-# --------------------------------------------------------------------------
-
-# `attribution`'s correlator/anchor split (turn 20 brief.md §4.1): a *relative*
-# ratio of shift_px to (shift_px + dtarget_px), not an absolute px threshold --
-# turn 20 found a fixed cutoff does not generalise across the 100-1,000px range
-# these events span. 'correlator' above the high ratio, 'anchor' below the low
-# one, 'both' between.
-REGISTER_JUMP_CORRELATOR_RATIO = 2.0 / 3.0
-REGISTER_JUMP_ANCHOR_RATIO = 1.0 / 3.0
-
-# `jump_triage`'s three review bands, as a fraction of all frames with a
-# non-null delta_e, ranked descending: the worst decile, the next decile, and
-# the best half -- a sanity-check sample (does the worst decile actually look
-# like real jumps? does the best half actually look stable?), not an
-# exhaustive review. The middle band (WORST+NEXT .. 1-BEST) is deliberately
-# left unrendered.
-REGISTER_JUMP_WORST_FRAC = 0.10
-REGISTER_JUMP_NEXT_FRAC = 0.10
-REGISTER_JUMP_BEST_FRAC = 0.50
-
-# `inv attribution-eval` (turn 32): how many frames to render per bucket --
-# a by-eye check of whether `attribution` is actually classifying correctly,
-# not an exhaustive review, so this stays small enough to look through.
-ATTRIBUTION_EVAL_SAMPLE_N = 40
-
-# --------------------------------------------------------------------------
 # Jump-correction annotation tool (turn 31) -- `inv annotate-jumps`
 # --------------------------------------------------------------------------
 
@@ -585,89 +558,74 @@ FILTER_COMPARE_PANE_PX = 640
 # instant hours apart, not a motion sequence, and needs to be readable.
 FILTER_COMPARE_FRAMERATE = 2
 
-# --------------------------------------------------------------------------
-# Synthetic Saturn renderer (turn 25, ray-traced turn 26) -- diagnostic
-# only, no pipeline stage
-# --------------------------------------------------------------------------
-
-# Per-pane render size, px. Two panes side by side -> 2x this wide.
-SYNTH_PANE_PX = 640
-
-# Video framerate: matches the real film's own pacing, not filter_compare's
-# slower slideshow rate -- this turn's frame list IS the real film's own
-# cadence (export.select_frames()), so played back at the same rate it
-# tracks the same real-time motion the actual film would show.
-SYNTH_FRAMERATE = EXPORT_FRAMERATE
-
-# Rendered disk brightness at the sub-solar point (0-255), deliberately well
-# under the 255 ceiling -- KI-38 found CLEAR frames genuinely blown out
-# near-white; nothing here should look pinned to the display ceiling by
-# construction. Now the peak of a real Lambertian law (max(0, N.L)), not a
-# heuristic radial falloff -- see KI-39.
-SYNTH_DISK_BASE = 200.0
-
-# Saturn's physical radii, km (IAU-reported; the same values this project's
-# SPICE stage already fetches at runtime via sp.bodvrd("SATURN", "RADII", 3)
-# -- named here because the ray-traced renderer (turn 26) needs them
-# directly and has no kernel access, only spice_geometry's cached derived
-# columns).
-SATURN_EQ_RADIUS_KM = 60268.0
-SATURN_POLAR_RADIUS_KM = 54364.0
-
-# Ring bands for the synthetic renderer: explicit (inner_km, outer_km,
-# albedo) triples (turn 26) -- replacing turn 25's implicit "consecutive
-# SPICE_RING_RADII_KM pairs", which touched directly at the Cassini
-# division with no gap. 117580/122170 is the division's real inner/outer
-# bound; the other two numbers are unchanged from SPICE_RING_RADII_KM.
-# Albedo values remain untuned placeholders (KI-39), now three instead of
-# two only because there are three bands, not because they're better
-# measured.
-SYNTH_RING_BANDS = (
-    (74500.0, 117580.0, 0.55),  # B/C-ish
-    (122170.0, 136775.0, 0.35),  # A-ish
-)
 
 # --------------------------------------------------------------------------
-# Synthetic pose sweep (turn 27) -- no pipeline, no database, standalone
+# Colour film (turn 42) -- the `repair_mask` stage and `inv export-colour`
 # --------------------------------------------------------------------------
 
-# The seven swept axes, finalized after several rounds of range/budget
-# negotiation (turns/27/brief.md SS1). 4*2*3*3*2*6*6 = 5,184 images.
-SYNTH_SWEEP_DISTANCE_FRAC = (0.1, 0.33, 1.367, 2.0)  # Saturn's diameter / canvas width
-SYNTH_SWEEP_SUN_ELEVATION_DEG = (15.0, 60.0)
-# Shared by row and col; one-sided, deliberately (brief.md SS1 -- diagonal
-# combinations already reach into the other quadrants' effect).
-SYNTH_SWEEP_OFFSET_FRAC = (0.0, 0.5, 0.75)
-SYNTH_SWEEP_ROLL_DEG = (0.0, 45.0)
-SYNTH_SWEEP_INCLINATION_DEG = (-60.0, -20.0, 0.0, 15.0, 40.0, 80.0)
-# 7th point of a uniform 7-way split (308.57 deg) dropped by request; the
-# resulting gap between 257.14 and 360/0 is deliberate, not an oversight.
-SYNTH_SWEEP_AZIMUTH_DEG = tuple(360.0 * k / 7 for k in range(6))
+# Where the archive painted over each camera's reseau marks and fixed blemishes
+# (KI-18), in GEOMED px. Found by comparing RAW with CLEANED in two products per
+# camera: a repair seen in both is the camera's, a one-off is not. The marks'
+# nominal positions are the same in every frame of a camera.
+REPAIR_MASK_DIR = REPO_ROOT / "data/cache/repair_masks"
+REPAIR_MASK_PRODUCTS = {
+    INSTRUMENT_WA: ("C3465900_GEOMED", "C3478653_GEOMED"),
+    INSTRUMENT_NA: ("C3432745_GEOMED", "C3561825_GEOMED"),
+}
+REPAIR_RESEAU_RADIUS_PX = 7  # GEOMED px; the painted patch is ~11 px across
+REPAIR_BLEMISH_RADIUS_PX = 6
+REPAIR_BLEMISH_MIN_AREA_RAW_PX = 9  # smaller changed components are not blemish repairs
+REPAIR_BLEMISH_MIN_MARK_DIST_RAW_PX = 8  # nearer a mark, a change is the mark's repair
+REPAIR_BLEMISH_MATCH_RAW_PX = 3  # the same blemish in both products, within this
 
-# How far off-canvas counts as "just a sliver left" -- px of Saturn (disk or
-# ring, whichever reaches further) still on the canvas at the offset extreme.
-SYNTH_SWEEP_SLIVER_PX = 10.0
+# The colour film's canvas, px. Placement is the film's own, scaled to this size;
+# every pixel-sized constant in `colour` scales with it (1000 is the reference).
+COLOUR_CANVAS_PX = 1000
+# Tone: black is each channel's own median sky; white is shared, at this
+# percentile of the brightest channel; one gamma for all three keeps the hue.
+COLOUR_WHITE_PERCENTILE = 99.7
+COLOUR_GAMMA = 0.6
+# Each pixel's colour pushed this many times further from its own grey level
+# (1.0 = natural, 2.5 = the "enhanced" frames Bryce chose).
+COLOUR_SATURATION = 2.5
 
-# Plate scale reuses the real narrow-angle camera's own value (PLATE_SCALE_NA)
-# rather than inventing a new one, so "distance" means the same thing here
-# as it would in a real frame.
+# Grouping: every GREEN frame anchors a group (ORANGE where no GREEN is within
+# COLOUR_MAX_DT_S), and takes the nearest ORANGE/GREEN/BLUE/VIOLET of the same
+# camera within it. One approach B-O-G-U-V cycle is ~28 min.
+COLOUR_MAX_DT_S = 20 * 60
+# Fallback channels, linear in wavelength (ORANGE 591, GREEN 566, BLUE 480 nm):
+# R = G + 0.29 (G - B); G = 0.775 O + 0.225 B. BLUE = 1.45 x VIOLET, Saturn's
+# BLUE/VIOLET ratio, measured at 1.35-1.6 across the film.
+COLOUR_R_FROM_G_MINUS_B = 0.29
+COLOUR_G_FROM_O_AND_B = (0.775, 0.225)
+COLOUR_B_PER_V = 1.45
+# A frame whose sky is not flat (a background step or a band of bad lines, KI-25)
+# is swapped for the next-nearest of its filter: flagged at this many times the
+# group's median sky spread, and at least COLOUR_SKY_SPREAD_MIN.
+COLOUR_SKY_SPREAD_FACTOR = 3.0
+COLOUR_SKY_SPREAD_MIN = 0.05
+# Skip a group (or CLEAR frame) whose frames share less than this of the canvas.
+COLOUR_MIN_OVERLAP = 0.02
+# Each channel is shifted onto the reference by phase correlation, unless the
+# shift is bigger than this (canvas px at 1000) or the peak weaker than this.
+COLOUR_MAX_SHIFT_PX = 25.0
+COLOUR_MIN_SHIFT_RESPONSE = 0.05
+# Partial-readout edit modes transmit only the middle of each line; the rest is
+# fill that calibrates to ~-200 DN, not zero (KI-27). GEOMED columns that hold
+# real data (measured: 3:5 -> 215..780, 1:2 -> 262..732), trimmed by a few px.
+COLOUR_TRANSMITTED_COLS = {"3:5": (220, 776), "1:2": (266, 728)}
 
-# How much dimmer the ring's backlit (dark) face renders relative to its lit
-# face, at the same illumination angle -- turn 28. A real ring is a thin,
-# mostly-but-not-fully opaque sheet, not a solid; some light comes through
-# to the far side, just far less. Untuned placeholder, like every other
-# photometric constant here (KI-39) -- not fit to any real ring
-# translucency measurement.
-SYNTH_RING_BACKLIT_FRACTION = 0.2
-
-# --------------------------------------------------------------------------
-# Synthetic translation-recovery validation (turn 29) -- no pipeline
-# --------------------------------------------------------------------------
-
-# Injected translation range, px, uniform and independent per axis --
-# "significant" relative to SYNTH_PANE_PX (640): about 31% of the frame per
-# axis, without guaranteeing every case pushes Saturn fully off-canvas.
-SYNTH_TRANSLATION_MAX_PX = 200.0
-
-# Fixed seed so a re-run reproduces the same injected translations exactly.
-SYNTH_TRANSLATION_SEED = 20260923
+# CLEAR fill: grey CLEAR frames in the gaps in the colour film. A gap is two
+# consecutive colour frames further apart than GAP_FACTOR x the usual spacing
+# there (the median of NEIGHBOURS gaps) and more than MIN_GAP_MIN; its CLEAR
+# frames are thinned to that usual spacing. Long exposures (meant for the night
+# side) blow the rings out. The vidicon clips the lit crescent in most CLEAR
+# frames; the range from KNEE x clip up to clip is lifted smoothly so the plateau
+# lands at TOP (0.9 = 230/255) rather than full white.
+CLEAR_FILL_GAP_FACTOR = 2.5
+CLEAR_FILL_MIN_GAP_MIN = 60
+CLEAR_FILL_NEIGHBOURS = 21
+CLEAR_FILL_MAX_EXPOSURE_S = 10.0
+CLEAR_FILL_MAX_SKY_SPREAD = 0.1  # good frames < 0.02, dropout bands 0.2-4
+CLEAR_FILL_TOP = 0.9
+CLEAR_FILL_KNEE = 0.5  # 0.75 speckles the plateau, 0.35 lifts the rings

@@ -77,11 +77,11 @@ def test_saturn_centered_scaled_depends_on_the_scale_anchor():
     assert "SCALE_REGIME_B_START" in _derived("saturn_centered_scaled")
 
 
-def test_register_reaches_frame_selection_but_not_export():
-    keys = _derived("register")
+def test_orb_features_reaches_frame_selection_but_not_export():
+    keys = _derived("orb_features")
     assert "EXPORT_EXCLUDED_FILTERS" in keys  # through placement
     assert "CAMERA_SWITCH_START" in keys  # through placement.select_camera
-    # keys only `export` reads: an annotation font size must never dirty register
+    # keys only `export` reads: an annotation font size must never dirty a stage
     for export_only in ("ANNOTATE_FONT_SIZE", "ANNOTATE_COLOR", "EXPORT_FFMPEG_ARGS"):
         assert export_only not in keys
 
@@ -104,8 +104,8 @@ def test_every_derived_key_exists_in_config(name):
 
 
 def test_the_fingerprint_is_the_derived_keys_plus_version():
-    stage = pipeline.registry()["register"]
+    stage = pipeline.registry()["orb_features"]
     fp = pipeline.config_fingerprint(stage)
-    assert set(fp) == (_derived("register") - set(stage.config_exclude)) | {"__VERSION__"}
+    assert set(fp) == (_derived("orb_features") - set(stage.config_exclude)) | {"__VERSION__"}
     assert fp["__VERSION__"] == repr(stage.VERSION)
     assert fp["SCALE_Z_NA_CUT"] == repr(config.SCALE_Z_NA_CUT)

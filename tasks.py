@@ -98,28 +98,6 @@ def saturn_centered_scaled(c, yes=False, db=None):
     _run_stage("saturn_centered_scaled", yes, db)
 
 
-@task
-def register(c, yes=False, db=None):
-    """Run frame-to-frame registration (residual pointing correction). Expensive (~46 min).
-
-    Resumes from the first film frame without a pipeline_state row and
-    recomputes from there to the end (the chain carries state forward).
-    """
-    _run_stage("register", yes, db)
-
-
-@task(name="register-jump")
-def register_jump(c, yes=False, db=None):
-    """Run the register-jump stage (persists e/delta_e/attribution per frame).
-
-    Pure arithmetic over register/saturn_centered_scaled/image_cog -- no image
-    loads, seconds for the whole archive. Feeds `inv register-jump-triage`.
-    Runs `register` first, so it is gated behind `--yes` while `register` has
-    pending work.
-    """
-    _run_stage("register_jump", yes, db)
-
-
 @task(name="orb-features")
 def orb_features(c, yes=False, db=None):
     """ORB keypoints for every film frame, blurred view (turn 40). Expensive (~10 min)."""
@@ -155,6 +133,14 @@ def orb_solve(c, yes=False, db=None):
     """The film's positions from the ORB links and the hand pins (seconds), plus the
     pinning review. Re-run after saving pins: `inv export` refuses until it has."""
     _run_stage("orb_solve", yes, db)
+
+
+@task(name="repair-mask")
+def repair_mask(c, yes=False, db=None):
+    """Where the archive painted over each camera's reseau marks and fixed blemishes
+    (KI-18), for the colour film: data/cache/repair_masks/{WAC,NAC}.npy and the
+    `repair_mask` table. Streams the four archives named by REPAIR_MASK_PRODUCTS."""
+    _run_stage("repair_mask", yes, db)
 
 
 @task(name="orb-review")
@@ -220,7 +206,7 @@ def vacuum_db(c, yes=False):
 
 @task(name="run-all")
 def run_all(c, yes=False, db=None):
-    """Run every stage in dependency order (ingest through register_jump).
+    """Run every stage in dependency order (ingest through orb_solve).
 
     Each stage runs exactly ONCE. Calling run_with_deps per stage instead would
     re-run every upstream stage for each downstream one -- ingest seven times over
@@ -238,27 +224,6 @@ def run_all(c, yes=False, db=None):
     _gated(lambda: pipeline.run_all(conn, yes=yes))
 
 
-@task(name="backfill-register-state")
-def backfill_register_state(c, db=None):
-    """One-off (turn 35): give `register` the pipeline_state rows it never kept.
-
-    Inserts a completion row for every `register` row with a status (they were
-    computed; whether they are still valid is the consumed-input stamps' job,
-    and `inv status` will report them stale on a database with `KI-45`), and
-    deletes the dead `limb_fit` stage's rows. Idempotent; runs no stage.
-    --db PATH works on another database (try a scratch copy first).
-    """
-    from voyager_flyby import config
-    from voyager_flyby.stages.register import backfill_state
-
-    path = db or config.DB_PATH
-    report = backfill_state(_connect(path))
-    print(
-        f"[backfill-register-state] {path}: {report['register_rows_inserted']} register "
-        f"completion row(s) inserted, {report['limb_fit_rows_deleted']} limb_fit row(s) deleted"
-    )
-
-
 # Stages whose output depends on qc's verdicts, and the tables they own. Dropping
 # these is how a rebuild starts from nothing: mark-dirty alone leaves rows for
 # products that are no longer is_used, and those orphans are what make
@@ -269,8 +234,6 @@ DERIVED = {
     "cog": "image_cog",
     "spice": "spice_geometry",
     "saturn_centered_scaled": "saturn_centered_scaled",
-    "register": "register",
-    "register_jump": "register_jump",
     "orb_features": "orb_features",
     "orb_blemishes": "orb_blemishes",
     "orb_matches": "orb_matches",
@@ -365,7 +328,7 @@ def export(
 
     Refuses stale or incomplete inputs (turn 35): a config change since a
     consumed stage was computed, stale consumed-input stamps, pending work, or
-    a frame missing a base/register row -- it prints the list and exits
+    a frame missing a base or ORB row -- it prints the list and exits
     non-zero before writing anything. --allow-stale renders anyway, writing
     the list to stale.txt in the run directory and burning
     "STALE INPUTS: see stale.txt" into every frame (annotation forced on).
@@ -395,6 +358,39 @@ def export(
         raise Exit(f"[export] refused: {e}", code=1) from None
 
 
+@task(name="export-colour")
+def export_colour(c, limit=None, since=None, until=None, resume=None, allow_stale=False, db=None):
+    """Render the colour film (turn 42): colour frames, CLEAR gap frames and the
+    dwell stills in time order, at EXPORT_FRAMERATE and COLOUR_CANVAS_PX.
+
+    Writes output/export_colour_<stamp>/: frames/ (one PNG per colour group,
+    CLEAR frame and still), groups.csv and clear_frames.csv (what each frame is
+    made of, and what was skipped), images/image_NNNNN.png + frames.csv (the
+    numbered film) and video.mp4. --limit N, --since and --until (YYYY-MM-DD)
+    narrow the film's frame list for a quick look. --resume DIR re-enters a run
+    and renders only what is missing (a full run is ~35 min). Like `inv export`
+    it runs no stage and refuses stale inputs, including `repair_mask` (run
+    `inv repair-mask` once); --allow-stale renders anyway, with stale.txt and
+    the banner in every caption. --db PATH reads another database.
+    """
+    from invoke import Exit
+
+    from voyager_flyby.export import StaleInputs
+    from voyager_flyby.export_colour import run_colour_export
+
+    try:
+        run_colour_export(
+            conn=_connect(db) if db else None,
+            limit=int(limit) if limit is not None else None,
+            since=since,
+            until=until,
+            resume=resume,
+            allow_stale=allow_stale,
+        )
+    except StaleInputs as e:
+        raise Exit(f"[export-colour] refused: {e}", code=1) from None
+
+
 @task(name="bad-image-triage")
 def bad_image_triage(c, out=None):
     """Render every hand-flagged (and known-bad-pointing) frame five ways for review.
@@ -417,71 +413,6 @@ def bad_image_triage(c, out=None):
     print(f"\n[triage] {total} frames -> {out_dir}")
     for cls, n in sorted(counts.items(), key=lambda kv: -kv[1]):
         print(f"  {cls:<12} {n:>4}   {triage.CLASS_NOTES[cls]}")
-
-
-@task(name="register-jump-triage")
-def register_jump_triage(c, out=None):
-    """Render worst-10% / next-10% / best-50% registration-jump pairs for review.
-
-    Prior frame in red, the jump-side current frame in green, summed into one
-    composite -- aligned content reads yellow, misaligned content separates
-    into red/green fringing. Writes
-    output/register_jump_triage/{band}/{product_id}.png plus an index.csv.
-    Browse the three directories to find where a real jump starts looking
-    like a jump (`KI-32`) -- that's the whole point of the percentile split
-    rather than a fixed px cutoff.
-
-    Depends on `register_jump` (and, transitively, everything it depends on),
-    brought up to date through the pipeline gate first -- so while `register`
-    is stale this exits until `inv register --yes` has run. There is
-    no --allow-stale (`KI-53`). Frames are placed from `FrameSequence` rows
-    composed `upto="register"` (no hand override). Writes nothing back to the
-    database.
-    """
-    from pathlib import Path
-
-    from voyager_flyby import config, jump_triage
-
-    _run_stage("register_jump")
-    out_dir = Path(out) if out else config.REPO_ROOT / "output/register_jump_triage"
-    counts = jump_triage.run(_connect(), out_dir)
-    total = sum(counts.values())
-    print(f"\n[jump_triage] {total} frames -> {out_dir}")
-    for band, n in sorted(counts.items()):
-        print(f"  {band:<12} {n:>4}")
-
-
-@task(name="attribution-eval")
-def attribution_eval(c, out=None, n=None):
-    """Render a by-eye sample of `register_jump.attribution`'s classification.
-
-    Four buckets, each the worst `n` frames of its kind (default
-    `config.ATTRIBUTION_EVAL_SAMPLE_N`): `fail_correlator`, `fail_anchor`,
-    `fail_both` (the three `attribution` values, renamed so the directory
-    reads as a failure sample), plus `good` -- the `n` *least* jumpy ranked
-    frames, as a control group. Same red/green overlay render as
-    `register-jump-triage`, just bucketed by attribution instead of
-    percentile. Writes output/attribution_evaluation/{bucket}/{product_id}.png
-    plus an index.csv.
-
-    Depends on `register_jump` (and, transitively, everything it depends on),
-    brought up to date through the pipeline gate first -- so while `register`
-    is stale this exits until `inv register --yes` has run. There is
-    no --allow-stale (`KI-53`). Writes nothing back to the database.
-    """
-    from pathlib import Path
-
-    from voyager_flyby import config, jump_triage
-
-    _run_stage("register_jump")
-    out_dir = Path(out) if out else config.REPO_ROOT / "output/attribution_evaluation"
-    conn = _connect()
-    cands = jump_triage.attribution_candidates(conn, n=int(n) if n is not None else None)
-    counts = jump_triage.run(conn, out_dir, cands=cands)
-    total = sum(counts.values())
-    print(f"\n[attribution_eval] {total} frames -> {out_dir}")
-    for band, cnt in sorted(counts.items()):
-        print(f"  {band:<16} {cnt:>4}")
 
 
 @task(name="annotate-jumps")
@@ -637,12 +568,12 @@ def _snapshot_path(tag_or_path: str):
 def geometry_snapshot(c, tag=None, db=None, force=False):
     """Write every film frame's per-layer geometry to data/cache/golden/geometry_<tag>.json.
 
-    Layers: base (saturn_centered_scaled) -> after_register -> final (with the
+    Layers: base (saturn_centered_scaled) -> after_position -> final (with the
     hand override), composed by `placement.FrameSequence` -- the turn-step
     check of brief §5.5: snapshot before and after a change, then
     `inv geometry-diff`. --db PATH reads another database (e.g. a scratch
     copy). Opens the database read-only and deliberately runs no stage first:
-    a snapshot records what is there, and must never start `register`.
+    a snapshot records what is there, and must never start a stage.
     Refuses to overwrite an existing snapshot unless --force, so a golden
     file cannot be clobbered by a mistyped tag.
     """
@@ -668,7 +599,7 @@ def geometry_diff(c, a, b, tol=1e-6, expect_none=False):
     """Compare two geometry snapshots (tags or .json paths), per layer and field.
 
     Reports frames only in one snapshot, frames whose relative order changed,
-    and for base / after_register / final x zoom / rotation_deg / center_row /
+    and for base / after_position / final x zoom / rotation_deg / center_row /
     center_col how many frames moved by more than --tol (default 1e-6), with
     the largest changes. --expect-none exits non-zero on any difference: the
     form a plan's "expected diff: none" is checked in.
@@ -846,107 +777,6 @@ def filter_compare(c, out=None, step_hours=None, pane_px=None, limit=None):
     )
 
 
-# --------------------------------------------------------------------------
-# Experiments -- the analysis-by-synthesis direction (turns 25-29): a
-# synthetic Saturn renderer, a parameter sweep over it, and a validation of
-# register's translation recovery against it. Parked as of turn 29's build
-# ("I don't think we're going to go down this road") -- not part of the
-# pipeline (nothing here writes to the DB or feeds export/register/
-# normalize), not under active development, but still runnable as-is. Code
-# lives in voyager_flyby.experiments; see SPEC.md/KNOWN_ISSUES.md for what
-# was found before this was set aside.
-# --------------------------------------------------------------------------
-
-
-@task(name="synth-compare")
-def synth_compare(c, out=None, pane_px=None, limit=None, step=None):
-    """Real frame | synthetic SPICE-only render, side by side (turn 25).
-
-    Whole mission, the real film's own frame list and cadence
-    (export.select_frames()'s ordering/filtering, reused read-only). Both
-    panes are placed at SPICE's raw, uncorrected prediction (zoom 1, no
-    rotation) -- not saturn_centered_scaled/register's corrected placement.
-    Diagnostic only -- writes output/synth_compare/{images,video.mp4}, no
-    DB writes, no pipeline integration. --limit renders only the first N
-    frames; --step N renders every Nth frame instead of every one, as an
-    escape hatch if a --limit smoke test shows full cadence is too slow --
-    default is every frame, matching the real film.
-
-    Depends on spice (spice_geometry) and normalize (p01/p99 for the real
-    pane); both are forced to run. register is not used at all -- both
-    panes are deliberately placed at SPICE's raw prediction, not register's
-    corrected one.
-    """
-    from pathlib import Path
-
-    from voyager_flyby import config
-    from voyager_flyby.experiments import synth_render
-
-    _run_stage("spice")
-    _run_stage("normalize")
-    out_dir = Path(out) if out else config.REPO_ROOT / "output/synth_compare"
-    synth_render.run(
-        _connect(),
-        out_dir,
-        pane_px=int(pane_px) if pane_px is not None else None,
-        limit=int(limit) if limit is not None else None,
-        step=int(step) if step is not None else None,
-    )
-
-
-@task(name="synth-sweep")
-def synth_sweep(c, out=None, pane_px=None):
-    """A parameter-space family of synthetic Saturn images (turn 27).
-
-    5,184 images across seven camera/sun pose parameters (distance,
-    inclination, azimuth, roll, pointing offset row/col, sun elevation) --
-    no real mission frame, no database, no pipeline dependency at all.
-    Writes output/synthetic_configurations/{images,manifest.csv}.
-    """
-    from pathlib import Path
-
-    from voyager_flyby import config
-    from voyager_flyby.experiments import synth_sweep as sweep
-
-    out_dir = Path(out) if out else config.REPO_ROOT / "output/synthetic_configurations"
-    sweep.run(out_dir, pane_px=int(pane_px) if pane_px is not None else None)
-
-
-@task(name="synth-translation-detect")
-def synth_translation_detect(c, out=None, pane_px=None):
-    """Validate register.select_shift's translation recovery against known
-    ground truth, across turn 27's whole 5,184-configuration grid (turn 29).
-
-    No real frame, no database. Writes
-    output/synth_translation_detect/{images,results.csv,summary.txt}.
-    """
-    from pathlib import Path
-
-    from voyager_flyby import config
-    from voyager_flyby.experiments import synth_translation_detect as detect
-
-    out_dir = Path(out) if out else config.REPO_ROOT / "output/synth_translation_detect"
-    detect.run(out_dir, pane_px=int(pane_px) if pane_px is not None else None)
-
-
-@task(name="synth-translation-detect-reroll")
-def synth_translation_detect_reroll(c, out=None, pane_px=None):
-    """Re-render synth-translation-detect's annotated images from an
-    existing run's results.csv, without re-running detection (turn 29
-    follow-up): left pane is the original render, right pane is the true
-    frame corrected by the *detected* shift, so a correct detection makes
-    the two panes line up and any visible offset is the residual error.
-    Writes output/synth_translation_detect/images_corrected/.
-    """
-    from pathlib import Path
-
-    from voyager_flyby import config
-    from voyager_flyby.experiments import synth_translation_detect as detect
-
-    out_dir = Path(out) if out else config.REPO_ROOT / "output/synth_translation_detect"
-    detect.reroll_corrected(out_dir, pane_px=int(pane_px) if pane_px is not None else None)
-
-
 @task
 def lint(c, fix=False):
     """Check formatting and lint (ruff). --fix applies safe fixes and formats.
@@ -1016,8 +846,7 @@ def status(c, db=None):
         print(f"{n:<24} {done:>8} {shown:>8}  {'yes' if s.expensive else ''}")
     print(
         "\nnote: ingest 'pending' counts against products discovered so far; "
-        "archives not yet scanned contribute nothing until read. register and "
-        "register_jump count film frames."
+        "archives not yet scanned contribute nothing until read."
     )
     if "spice_geometry" in tables:
         from voyager_flyby.stages.spice import coverage_summary
@@ -1045,176 +874,6 @@ def status(c, db=None):
         print(f"  hand overrides listed for review: unavailable ({e})")
 
 
-def _orb_trial(c, upto: str, detector: str = "ORB", prep: str = "plain") -> None:
-    """Run the off-to-the-side keypoint trial up to a step. Finished work is skipped."""
-    c.run(
-        f"ORB_TRIAL_DETECTOR={detector} ORB_TRIAL_PREP={prep} "
-        f"uv run python -m orb_trial.run_all --upto {upto}",
-        pty=True,
-    )
-
-
-@task(name="orb-trial-features")
-def orb_trial_features(c):
-    """ORB trial: find keypoints in every film frame."""
-    _orb_trial(c, "features")
-
-
-@task(name="orb-trial-blemishes")
-def orb_trial_blemishes(c):
-    """ORB trial: up to the map of source pixels where keypoints recur."""
-    _orb_trial(c, "blemishes")
-
-
-@task(name="orb-trial-links")
-def orb_trial_links(c):
-    """ORB trial: up to measuring a shift for each frame pair."""
-    _orb_trial(c, "links")
-
-
-@task(name="orb-trial-solve")
-def orb_trial_solve(c):
-    """ORB trial: up to the least-squares fit over all frames."""
-    _orb_trial(c, "solve")
-
-
-@task(name="orb-trial-evaluate")
-def orb_trial_evaluate(c):
-    """ORB trial: up to hold-out pins and the review queue."""
-    _orb_trial(c, "evaluate")
-
-
-@task(name="orb-trial-render")
-def orb_trial_render(c):
-    """ORB trial: up to side-by-side videos and frame-to-frame scores."""
-    _orb_trial(c, "render")
-
-
-@task(name="orb-trial-report")
-def orb_trial_report(c):
-    """ORB trial: everything, ending in report/summary.md, figures and contact sheets."""
-    _orb_trial(c, "report")
-
-
-@task(name="orb-trial")
-def orb_trial(c):
-    """Run the whole ORB trial (the same as orb-trial-report). Writes data/cache/orb_trial/."""
-    _orb_trial(c, "report")
-
-
-@task(name="sift-trial")
-def sift_trial(c):
-    """Run the whole trial with SIFT. Writes data/cache/sift_trial/."""
-    _orb_trial(c, "report", detector="SIFT")
-
-
-@task(name="orb-denoise-trial")
-def orb_denoise_trial(c):
-    """The whole ORB trial on denoised frames. Writes data/cache/orb_denoise_trial/."""
-    _orb_trial(c, "report", prep="denoise")
-
-
-@task(name="sift-trial-inspect")
-def sift_trial_inspect(c, first, second):
-    """Draw one SIFT link's matches and overlays: `inv sift-trial-inspect --first N --second M`."""
-    c.run(
-        "ORB_TRIAL_DETECTOR=SIFT uv run python -m orb_trial.inspect_pair "
-        f"{int(first)} {int(second)}",
-        pty=True,
-    )
-
-
-@task(pre=[orb_trial, sift_trial], name="compare-detectors")
-def compare_detectors(c):
-    """ORB against SIFT: data/cache/trial_comparison/comparison.md and a side-by-side video."""
-    c.run("uv run python -m orb_trial.compare_detectors", pty=True)
-
-
-def _frame_checks(c, module: str, args: str = "") -> None:
-    """Run one step of the off-to-the-side frame checks. Writes data/cache/frame_checks/ only."""
-    c.run(f"uv run python -m frame_checks.{module} {args}".strip(), pty=True)
-
-
-@task(pre=[orb_trial], name="inlier-video")
-def inlier_video(c):
-    """ORB solve with pins, minimum inliers 8 vs 5, side by side in one video."""
-    _frame_checks(c, "inlier_video")
-
-
-@task(pre=[orb_trial], name="frame-checks-matches")
-def frame_checks_matches(c):
-    """Every frame against 11 neighbours: matches, the vote, and a rotation-free fit."""
-    _frame_checks(c, "dense_matches")
-
-
-@task(pre=[frame_checks_matches], name="rotation-check")
-def rotation_check(c):
-    """Measure scheduled-rotation errors, correct episodes, then write rotation/index.html."""
-    _frame_checks(c, "rotation")
-    _frame_checks(c, "rotation_review")
-
-
-@task(pre=[rotation_check], name="miss-indicators")
-def miss_indicators(c, min_inliers=8):
-    """The five miss indicators per frame, plus errors planted on purpose to test them."""
-    _frame_checks(c, "indicators", f"--min-inliers {int(min_inliers)}")
-    _frame_checks(c, "planted", f"--min-inliers {int(min_inliers)}")
-
-
-@task(pre=[miss_indicators], name="miss-gallery")
-def miss_gallery(c, min_inliers=8):
-    """Overlay stills of flagged and control frames: data/cache/frame_checks/gallery/index.html."""
-    _frame_checks(c, "gallery", f"--min-inliers {int(min_inliers)}")
-    _frame_checks(c, "report", f"--min-inliers {int(min_inliers)}")
-
-
-@task(pre=[orb_trial, orb_denoise_trial], name="prep-video")
-def prep_video(c):
-    """The plain and denoised ORB solves with pins, side by side in one video."""
-    _frame_checks(c, "prep_video")
-
-
-@task(name="register-vs-orb-video")
-def register_vs_orb_video(c, yes=False):
-    """Off to the side (turn 40): the film as `register` placed it next to the film as
-    the rotation fix and ORB solve place it now, at gamma 0.5, with how far apart the
-    two are burned in. Writes data/cache/frame_checks/video/register_vs_orb.{mp4,csv,txt}.
-
-    Brings `orb_solve` and `register` up to date first (both gated behind --yes).
-    """
-    _run_stage("orb_solve", yes)
-    _run_stage("register", yes)
-    _frame_checks(c, "register_vs_orb_video")
-
-
-@task(pre=[orb_denoise_trial], name="miss-gallery-denoise")
-def miss_gallery_denoise(c):
-    """Dense matching, rotation, indicators and gallery on the denoised trial's links."""
-    env = "ORB_TRIAL_PREP=denoise FRAME_CHECKS_ROOT=data/cache/frame_checks_denoise"
-    for module in (
-        "dense_matches",
-        "rotation",
-        "rotation_review",
-        "indicators",
-        "planted",
-        "gallery",
-        "report",
-    ):
-        c.run(f"{env} uv run python -m frame_checks.{module}", pty=True)
-
-
-@task(name="frame-checks")
-def frame_checks(c):
-    """Everything in src/frame_checks, in order. Matching skips finished chunks."""
-    c.run("uv run python -m frame_checks.run_all", pty=True)
-
-
-@task(name="orb-trial-inspect")
-def orb_trial_inspect(c, first, second):
-    """ORB trial: draw one link's matches and overlays (--first FRAME --second FRAME)."""
-    c.run(f"uv run python -m orb_trial.inspect_pair {int(first)} {int(second)}", pty=True)
-
-
 def _notebook(c, stage: str) -> None:
     c.run(f"uv run marimo edit src/analysis/notebook_{stage}.py", pty=True)
 
@@ -1223,18 +882,6 @@ def _notebook(c, stage: str) -> None:
 def notebook_ingest(c):
     """Launch the ingest diagnostics notebook."""
     _notebook(c, "ingest")
-
-
-@task(name="notebook-sift-trial")
-def notebook_sift_trial(c):
-    """Launch the trial's diagnostics notebook on the SIFT results."""
-    c.run("ORB_TRIAL_DETECTOR=SIFT uv run marimo edit src/analysis/notebook_orb_trial.py", pty=True)
-
-
-@task(name="notebook-orb-trial")
-def notebook_orb_trial(c):
-    """Launch the ORB trial diagnostics notebook."""
-    _notebook(c, "orb_trial")
 
 
 @task(name="notebook-qc")
@@ -1271,9 +918,3 @@ def notebook_cog(c):
 def notebook_spice(c):
     """Launch the SPICE geometry diagnostics notebook."""
     _notebook(c, "spice")
-
-
-@task(name="notebook-centering")
-def notebook_centering(c):
-    """Launch the CoG-vs-frame-centre centering diagnostics notebook."""
-    _notebook(c, "centering")

@@ -13,13 +13,20 @@ from voyager_flyby.stages.ingest import SCHEMA as METADATA_SCHEMA
 from voyager_flyby.stages.ingest import pickle_path
 from voyager_flyby.stages.normalize import SCHEMA as NORM_SCHEMA
 from voyager_flyby.stages.orb_solve import SCHEMA as ORB_SOLVE_SCHEMA
-from voyager_flyby.stages.register import SCHEMA as REGISTER_SCHEMA
-from voyager_flyby.stages.register_jump import SCHEMA as REGISTER_JUMP_SCHEMA
 from voyager_flyby.stages.rotation_fix import SCHEMA as ROTATION_FIX_SCHEMA
 from voyager_flyby.stages.saturn_centered_scaled import SCHEMA as SCALED_SCHEMA
 from voyager_flyby.stages.spice import SCHEMA_GEOMETRY
 
 CAMERA = config.INSTRUMENT_WA  # 1980-11-12 falls in the WA camera window
+
+# The retired `register` stage's table, as far as the one-off delta-to-pin
+# migration (`annotate.migrate_overrides_to_pins`) still reads it.
+LEGACY_REGISTER_SCHEMA = """
+CREATE TABLE IF NOT EXISTS register (
+  product_id TEXT PRIMARY KEY, drow REAL, dcol REAL, canvas_drow REAL, canvas_dcol REAL,
+  status TEXT, chain_id INTEGER
+)
+"""
 
 # --------------------------------------------------------------------------
 # effective_geometry(): pure dict arithmetic, no DB
@@ -276,9 +283,6 @@ def _frame(
     saturn_row=500.0,
     status="chained",
     chain_id=1,
-    e=None,
-    delta_e=None,
-    attribution="both",
     image_value=50.0,
     bright_at=None,
     rotation_fix=0.0,
@@ -306,11 +310,6 @@ def _frame(
         "INSERT INTO register (product_id, drow, dcol, canvas_drow, canvas_dcol, status, "
         "chain_id) VALUES (?, 0.0, 0.0, 0.0, 0.0, ?, ?)",
         (pid, status, chain_id),
-    )
-    conn.execute(
-        "INSERT INTO register_jump (product_id, e, delta_e, shift_px, dtarget_px, attribution) "
-        "VALUES (?, ?, ?, 10.0, 10.0, ?)",
-        (pid, e, delta_e, attribution),
     )
     # the film's layers since turn 40: a rotation fix and an ORB position (zero here)
     conn.execute(
@@ -371,8 +370,7 @@ def _schema(conn):
     conn.executescript(NORM_SCHEMA)
     conn.executescript(SCALED_SCHEMA)
     conn.executescript(SCHEMA_GEOMETRY)
-    conn.executescript(REGISTER_SCHEMA)
-    conn.executescript(REGISTER_JUMP_SCHEMA)
+    conn.executescript(LEGACY_REGISTER_SCHEMA)
     conn.executescript(COG_SCHEMA)
 
 
@@ -431,7 +429,7 @@ def test_review_group_is_empty_before_orb_solve_has_run(conn):
 def test_frame_context_returns_prior_and_frame_number(conn, images_dir):
     _schema(conn)
     _frame(conn, images_dir, "F0", 0, status="seeded")
-    _frame(conn, images_dir, "F1", 1, e=400.0, delta_e=400.0)
+    _frame(conn, images_dir, "F1", 1)
     conn.commit()
     ctx = annotate.frame_context(conn, "F1")
     assert ctx["frame_number"] == 1
@@ -489,7 +487,7 @@ def test_auto_register_recovers_a_manual_placement_near_the_true_shift(conn, ima
     it."""
     _schema(conn)
     _frame(conn, images_dir, "F0", 0, status="seeded", bright_at=(500, 500))
-    _frame(conn, images_dir, "F1", 1, e=50.0, delta_e=50.0, bright_at=(506, 496))
+    _frame(conn, images_dir, "F1", 1, bright_at=(506, 496))
     conn.commit()
 
     res = annotate.auto_register(
@@ -517,7 +515,7 @@ def test_auto_register_uses_the_prior_frames_stored_pin(conn, images_dir):
     8 px search radius, and could not land there."""
     _schema(conn)
     _frame(conn, images_dir, "F0", 0, status="seeded", bright_at=(520, 500))
-    _frame(conn, images_dir, "F1", 1, e=50.0, delta_e=50.0, bright_at=(526, 496))
+    _frame(conn, images_dir, "F1", 1, bright_at=(526, 496))
     conn.commit()
     _save_delta(conn, "F0", 20.0, 0.0)  # zoom 1: pin at (520, 500)
     assert annotate.get_override(conn, "F0")["pin_center_row"] == 520.0
@@ -542,8 +540,6 @@ def test_save_from_delta_stores_the_pin_against_the_displayed_geometry(conn, ima
         images_dir,
         "F1",
         1,
-        e=400.0,
-        delta_e=400.0,
         zoom=2.5,
         rotation_deg=-4.0,
         center_row=480.0,
@@ -567,8 +563,8 @@ def test_save_from_delta_stores_the_pin_against_the_displayed_geometry(conn, ima
         "authored_base_rotation_deg": -4.0,
         "authored_base_center_row": 480.0,
         "authored_base_center_col": 520.0,
-        "authored_register_drow": 7.5,
-        "authored_register_dcol": -3.25,
+        "authored_register_drow": None,  # not stamped since turn 42
+        "authored_register_dcol": None,
     }
     assert {k: row[k] for k in annotate.ALIGN_STAMP_COLUMNS} == {
         "authored_rotation_fix_deg": 0.0,
@@ -647,8 +643,8 @@ def test_a_save_on_a_corrected_frame_keeps_the_rotation_it_was_shown_at(conn, im
 def test_override_review_flags_a_rotation_delta_on_a_changed_base_only(conn, images_dir):
     _schema(conn)
     _frame(conn, images_dir, "F0", 0, status="seeded", zoom=2.0, rotation_deg=5.0)
-    _frame(conn, images_dir, "F1", 1, e=400.0, delta_e=400.0, zoom=2.0, rotation_deg=5.0)
-    _frame(conn, images_dir, "F2", 2, e=300.0, delta_e=300.0, zoom=2.0, rotation_deg=5.0)
+    _frame(conn, images_dir, "F1", 1, zoom=2.0, rotation_deg=5.0)
+    _frame(conn, images_dir, "F2", 2, zoom=2.0, rotation_deg=5.0)
     conn.commit()
     _save_delta(conn, "F1", 10.0, 0.0)  # translation only
     _save_delta(conn, "F2", 10.0, 0.0, rot=-2.5)  # rotation delta
@@ -674,7 +670,7 @@ def test_override_review_flags_a_rotation_delta_on_a_changed_base_only(conn, ima
 def test_override_review_lists_a_pinned_film_frame_with_no_base(conn, images_dir):
     _schema(conn)
     _frame(conn, images_dir, "F0", 0, status="seeded")
-    _frame(conn, images_dir, "F1", 1, e=400.0, delta_e=400.0)
+    _frame(conn, images_dir, "F1", 1)
     conn.commit()
     _save_delta(conn, "F1", 10.0, 0.0)
     conn.execute("DELETE FROM saturn_centered_scaled WHERE product_id = 'F1'")
@@ -717,8 +713,6 @@ def _legacy_db(conn, images_dir):
             center_row=crow,
             center_col=ccol,
             status="seeded" if i == 0 else "chained",
-            e=100.0 * i,
-            delta_e=None if i == 0 else 100.0 * i,
         )
         conn.execute(
             "UPDATE register SET drow = ?, dcol = ? WHERE product_id = ?", (drow, dcol, pid)
@@ -895,8 +889,8 @@ def test_export_import_overrides_round_trip_v2(conn, images_dir, tmp_path):
     import json
 
     _schema(conn)
-    _frame(conn, images_dir, "F0", 0, status="seeded", e=0.0, delta_e=None)
-    _frame(conn, images_dir, "F1", 1, e=400.0, delta_e=400.0, zoom=2.0)
+    _frame(conn, images_dir, "F0", 0, status="seeded")
+    _frame(conn, images_dir, "F1", 1, zoom=2.0)
     conn.commit()
     _save_delta(conn, "F1", -12.5, 7.0, rot=1.5, scale=0.98, auto_refined=True)
     path = tmp_path / "overrides.json"
@@ -921,12 +915,17 @@ def test_export_import_overrides_round_trip_v2(conn, images_dir, tmp_path):
 
 def _v1_doc(conn) -> dict:
     """A format-1 file as the pre-turn-35 `export_overrides` wrote it: the
-    delta-form row plus its `context` (the same `_CONTEXT_SQL`)."""
+    delta-form row plus its `context` (`_CONTEXT_SQL`, plus the `register`
+    offsets that query also read until turn 42)."""
     entries = []
     for r in conn.execute("SELECT * FROM register_override ORDER BY product_id"):
         ctx = conn.execute(annotate._CONTEXT_SQL, (r["product_id"],)).fetchone()
         context = {k: ctx[k] for k in ctx.keys()}
         context["image_time"] = str(context["image_time"])
+        reg = conn.execute(
+            "SELECT drow, dcol FROM register WHERE product_id = ?", (r["product_id"],)
+        ).fetchone()
+        context["register_drow"], context["register_dcol"] = reg["drow"], reg["dcol"]
         entries.append({**dict(r), "context": context})
     return {"format": 1, "count": len(entries), "overrides": entries}
 

@@ -72,6 +72,7 @@ Environment traps that have already cost time:
 │   └── analysis/           # Marimo diagnostic notebooks
 ├── tests/                  # pytest suite
 ├── scratch/                # AI scratchpad (gitignored)
+├── studies/                # Investigations kept as a record; never imported by the pipeline
 ├── retired/                # Do not read unless explicitly instructed
 ├── turns/                  # brief.md / plan.md per iteration (see below)
 ├── SPEC.md                 # Living description of how the system works now

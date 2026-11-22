@@ -6,11 +6,12 @@ from datetime import UTC, datetime
 
 import numpy as np
 import pytest
+from test_annotate import LEGACY_REGISTER_SCHEMA  # the table the migration reads
 from test_export import _add  # the export tests' frame builder, reused
 
 from voyager_flyby import annotate, config, export
 from voyager_flyby.annotate import LEGACY_SCHEMA as LEGACY_OVERRIDE_SCHEMA
-from voyager_flyby.export import effective_geometry, select_frames
+from voyager_flyby.export import effective_geometry
 from voyager_flyby.placement import (
     LAYER_ORDER,
     FrameSequence,
@@ -31,7 +32,6 @@ from voyager_flyby.placement import (
 )
 from voyager_flyby.stages.ingest import SCHEMA as METADATA_SCHEMA
 from voyager_flyby.stages.normalize import SCHEMA as NORM_SCHEMA
-from voyager_flyby.stages.register import SCHEMA as REG_SCHEMA
 from voyager_flyby.stages.saturn_centered_scaled import SCHEMA as SCALED_SCHEMA
 from voyager_flyby.stages.spice import SCHEMA_GEOMETRY as SPICE_SCHEMA
 
@@ -158,29 +158,23 @@ def test_effective_rotation_is_composes_rule():
             assert effective_rotation(EX_BASE.rotation_deg, fix, pin) == pytest.approx(want)
 
 
-def test_film_source_reads_the_rotation_fix_and_orb_solve(layered):
-    """`source="film"` (the default) places frames by rotation_fix and orb_solve, not
-    register; `source="register"` is the film before turn 40."""
+def test_the_film_reads_the_rotation_fix_and_orb_solve(layered):
+    """Frames are placed by rotation_fix and orb_solve, never by the retired
+    `register` table (still present here, as the migration's input)."""
     layered.execute(
         "CREATE TABLE rotation_fix (product_id TEXT PRIMARY KEY, applied_delta_deg REAL)"
     )
-    layered.execute(
-        "CREATE TABLE orb_solve (product_id TEXT PRIMARY KEY, canvas_drow REAL, canvas_dcol REAL)"
-    )
     layered.execute("INSERT INTO rotation_fix VALUES ('APPNULDR_GEOMED', -2.0)")
-    layered.execute("INSERT INTO orb_solve VALUES ('APPNULDR_GEOMED', 30.0, -6.0)")
+    layered.execute("UPDATE orb_solve SET canvas_drow = 30.0, canvas_dcol = -6.0")
+    layered.execute("UPDATE register SET canvas_drow = 1e9, canvas_dcol = 1e9")
     film = FrameSequence.load(layered)
-    old = FrameSequence.load(layered, source="register")
     pid = "APPNULDR_GEOMED"
     base = film.transform(pid, upto="base")
-    assert film.rotation_delta(pid) == -2.0 and old.rotation_delta(pid) is None
+    assert film.rotation_delta(pid) == -2.0
     assert film.position_delta(pid) == (30.0, -6.0)
     got = film.transform(pid, upto="position")
     assert got.rotation_deg == pytest.approx((base.rotation_deg or 0.0) - 2.0)
     assert got.center_row == pytest.approx(base.center_row + 30.0 / base.zoom)
-    assert old.transform(pid, upto="position").rotation_deg == base.rotation_deg
-    with pytest.raises(ValueError, match="unknown source"):
-        FrameSequence.load(layered, source="orb")
 
 
 def _legacy_effective_geometry(base_row, override_row) -> dict:
@@ -371,11 +365,11 @@ def _t(*args):
     return datetime(*args, tzinfo=UTC)
 
 
-# pid, time, instrument, filter, scaled row?, rotation, register (drow, dcol) | None
+# pid, time, instrument, filter, scaled row?, rotation, position (drow, dcol) | None
 FRAMES = [
     ("APPROACH_GEOMED", _t(1980, 10, 1), NA, "CLEAR", True, 5.0, (12.5, -3.25)),
     ("APPWIDE0_GEOMED", _t(1980, 10, 1, 1), WA, "CLEAR", True, 5.0, (1.0, 1.0)),  # camera
-    ("APPNOREG_GEOMED", _t(1980, 10, 1, 2), NA, "CLEAR", True, 6.0, None),  # no register row
+    ("APPNOREG_GEOMED", _t(1980, 10, 1, 2), NA, "CLEAR", True, 6.0, None),  # no position row
     ("APPNOSCL_GEOMED", _t(1980, 10, 1, 3), NA, "CLEAR", False, None, None),  # no base
     ("APPNULRT_GEOMED", _t(1980, 10, 1, 4), NA, "CLEAR", True, None, (2.0, 7.0)),  # NULL rot
     ("APPNULDR_GEOMED", _t(1980, 10, 1, 5), NA, "CLEAR", True, 1.0, ("null", "null")),
@@ -403,6 +397,14 @@ NO_BASE_PIN = ("APPNOSCL_GEOMED", 99.0, 99.0, 9.0, 2.0)
 ZOOM = {"A": 0.75, "B": 2.5}
 
 
+# The columns of `orb_solve` that placement reads. (The legacy `register` table
+# is kept alongside it for the delta-to-pin migration the fixture runs.)
+ORB_SOLVE_SCHEMA = (
+    "CREATE TABLE orb_solve (product_id TEXT PRIMARY KEY, drow REAL, dcol REAL, "
+    "canvas_drow REAL, canvas_dcol REAL)"
+)
+
+
 @pytest.fixture
 def layered(conn, images_dir):
     """Every layer table, with the gaps the old LEFT JOINs had to survive."""
@@ -411,8 +413,9 @@ def layered(conn, images_dir):
         NORM_SCHEMA,
         SPICE_SCHEMA,
         SCALED_SCHEMA,
-        REG_SCHEMA,
+        LEGACY_REGISTER_SCHEMA,
         LEGACY_OVERRIDE_SCHEMA,
+        ORB_SOLVE_SCHEMA,
     ):
         conn.execute(schema)
     for i, (pid, t, inst, filt, scaled, rot, reg) in enumerate(FRAMES):
@@ -437,6 +440,18 @@ def layered(conn, images_dir):
             conn.execute(
                 "INSERT INTO register (product_id, drow, dcol, canvas_drow, canvas_dcol, "
                 "status) VALUES (?, ?, ?, ?, ?, 'chained')",
+                (
+                    pid,
+                    drow,
+                    dcol,
+                    None if drow is None else drow * z,
+                    None if dcol is None else dcol * z,
+                ),
+            )
+            # the film's position layer: the same offset, as orb_solve stores it
+            conn.execute(
+                "INSERT INTO orb_solve (product_id, drow, dcol, canvas_drow, canvas_dcol) "
+                "VALUES (?, ?, ?, ?, ?)",
                 (
                     pid,
                     drow,
@@ -501,19 +516,14 @@ SELECTIONS = [
 @pytest.mark.parametrize("kwargs", SELECTIONS)
 def test_frame_sequence_matches_the_old_select_frames(layered, kwargs):
     want = _legacy_select_frames(layered, **kwargs)
-    seq = FrameSequence.load(layered, source="register", **kwargs)
+    seq = FrameSequence.load(layered, **kwargs)
     _assert_rows_match([seq.row(pid, upto="position") for pid in seq], want)
     if not kwargs:
         assert list(seq) == EXPECTED_FILM
 
 
-@pytest.mark.parametrize("kwargs", SELECTIONS)
-def test_select_frames_wrapper_matches_the_old_select_frames(layered, kwargs):
-    _assert_rows_match(select_frames(layered, **kwargs), _legacy_select_frames(layered, **kwargs))
-
-
 def test_rows_carry_base_geometry_and_row_composes_it(layered):
-    seq = FrameSequence.load(layered, source="register")
+    seq = FrameSequence.load(layered)
     raw = {r["product_id"]: r for r in layered.execute("SELECT * FROM saturn_centered_scaled")}
     for r in seq.rows:
         pid = r["product_id"]
@@ -522,20 +532,20 @@ def test_rows_carry_base_geometry_and_row_composes_it(layered):
             assert r["center_col"] == raw[pid]["center_col"]
 
 
-def test_register_adapter_reads_the_canvas_columns(layered):
-    """The stage measures in canvas px; a 1e9 in the source-px columns would be
-    unmissable if the adapter still read them."""
-    layered.execute("UPDATE register SET drow = 1e9, dcol = 1e9")
-    seq = FrameSequence.load(layered, source="register")
+def test_orb_solve_adapter_reads_the_canvas_columns(layered):
+    """The solve stores canvas px; a 1e9 in the source-px columns would be
+    unmissable if the adapter read them. A NULL position is no position."""
+    layered.execute("UPDATE orb_solve SET drow = 1e9, dcol = 1e9")
+    seq = FrameSequence.load(layered)
     assert seq.position_delta("APPROACH_GEOMED") == pytest.approx((12.5 * 0.75, -3.25 * 0.75))
-    assert seq.position_delta("APPNULDR_GEOMED") == (0.0, 0.0)
+    assert seq.position_delta("APPNULDR_GEOMED") is None
     assert seq.position_delta("APPNOREG_GEOMED") is None
 
 
 def test_override_rows_compose_like_run_export_did(layered):
     """`row(upto="override")` is what run_export rendered: the old
     select_frames row, adjusted by the old `effective_geometry`."""
-    seq = FrameSequence.load(layered, source="register")
+    seq = FrameSequence.load(layered)
     legacy = {r["product_id"]: r for r in _legacy_select_frames(layered)}
     keys = ("canvas_drow", "canvas_dcol", "rotation_delta_deg", "scale_factor")
     overrides = {pid: dict(zip(keys, v, strict=True)) for pid, v in OVERRIDES.items()}
@@ -555,15 +565,15 @@ def test_override_rows_compose_like_run_export_did(layered):
 
 
 def test_load_pins_is_a_direct_read_of_the_pin_columns(layered):
-    """After the migration the reader needs neither base centre nor
-    `register`: the stored pin is the centre. Rewriting `register` and the
-    base centre does not change a single pin."""
+    """After the migration the reader needs neither base centre nor a
+    position layer: the stored pin is the centre. Rewriting the position and
+    the base centre does not change a single pin."""
     rows = {r["product_id"]: r for r in layered.execute("SELECT * FROM register_override")}
     before = load_pins(layered, load_base(layered))
     assert set(before) == set(OVERRIDES)  # the no-base pin is left out
     for pid, pin in before.items():
         assert pin == pin_from_row(rows[pid])
-    layered.execute("UPDATE register SET drow = drow + 100.0")
+    layered.execute("UPDATE orb_solve SET canvas_drow = canvas_drow + 100.0")
     layered.execute("UPDATE saturn_centered_scaled SET center_row = center_row - 50.0")
     layered.commit()
     assert load_pins(layered, load_base(layered)) == before
@@ -605,7 +615,7 @@ def test_override_review_on_the_migrated_fixture(layered):
     """Freshly migrated overrides are stamped with today's base, so none needs
     review -- except the pin on a film frame with no base, which cannot be
     applied at all and must not vanish silently."""
-    seq = FrameSequence.load(layered, source="register")
+    seq = FrameSequence.load(layered)
     assert seq.override_review() == [
         ("APPNOSCL_GEOMED", "no base geometry: the override cannot be applied")
     ]
@@ -613,7 +623,7 @@ def test_override_review_on_the_migrated_fixture(layered):
         "UPDATE saturn_centered_scaled SET rotation_deg = rotation_deg + 1.0, zoom = zoom * 1.1"
     )
     layered.commit()
-    review = dict(FrameSequence.load(layered, source="register").override_review())
+    review = dict(FrameSequence.load(layered).override_review())
     # APPROACH has rotation and scale deltas; APPNOREG / DEPART00 are pure translation pins
     assert set(review) == {"APPROACH_GEOMED", "APPNOSCL_GEOMED"}
     assert "rotation delta" in review["APPROACH_GEOMED"]
@@ -621,7 +631,7 @@ def test_override_review_on_the_migrated_fixture(layered):
 
 
 def test_frame_without_a_base_has_no_transform_and_no_pin(layered):
-    seq = FrameSequence.load(layered, source="register")
+    seq = FrameSequence.load(layered)
     assert seq.transform("APPNOSCL_GEOMED") is None
     assert seq.pin("APPNOSCL_GEOMED") is None
     row = seq.row("APPNOSCL_GEOMED")
@@ -632,12 +642,12 @@ def test_frame_sequence_raises_like_select_frames(conn, images_dir, layered):
     layered.execute("DELETE FROM histogram_norm WHERE product_id = 'CLOSEIN0_GEOMED'")
     layered.commit()
     with pytest.raises(RuntimeError, match="no histogram_norm row"):
-        FrameSequence.load(layered, source="register")
+        FrameSequence.load(layered)
     # an unnormalized frame the film drops anyway does not block it
     layered.execute("INSERT INTO histogram_norm VALUES ('CLOSEIN0_GEOMED', 0.0, 100.0)")
     layered.execute("DELETE FROM histogram_norm WHERE product_id = 'APPWIDE0_GEOMED'")
     layered.commit()
-    assert list(FrameSequence.load(layered, source="register")) == EXPECTED_FILM
+    assert list(FrameSequence.load(layered)) == EXPECTED_FILM
 
 
 def test_nothing_to_export(conn):
@@ -658,7 +668,7 @@ def test_without_layer_tables_rows_are_metadata_only(conn, images_dir):
 
 
 def test_index_and_window(layered):
-    seq = FrameSequence.load(layered, source="register")
+    seq = FrameSequence.load(layered)
     assert len(seq) == len(EXPECTED_FILM)
     assert seq.index("APPROACH_GEOMED") == 0
     assert seq.index("NOT_A_FRAME") is None
@@ -681,7 +691,7 @@ def test_index_and_window(layered):
 
 
 def test_lookups_of_a_frame_outside_the_sequence_raise(layered):
-    seq = FrameSequence.load(layered, source="register")
+    seq = FrameSequence.load(layered)
     for call in (seq.transform, seq.row, seq.window, seq.pin):
         with pytest.raises(KeyError):
             call("APPWIDE0_GEOMED")
@@ -694,7 +704,7 @@ def test_export_reexports_select_camera():
 
 
 def test_placement_does_not_import_export():
-    """The point of the module boundary: `register` reads its frames from
+    """The point of the module boundary: the ORB stages read their frames from
     here, so `placement` reaching `export` would bring the cycle back."""
     code = (
         "import sys, voyager_flyby.placement; "
@@ -739,7 +749,6 @@ GOLDEN_KEYS = {
     "image_time",
     "centering",
     "base",
-    "register",
     "after_position",
     "override",
     "final",
@@ -757,15 +766,6 @@ def test_snapshot_record_shape(layered):
     by = {r["product_id"]: r for r in snap}
     assert set(by["APPROACH_GEOMED"]["base"]) == GEOMETRY
     assert by["APPNOSCL_GEOMED"]["base"] is None
-    assert by["APPNOREG_GEOMED"]["register"] is None
-    assert set(by["APPROACH_GEOMED"]["register"]) == {
-        "drow",
-        "dcol",
-        "canvas_drow",
-        "canvas_dcol",
-        "status",
-        "chain_id",
-    }
     assert set(by["APPROACH_GEOMED"]["override"]) == set(Pin._fields)
     assert by["APPNULRT_GEOMED"]["override"] is None
     # final centre of a pinned frame is the pin

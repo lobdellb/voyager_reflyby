@@ -19,9 +19,7 @@ The four kinds of layer, applied in that fixed order (turn 40):
 * **position** (translation delta) -- a delta in **canvas px at base zoom**,
   converted once, here, by `center += delta / zoom0`. Row positive = down,
   col positive = right, unrotated, so the rotation pivot is the corrected Saturn
-  centre, not a fixed canvas point. For the film it comes from `orb_solve`;
-  `FrameSequence.load(source="register")` reads the older `register` stage
-  instead, for the diagnostics built on it and the side-by-side comparison.
+  centre, not a fixed canvas point. It comes from `orb_solve`.
 * **override** (a `Pin`) -- what a human approves in the annotation tool is "this
   source pixel sits at the canvas centre". Translation is therefore an
   **absolute** pin in source px: where a pin exists it *is* the centre, whatever
@@ -35,15 +33,15 @@ The four kinds of layer, applied in that fixed order (turn 40):
   the two would count it twice.
 
 `compose(..., upto=<layer>)` returns any intermediate layer's geometry, which is
-what lets `register` ask for the base alone and the annotation tool ask for the
-geometry it overlays its candidate edit on.
+what lets the ORB stages ask for the base alone and the annotation tool ask for
+the geometry it overlays its candidate edit on.
 
 The DB-facing half is `FrameSequence`: the film's frame list (selection moved
-here from `export.select_frames`, unchanged in behaviour) plus the layers, each
-loaded once. **This module must not import `export`**: `export` imports it,
-and the `register` stage reads its frame list from here, which is what breaks
-the old `register` -> `export` dependency (and with it a config-key scan that
-would otherwise let an annotation font size dirty `register`).
+here from the old `export.select_frames`, unchanged in behaviour) plus the
+layers, each loaded once. **This module must not import `export`**: `export`
+imports it, and the ORB stages read their frame list from here, so importing
+`export` would let a config-key scan see export-only keys (an annotation font
+size) and dirty those stages.
 
 `snapshot` and `diff` are the turn-step check (brief §5.5): the per-frame,
 per-layer geometry of a database, and a per-field comparison of two snapshots.
@@ -61,11 +59,8 @@ from voyager_flyby import config, scale_schedule
 
 LAYER_ORDER = ("base", "rotation", "position", "override")  # the one place the order is defined
 
-# Where the position layer comes from: the film, or the older `register` stage.
-SOURCES = ("film", "register")
-
 # Guard on the divisor when a canvas delta is converted to source px -- the same
-# `max(zoom, 1e-6)` export.effective_geometry and the register stage use.
+# `max(zoom, 1e-6)` export.effective_geometry uses.
 _MIN_ZOOM = 1e-6
 
 
@@ -233,29 +228,6 @@ def load_base(conn: sqlite3.Connection) -> dict[str, Transform]:
     return out
 
 
-def load_register(
-    conn: sqlite3.Connection, base: dict[str, Transform]
-) -> dict[str, tuple[float, float]]:
-    """`register` -> a delta in canvas px at base zoom: `canvas_drow/dcol`.
-
-    That is the unit the stage measures in, and `compose` converts it once. The
-    stage stamps the zoom it used (`zoom_used`), and a row whose stamp differs
-    from the current base zoom is stale, so `inv export` refuses it: an
-    `--allow-stale` render is the only way to see `canvas_*` at a zoom other
-    than the one it was measured at (`KI-45`).
-
-    NULL values read as 0. A row for a frame with no base is skipped: there is
-    no transform for it to modify.
-    """
-    if "register" not in _tables(conn):
-        return {}
-    out = {}
-    for r in conn.execute("SELECT product_id, canvas_drow, canvas_dcol FROM register"):
-        if r["product_id"] in base:
-            out[r["product_id"]] = (r["canvas_drow"] or 0.0, r["canvas_dcol"] or 0.0)
-    return out
-
-
 def load_rotation_fix(conn: sqlite3.Connection, base: dict[str, Transform]) -> dict[str, float]:
     """`rotation_fix` -> the correction added to the scheduled rotation, degrees.
 
@@ -293,7 +265,7 @@ def load_legacy_register(
     A database still in the delta form may also still hold `KI-45` rows, whose
     `canvas_*` were scaled at a zoom that is no longer the base zoom. The film
     those overrides were authored against was built from the source-px columns,
-    so that is what their pins must reproduce; `load_register` would pin them
+    so that is what their pins must reproduce; reading `canvas_*` would pin them
     somewhere else, and the migration's own checks would not notice.
     """
     if "register" not in _tables(conn):
@@ -546,10 +518,8 @@ class FrameSequence:
         pins: dict[str, Pin],
         override_rows: dict[str, dict] | None = None,
         rotation: dict[str, float] | None = None,
-        source: str = "film",
     ):
         self.rows = rows
-        self.source = source
         self._base = base
         self._position = position
         self._rotation = rotation or {}
@@ -568,22 +538,15 @@ class FrameSequence:
         limit: int | None = None,
         since: str | None = None,
         until: str | None = None,
-        source: str = "film",
     ) -> FrameSequence:
-        """`source="film"`: the rotation fix and `orb_solve`'s positions, as the film is
-        rendered. `source="register"`: no rotation fix and `register`'s positions, the
-        placement the film had before turn 40."""
-        if source not in SOURCES:
-            raise ValueError(f"unknown source {source!r}; sources are: {', '.join(SOURCES)}")
+        """The film as it is rendered: base, the rotation fix, `orb_solve`'s
+        positions and the pins."""
         rows = select_rows(conn, limit=limit, since=since, until=until)
         base = load_base(conn)
-        if source == "film":
-            position, rotation = load_orb_solve(conn, base), load_rotation_fix(conn, base)
-        else:
-            position, rotation = load_register(conn, base), {}
+        position, rotation = load_orb_solve(conn, base), load_rotation_fix(conn, base)
         override_rows = load_override_rows(conn)
         pins = pins_from_rows(override_rows, base)
-        return cls(rows, base, position, pins, override_rows, rotation, source)
+        return cls(rows, base, position, pins, override_rows, rotation)
 
     def __len__(self) -> int:
         return len(self.rows)
@@ -717,7 +680,6 @@ def _fmt(v) -> str:
 # --------------------------------------------------------------------------
 
 SNAPSHOT_LAYERS = ("base", "after_position", "final")
-REGISTER_SNAPSHOT_FIELDS = ("drow", "dcol", "canvas_drow", "canvas_dcol", "status", "chain_id")
 
 
 def _geometry(d: dict) -> dict:
@@ -729,21 +691,13 @@ def snapshot(conn: sqlite3.Connection) -> list[dict]:
 
     Record shape matches `scratch/geometry_snapshot.py` (which wrote the golden
     file this is diffed against): `frame, product_id, image_time, centering,
-    base, register, after_position, override, final`, the film's layers.
-    `register` is the raw `register` row's offsets and chain fields (or null);
-    `override` is the frame's `Pin` (or null) -- the golden file holds the
-    delta-form row there, and `diff` does not compare that field. Snapshots from
-    before turn 40 call `after_position` `after_register` (base + `register`).
+    base, after_position, override, final`, the film's layers. `override` is
+    the frame's `Pin` (or null) -- the golden file holds the delta-form row
+    there, and `diff` does not compare that field. Snapshots from before turn 40
+    call `after_position` `after_register` (base + `register`), and until turn
+    42 they also held the raw `register` row, which `diff` never compared.
     """
     seq = FrameSequence.load(conn)
-    reg = {}
-    if "register" in _tables(conn):
-        reg = {
-            r["product_id"]: {k: r[k] for k in REGISTER_SNAPSHOT_FIELDS}
-            for r in conn.execute(
-                f"SELECT product_id, {', '.join(REGISTER_SNAPSHOT_FIELDS)} FROM register"
-            )
-        }
     out = []
     for i, pid in enumerate(seq):
         base = seq.transform(pid, upto="base")
@@ -756,7 +710,6 @@ def snapshot(conn: sqlite3.Connection) -> list[dict]:
                 "image_time": str(meta["image_time"]),
                 "centering": meta.get("centering"),
                 "base": base._asdict() if base is not None else None,
-                "register": reg.get(pid),
                 "after_position": _geometry(seq.row(pid, upto="position")),
                 "override": pin._asdict() if pin is not None else None,
                 "final": _geometry(seq.row(pid, upto="override")),

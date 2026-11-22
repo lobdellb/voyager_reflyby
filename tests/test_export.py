@@ -22,8 +22,8 @@ from voyager_flyby.export import (
     rotate_relative,
     run_export,
     select_camera,
-    select_frames,
 )
+from voyager_flyby.placement import FrameSequence
 from voyager_flyby.stages.ingest import SCHEMA as METADATA_SCHEMA
 from voyager_flyby.stages.ingest import pickle_path
 from voyager_flyby.stages.normalize import SCHEMA as NORM_SCHEMA
@@ -147,7 +147,7 @@ def test_select_frames_drops_excluded_filters(conn, images_dir):
         )
         hour += 1
     conn.commit()
-    kept = {r["product_id"] for r in select_frames(conn)}
+    kept = set(FrameSequence.load(conn))
     assert kept == {"CLEAR_GEOMED", "BLUE_GEOMED", "VIOLET_GEOMED"}
 
 
@@ -164,7 +164,7 @@ def test_select_frames_keeps_unknown_filter(conn, images_dir):
         filter_name=None,
     )
     conn.commit()
-    assert [r["product_id"] for r in select_frames(conn)] == ["NOFILTER_GEOMED"]
+    assert list(FrameSequence.load(conn)) == ["NOFILTER_GEOMED"]
 
 
 def test_excluded_filters_do_not_reach_the_rendered_frames(
@@ -210,7 +210,8 @@ def test_every_recipe_declares_the_stages_it_consumes():
     without an entry would be checked against nothing."""
     from voyager_flyby.export import RECIPE_STAGES, RECIPES
 
-    assert set(RECIPE_STAGES) == set(RECIPES)
+    # `colour` is rendered by export_colour, not placed by a RECIPES function
+    assert set(RECIPE_STAGES) == set(RECIPES) | {"colour"}
 
 
 def test_run_export_unknown_recipe(exportable):
@@ -247,7 +248,7 @@ def test_run_export_applies_register_override(conn, images_dir, tmp_path):
         "rotation_deg, center_row, center_col) VALUES (?, 'A', 'saturn', 1.0, 0.0, ?, ?)",
         (pid, center, center),
     )
-    _fresh_register(conn, pid)
+    _fresh_base(conn, pid)
     conn.commit()
     run_alignment(conn, images_dir)
 
@@ -306,8 +307,7 @@ def test_resume_skips_frames_that_are_already_rendered(exportable, images_dir, t
     """A resumed run must not re-render what is on disk.
 
     Deleting the pickles between the two runs is what makes this a real test: if
-    the second run re-rendered anything it would fail to open them. Same device
-    as the register stage's resumability test.
+    the second run re-rendered anything it would fail to open them.
     """
     out_dir = run_export(
         "basic",
@@ -772,7 +772,7 @@ def test_frames_csv_resolves_frames_inside_a_dwell_hold(
     )
     exportable.commit()
     entry = dwell.DwellEntry(
-        "DWELL001_GEOMED", hold_seconds=0.1, stretch="equalized", zoom=1.0, note=""
+        "DWELL001_GEOMED", hold_seconds=0.3, stretch="equalized", zoom=1.0, note=""
     )
     monkeypatch.setattr("voyager_flyby.triage.dwell_ids", lambda: ["DWELL001_GEOMED"])
     out_dir = run_export(
@@ -797,30 +797,15 @@ def test_frames_csv_resolves_frames_inside_a_dwell_hold(
 # --------------------------------------------------------------------------
 
 
-def _fresh_register(conn, pid):
-    """A zero `register` row for `pid`, stamped against its current base and
-    recorded done -- what a real run leaves, so the export's stale-input check
-    (turn 35) passes for the geometry recipes."""
-    from voyager_flyby.stages.register import SCHEMA as REGISTER_SCHEMA
-
-    conn.execute(REGISTER_SCHEMA)
-    b = conn.execute(
-        "SELECT zoom, center_row, center_col FROM saturn_centered_scaled WHERE product_id = ?",
-        (pid,),
-    ).fetchone()
-    conn.execute(
-        "INSERT OR REPLACE INTO register (product_id, drow, dcol, canvas_drow, canvas_dcol, "
-        "zoom_used, chain_id, status, in_base_center_row, in_base_center_col) "
-        "VALUES (?, 0.0, 0.0, 0.0, 0.0, ?, 1, 'seeded', ?, ?)",
-        (pid, b["zoom"], b["center_row"], b["center_col"]),
-    )
+def _fresh_base(conn, pid):
+    """Record `pid`'s base as done -- what a real run leaves, so the export's
+    stale-input check (turn 35) passes for the geometry recipes."""
     db.mark_done(conn, "saturn_centered_scaled", pid)
-    db.mark_done(conn, "register", pid)
 
 
 def _scaled_rows(conn, images_dir, zoom, rotation_deg):
     """Give every frame a saturn_centered_scaled row with this zoom and rotation
-    (and a fresh zero `register` row on top)."""
+    (recorded done)."""
     conn.execute(SCALED_SCHEMA)
     conn.execute("DELETE FROM saturn_centered_scaled")
     for r in conn.execute("SELECT product_id FROM image_metadata").fetchall():
@@ -830,7 +815,7 @@ def _scaled_rows(conn, images_dir, zoom, rotation_deg):
             " VALUES (?, 'A', ?, 'saturn', ?, 499.5, 499.5)",
             (r["product_id"], zoom, rotation_deg),
         )
-        _fresh_register(conn, r["product_id"])
+        _fresh_base(conn, r["product_id"])
     conn.commit()
     run_alignment(conn, images_dir)
 
@@ -914,7 +899,7 @@ def with_dwell(exportable, images_dir, monkeypatch):
     exportable.commit()
     monkeypatch.setattr("voyager_flyby.triage.dwell_ids", lambda: ["DWELL001_GEOMED"])
     return dwell.DwellEntry(
-        "DWELL001_GEOMED", hold_seconds=0.1, stretch="equalized", zoom=1.0, note=""
+        "DWELL001_GEOMED", hold_seconds=0.3, stretch="equalized", zoom=1.0, note=""
     )
 
 
@@ -985,14 +970,14 @@ def test_unnormalized_frame_in_the_film_fails_loudly(exportable):
     exportable.execute("DELETE FROM histogram_norm WHERE product_id = 'CLOSEIN0_GEOMED'")
     exportable.commit()
     with pytest.raises(RuntimeError, match="no histogram_norm row"):
-        select_frames(exportable)
+        FrameSequence.load(exportable)
 
 
 def test_unnormalized_frame_outside_the_film_is_ignored(exportable):
     """A frame the camera rule drops anyway must not block the export."""
     exportable.execute("DELETE FROM histogram_norm WHERE product_id = 'APPWIDE0_GEOMED'")
     exportable.commit()
-    assert {r["product_id"] for r in select_frames(exportable)} == {
+    assert set(FrameSequence.load(exportable)) == {
         "APPROACH_GEOMED",
         "CLOSEIN0_GEOMED",
         "DEPART00_GEOMED",

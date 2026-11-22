@@ -427,14 +427,3 @@ def test_a_second_run_with_nothing_changed_recomputes_nothing(scene_film, capsys
     assert "[orb_matches] 6 film frames, 0 to match" in out
     for name in ("orb_blemishes", "rotation_fix", "orb_links", "orb_solve"):
         assert f"[{name}] up to date" in out, name
-
-
-def test_turn_40_leaves_register_s_fingerprint_alone():
-    """`placement` reads PIN_ROTATION_TOL_DEG since turn 40; `register` and
-    `register_jump` reach placement but never apply a pin, so a change there must not
-    dirty them (a 46-minute re-run)."""
-    from voyager_flyby import pipeline
-
-    stages = pipeline.registry()
-    for name in ("register", "register_jump"):
-        assert "PIN_ROTATION_TOL_DEG" not in stages[name].config_keys(), name

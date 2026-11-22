@@ -36,7 +36,7 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-15 | Excluding the rare filters thins the wide-angle cadence | Compromise | Open (deliberate) |
 | KI-16 | Some C-kernel records are fresh but wrong, putting Saturn thousands of px off-frame | Defect | Open — export half fixed in turn 14 |
 | KI-17 | `saturn_bad_images.json` records a verdict with no reason and no alternative to exclusion | Compromise | **Fixed in turn 11** |
-| KI-18 | GEOMED carries a fixed grid of reseau-removal patches, which smear on sharp edges | Limitation | Open (external) — correlator warning corrected in turn 17 |
+| KI-18 | GEOMED carries a fixed grid of reseau-removal patches, which smear on sharp edges | Limitation | Open (external) — correlator warning corrected in turn 17; repaired in the colour film (turn 42) |
 | KI-19 | The dwell section plays stills captured outside the window it occupies | Compromise | Open (deliberate) |
 | KI-20 | The enabled dwell stills are a seeded-random sample, not a curated cut | Compromise | Open |
 | KI-21 | The hand review covers 245 of 17,364 products; the rest is unreviewed | Limitation | Open |
@@ -50,17 +50,17 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-29 | Some telemetry arrives as random bytes, giving bright noise bands | Limitation | Open (external) — documented in turn 15 |
 | KI-30 | The archive's `_CALIB` product renders 18 frames at half scale | Defect | Open (external) — excluded in turn 15 |
 | KI-31 | Registration's confidence measure was evaluated at the negated shift | Defect | **Fixed in turn 19** |
-| KI-32 | Large frame-to-frame shifts near closest approach are applied with nothing to gate them | Compromise | Open — mitigated turn 21 (KI-35), not closed; since turn 40 `register` does not place the film |
-| KI-33 | `notebook-centering`'s correlation-surface panel assumes its `df` ordering matches `register`'s chain, unverified per-frame | Compromise | Open (deliberate) |
-| KI-34 | Registration whitening is now γ=0.25 (was full PHAT); a real improvement on one pair, a real regression on the closing-WA tail | Compromise | Open — adopted, not validated |
-| KI-35 | Closing-WA loss of lock (KI-32): an offset clamp and a CoG-proximity prior, measured — unmatched 43%→2.5% on the bad segment, but not a cure | Compromise | Open — improved, not closed; since turn 40 `register` does not place the film |
+| KI-32 | Large frame-to-frame shifts near closest approach are applied with nothing to gate them | Compromise | **Retired (turn 42)** — concerned the frame-to-frame `register` stage, which no longer exists |
+| KI-33 | `notebook-centering`'s correlation-surface panel assumes its `df` ordering matches `register`'s chain, unverified per-frame | Compromise | **Retired (turn 42)** — `notebook-centering` was retired with `register` |
+| KI-34 | Registration whitening is now γ=0.25 (was full PHAT); a real improvement on one pair, a real regression on the closing-WA tail | Compromise | **Retired (turn 42)** for the film — the retired `register` stage; the annotation tool's auto-register still uses γ=0.25 |
+| KI-35 | Closing-WA loss of lock (KI-32): an offset clamp and a CoG-proximity prior, measured — unmatched 43%→2.5% on the bad segment, but not a cure | Compromise | **Retired (turn 42)** — concerned the retired `register` stage |
 | KI-36 | Rotation zeroed during untrusted pointing (turn 7) read as a visible tilt snap/wobble; now carries the last trusted value forward instead | Compromise | Fixed in turn 23 for KI-16 clusters; degraded window improved, not closed |
 | KI-37 | The filter-comparison video (`inv filter-compare`) reuses per-image `histogram_norm` normalization, which can mask the absolute brightness differences it exists to show | Compromise | Open, by design (turn 24) |
 | KI-38 | CLEAR frames from 1980-08-23..11-08 (approach) are genuinely overexposed at source — ~4x the passband width of a color filter, shot at longer exposure, not shorter; median disk DN sits at the frame's own 99th percentile | Limitation | Open — measured, not fixed |
-| KI-39 | The synthetic Saturn renderer (`inv synth-compare`) has no fine ring structure beyond the Cassini division, no cloud-band texture, and uses untuned photometry — stated simplifications, not oversights | Compromise | Partially fixed in turns 26/28 (ray-traced shading, both shadow directions, Cassini gap, ring illumination-angle scaling, lit/dark ring face); rest open by design. The whole analysis-by-synthesis direction is parked as of turn 29 (not under active development; code still runs, now at `voyager_flyby.experiments`) |
-| KI-40 | `register.prepare_working`'s robust scale estimate is exactly 0 (reporting "no usable pixels") on a synthetic render whose background is >50% exactly-flat black — real frames never trigger this, since sensor noise means "empty" sky always has some variance | Limitation | Found and mitigated in turn 29 (`add_noise_floor`, outside `register.py`); `register.py` itself unchanged. Direction parked as of turn 29, not pursued further |
-| KI-41 | `register.select_shift`'s `ok`/`agreement` gate isn't a reliable confidence signal on low-texture synthetic frames: 8.2% of `ok=True` results in the full turn 29 run have >20px recovery error, some as bad as 486px, concentrated at large `distance_frac` and large offsets where the frame is mostly flat ring edge/limb with little texture | Limitation | Found in turn 29's full 5,184-configuration run; not fixed. Direction parked as of turn 29, not pursued further |
-| KI-42 | `register_jump`'s correlator/anchor `attribution` is a heuristic ratio split, not an exact decomposition of the drag recurrence, and does not separately account for the offset clamp | Compromise | Open (turn 33: found not to work) |
+| KI-39 | The synthetic Saturn renderer (`inv synth-compare`) has no fine ring structure beyond the Cassini division, no cloud-band texture, and uses untuned photometry — stated simplifications, not oversights | Compromise | **Retired (turn 42)** — the synthetic renderer was retired (`retired/turn42/`) |
+| KI-40 | `register.prepare_working`'s robust scale estimate is exactly 0 (reporting "no usable pixels") on a synthetic render whose background is >50% exactly-flat black — real frames never trigger this, since sensor noise means "empty" sky always has some variance | Limitation | **Retired (turn 42)** — found by the retired synthetic-Saturn experiments; `register.py` is now used only by auto-register |
+| KI-41 | `register.select_shift`'s `ok`/`agreement` gate isn't a reliable confidence signal on low-texture synthetic frames: 8.2% of `ok=True` results in the full turn 29 run have >20px recovery error, some as bad as 486px, concentrated at large `distance_frac` and large offsets where the frame is mostly flat ring edge/limb with little texture | Limitation | **Retired (turn 42)** — found by the retired synthetic-Saturn experiments |
+| KI-42 | `register_jump`'s correlator/anchor `attribution` is a heuristic ratio split, not an exact decomposition of the drag recurrence, and does not separately account for the offset clamp | Compromise | **Retired (turn 42)** — `register_jump` was retired |
 | KI-43 | the annotation tool's rotation/scale corrections (`register_override.rotation_delta_deg`/`scale_factor`) are independent per frame, not propagated down the chain the way translation is; whether bad-rotation/scale frames cluster into runs the way bad-position frames do (`KI-32`) is unknown | Limitation | Open (by design, turn 31) — since turn 40 a pin's translation carries to every linked frame through `orb_solve`; rotation and scale still do not |
 | KI-44 | `register_override` lives only in the gitignored cache DB; hours of hand-correction work has no checked-in backup yet | Compromise | Mitigated (turn 34): `data/inputs/register_overrides.json` via `inv export-overrides`; manual step. Format 2 (pins + authored-against stamps) since turn 35; format 1 still imports |
 | KI-45 | `register` (and so `register_jump`) was computed at the pre-turn-21 zoom on 4,983 frames: turn 21 moved `CAMERA_SWITCH_START` (= the `cut1` scale anchor), and turn 23 recomputed the schedule without rebuilding `register`, which sat outside `pipeline_state` | Defect | **Fixed in turn 36** (`register` and `register_jump` re-run; the adapter reads `canvas_*`). Prevention shipped in turn 35 (stamps, fingerprints, the gate, export refusal) |
@@ -70,25 +70,30 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-49 | The static config-key scan cannot see dynamic access (`getattr(config, …)`) | Limitation | Open (turn 35) — none in stage-reachable code today |
 | KI-50 | A stage's `VERSION` only changes when someone remembers to bump it | Compromise | Open (turn 35) — geometry diff is the backstop for the geometry layers |
 | KI-51 | Stale stamps are re-dirtied and re-printed on every stage-task call until the stage re-runs, and the dirt is written even when the gate then refuses | Compromise | Open (turn 35) — idempotent but noisy; nothing is stale today (turn 36) |
-| KI-52 | `export.select_frames` survives as a compatibility wrapper for parked code | Compromise | Open (turn 35) |
-| KI-53 | `annotate-jumps` has no `--db`; `register-jump-triage` and `attribution-eval` have no `--allow-stale`, so they are blocked whenever `register` is stale (not the case today) | Compromise | Open (turn 35) |
+| KI-52 | `export.select_frames` survives as a compatibility wrapper for parked code | Compromise | **Fixed in turn 42** — the wrapper was removed with its parked callers |
+| KI-53 | `annotate-jumps` has no `--db`; `register-jump-triage` and `attribution-eval` have no `--allow-stale`, so they are blocked whenever `register` is stale (not the case today) | Compromise | Open — `annotate-jumps` still has no `--db`; the two triage tasks were retired in turn 42 |
 | KI-54 | `scratch/geometry_snapshot.py` is obsolete since the override migration; `inv geometry-snapshot` replaces it | Compromise | Open (turn 35) — gitignored scratch, delete at will |
 | KI-55 | Consumed-input stamps exist only on the geometry layers (`register`, `register_jump`, overrides); a non-cascading recompute of `spice`, `normalize`, `cog` or the base is not detected downstream | Limitation | Open (turn 35) — by scope |
 | KI-56 | Turn 35 brief Q4's read-only view unioning the layers, and a standard column set across layer tables, were never built; the plan dropped them without saying so | Compromise | Open (turn 36) — recorded, not scheduled |
 | KI-57 | `filter_compare.candidate_frames` folds `register.drow/dcol` in its own SQL rather than using the composer, so its frames ignore hand overrides | Compromise | Open (turn 36) — diagnostic tool only |
 | KI-58 | The film's frame-to-frame alignment is measurably off where ORB links disagree with it | Limitation | Open (turn 37) — cause not established |
 | KI-59 | Hand pins are imprecise relative to each other and are biased toward `register` | Limitation | Open (turn 37) |
-| KI-60 | The ORB trial solves translation only and loses most links in frames 5000–6000 | Compromise | Open (turn 37) — off-to-the-side trial, not in the film |
-| KI-61 | The feature trials' renders differ from the film, their blemish filter does almost nothing, and SIFT locks onto a pattern fixed to the camera | Compromise | Open (turn 38) — off-to-the-side trial, not in the film |
-| KI-62 | The frame checks' thresholds are untuned, their indicators cannot see a linked group off-centre, and rotation drift needed a second, stronger solve to rule out | Compromise | Open (turn 39) — off-to-the-side, not in the film |
+| KI-60 | The ORB trial solves translation only and loses most links in frames 5000–6000 | Compromise | **Retired (turn 42)** — the trial was retired; its denoised ORB run became the turn 40 stages |
+| KI-61 | The feature trials' renders differ from the film, their blemish filter does almost nothing, and SIFT locks onto a pattern fixed to the camera | Compromise | **Retired (turn 42)** — the trials were retired |
+| KI-62 | The frame checks' thresholds are untuned, their indicators cannot see a linked group off-centre, and rotation drift needed a second, stronger solve to rule out | Compromise | **Retired (turn 42)** — the frame checks were retired |
 | KI-63 | The ORB trial's plain preparation lets sky noise take every keypoint on colour-filter frames, and mistakes exact-zero sky pixels for padding | Defect | Fixed in turn 40 — the blurred preparation is the pipeline's (`orb_features`) |
 | KI-64 | A pin's rotation counts as set only beyond 0.01°: a hand rotation that cancels the correction to within that, or a pin rotation under it, is treated as not set | Compromise | Open (turn 40) |
-| KI-65 | The six ORB stages have no diagnostic notebooks, re-hash their inputs on every status check, and keep `register` running though the film no longer reads it | Compromise | Open (turn 40) |
+| KI-65 | The six ORB stages have no diagnostic notebooks, re-hash their inputs on every status check, and keep `register` running though the film no longer reads it | Compromise | Open (turn 40) — `register` retired in turn 42; no notebooks, and the re-hashing remains |
 | KI-66 | 48 of the 109 pins break the new film against their own ORB links; they were placed against `register`'s neighbours | Limitation | Open (turn 40) |
 | KI-67 | Frames marked bad in the annotation tool are recorded but not removed from the film | Compromise | **Fixed (turn 40)** — `qc` reads `marked_bad.json` |
 | KI-68 | A frame marked bad leaves the film only after `inv mark-dirty qc`, and once it has left, the tool can no longer open it to clear the mark | Limitation | Open (turn 40) |
 | KI-69 | Pins saved before the stale-pin record existed are checked by save times only: one whose unpinned frame-before moved in a re-solve is not flagged | Limitation | Open (turn 40) |
 | KI-70 | Saturn jumps ~75–110 px at the Dec 1 camera switch: the wide- and narrow-angle sides are separate linked groups with no ORB link between them | Defect | Open (found 2026-11-18) |
+| KI-71 | In the colour film, moons show every filter's colour | Compromise | Open (turn 42) — accepted |
+| KI-72 | The colour film's white point is set per group, so its brightness can breathe | Compromise | Open (turn 42) |
+| KI-73 | The colour path trusts `EDIT_MODE_ID`, so `KI-28`'s mislabelled frames keep their fill columns | Limitation | Open (turn 42) — unchecked in the colour film |
+| KI-74 | Moving the camera switch dates would likely flag most pins as stale | Compromise | Open (turn 42) — unverified; not fixed |
+| KI-75 | The commit hook's ruff (0.8.4) and the project's ruff (0.15) format some `assert` messages differently | Compromise | Open (turn 42) — found, not fixed |
 
 ---
 
@@ -926,7 +931,7 @@ Two properties of the fix are load-bearing and easy to erode later:
 
 ## KI-18 — GEOMED carries a fixed grid of reseau-removal patches, which smear on sharp edges
 
-**Category:** Limitation **Status:** Open (external) **Found:** turn 11
+**Category:** Limitation **Status:** Open (external) — correlator warning corrected in turn 17; repaired in the colour film (turn 42) **Found:** turn 11
 **Where:** every `data/cache/images/*.pkl`; inherited from the PDS archive
 
 The reseau markings *are* removed before GEOMED — the archive's
@@ -973,6 +978,14 @@ grid is not rediscovered as a bug, and so item 4 knows to filter it out.
   (`scratch/flicker/color/`) masks both kinds and rebuilds each channel there
   from the other channels. `reseau_mask.py` builds the masks; `common.refill`
   does the rebuild. Not in the pipeline; the greyscale film is unchanged.
+
+**Update (turn 42).** The repair is in the pipeline for the colour film: the
+`repair_mask` stage builds the two cameras' masks from the archives (identical to
+the prototype's), and `inv export-colour` rebuilds each channel under them
+(`colour.refill`; `SPEC.md` *Repair mask*, *Colour film*). Still not repaired:
+the greyscale film, and the colour film's grey CLEAR gap frames, which have only
+one channel to draw on. Where every channel's patches overlap, the archive's
+repaint is kept (uncoloured).
 
 
 ---
@@ -1611,7 +1624,7 @@ precisely because a small one would pass either way.
 
 ## KI-32 — Large frame-to-frame shifts near closest approach are applied with nothing to gate them
 
-**Category:** Compromise **Status:** Open — deliberate **Found:** turn 19
+**Category:** Compromise **Status:** **Retired (turn 42)** — concerned the frame-to-frame `register` stage, which no longer exists **Found:** turn 19
 **Where:** `SPEC.md` § Frame-to-frame registration
 
 Turn 19 removed both of registration's defences at the user's instruction: the
@@ -1742,7 +1755,7 @@ correlator report no motion, at either scale.
 
 ## KI-33 — `notebook-centering`'s correlation-surface panel assumes its `df` ordering matches `register`'s chain, unverified per-frame
 
-**Category:** Compromise **Status:** Open (deliberate) **Found:** this session
+**Category:** Compromise **Status:** **Retired (turn 42)** — `notebook-centering` was retired with `register` **Found:** this session
 **Where:** `src/analysis/notebook_centering.py` (panel 6)
 
 The panel reconstructs the exact working-scale patches `register.py` compared
@@ -1773,7 +1786,7 @@ to check.
 
 ## KI-34 — Registration whitening is now γ=0.25 (was full PHAT); a real improvement on one pair, a real regression on the closing-WA tail
 
-**Category:** Compromise **Status:** Open — adopted, not validated **Found/adopted:** turn 21
+**Category:** Compromise **Status:** **Retired (turn 42)** for the film — the retired `register` stage; the annotation tool's auto-register still uses γ=0.25 **Found/adopted:** turn 21
 **Where:** `register.correlation_surface`, `config.REGISTER_WHITENING_GAMMA`
 
 `correlation_surface` divides the cross-power spectrum by its own magnitude at
@@ -1901,7 +1914,7 @@ that is designed or attempted here.
 
 ## KI-35 — Closing-WA loss of lock: a clamp and a CoG-proximity prior, measured — a real improvement, not a cure
 
-**Category:** Compromise **Status:** Open — improved turn 21, not closed
+**Category:** Compromise **Status:** **Retired (turn 42)** — concerned the retired `register` stage
 **Where:** `stages/register.py` (the clamp), `register.select_shift`/
 `measure_chain_step` (the prior), `config.REGISTER_MAX_OFFSET_PX`/
 `REGISTER_ANCHOR_PRIOR_SIGMA`/`REGISTER_ANCHOR_PRIOR_WEIGHT`
@@ -2267,7 +2280,7 @@ compression rather than assuming linearity end to end.
 
 ## KI-39 — The synthetic Saturn renderer has stated simplifications, not silently-accepted gaps
 
-**Category:** Compromise **Status:** Partially fixed in turns 26/28; rest open by design
+**Category:** Compromise **Status:** **Retired (turn 42)** — the synthetic renderer was retired (`retired/turn42/`)
 **Found:** turn 25 build; revisited turns 26, 28
 
 `inv synth-compare` (`voyager_flyby.experiments.synth_render`) renders a synthetic
@@ -2371,7 +2384,7 @@ its own turn.
 
 ## KI-40 — `register`'s degenerate-patch guard fires on a synthetic render's too-clean background
 
-**Category:** Limitation **Status:** Found and mitigated in turn 29; `register.py` itself unchanged
+**Category:** Limitation **Status:** **Retired (turn 42)** — found by the retired synthetic-Saturn experiments; `register.py` is now used only by auto-register
 **Found:** turn 29 build
 
 `inv synth-translation-detect` (turn 29) is the first thing to actually feed
@@ -2426,7 +2439,7 @@ change affecting the real pipeline, not attempted here.
 
 ## KI-41 — `select_shift`'s confidence gate lets through some large, confidently-wrong matches on low-texture frames
 
-**Category:** Limitation **Status:** Found in turn 29's full run; not fixed
+**Category:** Limitation **Status:** **Retired (turn 42)** — found by the retired synthetic-Saturn experiments
 **Found:** turn 29 build, in the full 5,184-configuration `synth-translation-detect` run (not visible in the earlier 30-config smoke test)
 
 Across the full run, 65.2% of configurations came back `ok=True`, and among
@@ -2467,7 +2480,7 @@ should not treat `ok=True` alone as sufficient confidence.
 
 ## KI-42 — `register_jump`'s correlator/anchor attribution is a heuristic, not an exact decomposition
 
-**Category:** Compromise **Status:** Open (by design, turn 30)
+**Category:** Compromise **Status:** **Retired (turn 42)** — `register_jump` was retired
 **Found:** turn 30 build **Where:** `src/voyager_flyby/stages/register_jump.py`
 
 Turn 20 (`turns/20/brief.md` §4.1) derived the drag's exact recurrence,
@@ -2726,6 +2739,11 @@ config-dirtied upstream re-runs, a downstream row whose stamps still match could
 keep its completion row (for `register`, from the first frame whose base zoom or
 centre actually changed), with stamp-less dependencies kept stage-wide.
 
+**Update (turn 42).** `register` is retired, so the cost is now the ORB stages':
+a base or `normalize` key change re-runs `orb_features` (~15 min) and
+`orb_matches` (~80 min), plus the base itself. Moving `CAMERA_SWITCH_START` or
+`CAMERA_SWITCH_END` is such a change (see also `KI-74`).
+
 
 ---
 
@@ -2846,7 +2864,7 @@ call, and a refused call no longer writes.
 
 ## KI-52 — `export.select_frames` survives as a compatibility wrapper
 
-**Category:** Compromise **Status:** Open (turn 35)
+**Category:** Compromise **Status:** **Fixed in turn 42** — the wrapper was removed with its parked callers
 **Found:** turn 35 build **Where:** `export.select_frames`
 
 Frame selection moved into `placement.FrameSequence`; `select_frames` is kept
@@ -2866,7 +2884,7 @@ wrapper is deleted.
 
 ## KI-53 — Missing `--db` and `--allow-stale` options on three diagnostic tasks
 
-**Category:** Compromise **Status:** Open (turn 35)
+**Category:** Compromise **Status:** Open — `annotate-jumps` still has no `--db`; the two triage tasks were retired in turn 42
 **Found:** turn 35 build **Where:** `tasks.py`
 
 - `inv annotate-jumps` has no `--db PATH`: the tool always serves the real cache
@@ -2952,7 +2970,9 @@ Turn 35 made `placement.compose` the one formula for film geometry, but
 SQL. It deliberately selects frames the film would not, so it can't simply use
 `FrameSequence`'s frame list. As a result its frames ignore hand overrides and
 would not follow a change to the composer. The comparison video is not part of the
-film, and `inv export` is unaffected.
+film, and `inv export` is unaffected. Since turn 42 the `register` table it
+folds in is no longer updated (the stage is retired), so its offsets are frozen
+at the last `register` run.
 
 **Closes when** it composes through `placement.compose` over its own frame list.
 
@@ -2997,7 +3017,7 @@ against a pin may not be errors at all, and agreement with a pin partly reflects
 
 ## KI-60 — The ORB trial solves translation only and loses most links in frames 5000–6000
 
-**Category:** Compromise **Status:** Open (turn 37) — off-to-the-side trial, not in the film
+**Category:** Compromise **Status:** **Retired (turn 42)** — the trial was retired; its denoised ORB run became the turn 40 stages
 **Found:** turn 37 **Where:** `src/orb_trial/`
 
 The trial takes rotation and zoom from the schedule. 22% of links are usable where the scheduled
@@ -3015,7 +3035,7 @@ By eye, the main problem is frames 4710–5060 rather than all of 5000–6000. S
 
 ## KI-61 — The feature trials' renders differ from the film, their blemish filter does almost nothing, and SIFT locks onto a pattern fixed to the camera
 
-**Category:** Compromise **Status:** Open (turn 38) — off-to-the-side trial, not in the film
+**Category:** Compromise **Status:** **Retired (turn 42)** — the trials were retired
 **Found:** turns 37–38 **Where:** `src/orb_trial/`
 
 **Renders.** The trial's videos use gamma 0.5, which the film does not, so lit pixels are about 2.6
@@ -3052,7 +3072,7 @@ so edge correlation alone should not be used to call a stretch failed.
 
 ## KI-62 — The frame checks' thresholds are untuned, their indicators cannot see a linked group off-centre, and rotation drift needed a second, stronger solve to rule out
 
-**Category:** Compromise **Status:** Open (turn 39) — off-to-the-side, not in the film
+**Category:** Compromise **Status:** **Retired (turn 42)** — the frame checks were retired
 **Found:** turn 39 **Where:** `src/frame_checks/`
 
 **Thresholds.** Every flag threshold (15 px for instability and the error bar, 15 px and 30% for
@@ -3142,7 +3162,7 @@ inside the 4163–4252 episode from having the correction added on top of them. 
 
 ## KI-65 — The ORB stages have no notebooks, re-hash their inputs, and `register` still runs
 
-**Category:** Compromise **Status:** Open (turn 40)
+**Category:** Compromise **Status:** Open (turn 40) — `register` retired in turn 42; no notebooks, and the re-hashing remains
 **Found:** turn 40 build **Where:** `src/voyager_flyby/stages/orb_*.py`, `rotation_fix.py`, `pipeline.WholeFilmStage`
 
 - **No diagnostic notebooks.** The architecture gives every stage a Marimo notebook. The six ORB
@@ -3256,3 +3276,91 @@ filling that gap, the jump shows. Which side is off has not been checked.
 
 **Closes when** the frames either side of the switch line up in the rendered film, e.g. by a pin
 on the first narrow-angle frame lined up against the last wide-angle one.
+
+---
+
+## KI-71 — In the colour film, moons show every filter's colour
+
+**Category:** Compromise **Status:** Open (turn 42) — accepted
+**Found:** turn 41 **Where:** `colour.compose_group`
+
+A colour frame stacks filter frames taken minutes apart. Saturn barely moves
+between them once placed, but a moon does, so each channel shows the moon in a
+different place: a red, a green and a blue moon side by side. Bryce's call
+(2026-11-21): it has to be lived with. Turn 41's alternative, taking only the
+reference channel outside the Saturn mask (moons come out white), was not built.
+A moon passing exactly under a repair-mask disc in one channel is also filled in
+from the other channels for that frame (`colour.refill`); this is rare and a few
+pixels.
+
+**Closes when** moons are drawn from one channel, or masked individually.
+
+
+---
+
+## KI-72 — The colour film's white point is set per group, so its brightness can breathe
+
+**Category:** Compromise **Status:** Open (turn 42)
+**Found:** turn 41 **Where:** `colour.to_rgb`
+
+Each colour frame's white is the 99.7th percentile of its own brightest channel,
+so it follows Saturn's size and phase but also each group's own content (a moon,
+a bright ring edge, a bad line that survived the sky test). Neighbouring frames
+can differ in brightness for no reason in the scene. The CLEAR gap frames
+interpolate the whites of the colour frames either side, so they inherit it.
+
+**Closes when** the white point follows a slowly varying target across the film.
+
+
+---
+
+## KI-73 — The colour path trusts `EDIT_MODE_ID`, so `KI-28`'s mislabelled frames keep their fill columns
+
+**Category:** Limitation **Status:** Open (turn 42) — unchecked in the colour film
+**Found:** turn 41 **Where:** `colour.placed`, `COLOUR_TRANSMITTED_COLS`
+
+The colour film drops the untransmitted columns of partial-readout frames
+(`KI-27`) by their `EDIT_MODE_ID`. `KI-28` records at least three frames whose
+`EDIT_MODE_ID` is wrong; on those, the ~-200 DN fill would be treated as data and
+show as a dark strip, if any of them is in a colour group or the CLEAR fill. Not
+checked.
+
+**Closes when** the transmitted columns are measured from the pixels, or the
+three frames are checked against the colour film.
+
+
+---
+
+## KI-74 — Moving the camera switch dates would likely flag most pins as stale
+
+**Category:** Compromise **Status:** Open (turn 42) — unverified; not fixed
+**Found:** turn 42 discussion **Where:** `annotate.stale_pins`, `scale_schedule`
+
+The scale schedule interpolates between the switch dates (`CAMERA_SWITCH_START`,
+`CAMERA_SWITCH_END`), so moving either changes most frames' zoom slightly. The
+stale-pin check measures how far the frame before a pin has moved, counting a
+zoom change as a stretch at half a canvas from the centre: a 0.2% zoom change is
+already 2 px (`ANNOTATE_STALE_PIN_PX`). So most pins would be listed for review,
+although pins are absolute centres plus a scale factor and a change that rescales
+neighbouring frames alike leaves them aligned. Bryce may simply not move the
+switch; nothing was changed. The re-run itself is `KI-46`.
+
+**Closes when** the check compares the pinned frame against the frame before it
+(a relative test), or the switch dates are settled.
+
+
+---
+
+## KI-75 — The commit hook's ruff (0.8.4) and the project's ruff (0.15) format some `assert` messages differently
+
+**Category:** Compromise **Status:** Open (turn 42) — found, not fixed
+**Found:** turn 42 **Where:** `.pre-commit-config.yaml` (`ruff-pre-commit` `rev: v0.8.4`), the venv's `ruff`
+
+A long `assert x, "message"` is wrapped as `assert (x), "message"` by 0.8.4 and as
+`assert x, ("message")` by 0.15. The hook formats only the files being committed,
+so a file is left in whichever style last touched it, and `inv lint` (the venv's
+ruff) reports "would reformat" for files the hook has just formatted. After turn
+42 that is `tests/test_freshness.py` and `tests/test_register.py`. Harmless to
+the code; noisy in `inv lint`.
+
+**Closes when** the hook's `rev` and the venv's ruff are the same version.

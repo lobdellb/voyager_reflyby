@@ -2,7 +2,7 @@
 data/cache/
 data/external/
 output/
-scratch/
+/scratch/
 
 # Byte-compiled / optimized / DLL files
 

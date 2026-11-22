@@ -531,31 +531,6 @@ def dwell_insertion_point(frames: list[sqlite3.Row]) -> int | None:
     return before if before and after else None
 
 
-def select_frames(
-    conn: sqlite3.Connection,
-    limit: int | None = None,
-    since: str | None = None,
-    until: str | None = None,
-) -> list[dict]:
-    """The export frame list, with `register` folded into the centre and the
-    hand override **not** applied -- a compatibility wrapper (turn 35).
-
-    Frame selection (is_used, camera-by-date, `EXPORT_EXCLUDED_FILTERS`,
-    `since`/`until`, the dwell cut, the unnormalized-frame and nothing-to-export
-    errors, `limit`) now lives in `placement.FrameSequence`; this returns its
-    rows from `source="register"` composed `upto="position"`, the same centre as the old SQL fold
-    (`center_row + COALESCE(register.drow, 0.0)`) on any row whose stamps are
-    current, because the stage writes `drow = canvas_drow / zoom`. Rows are dicts
-    rather than `sqlite3.Row`s; both support `r["x"]` and `r.keys()`.
-
-    Kept for the parked callers (`experiments/synth_render.py`,
-    `src/analysis/notebook_centering.py`). New code uses `FrameSequence`
-    directly.
-    """
-    seq = FrameSequence.load(conn, limit=limit, since=since, until=until, source="register")
-    return [seq.row(pid, upto="position") for pid in seq]
-
-
 def preview_transform(base_row) -> Transform:
     """The geometry the annotation tool displays a frame at: a row composed
     `upto="position"`, with a NULL zoom read as 1 and a NULL rotation as 0.
@@ -647,10 +622,12 @@ RECIPE_STAGES = {
     "saturn_centered": ("normalize", "spice"),
     "saturn_centered_scaled": ("normalize", "saturn_centered_scaled", *ALIGN_STAGES),
     "saturn_stabilized": ("normalize", "saturn_centered_scaled", *ALIGN_STAGES),
+    # the colour film (`export_colour`): the film's placement plus the repair masks
+    "colour": ("normalize", "saturn_centered_scaled", *ALIGN_STAGES, "repair_mask"),
 }
 
 # Recipes that compose the geometry layers, so every frame needs a row in each.
-GEOMETRY_RECIPES = {"saturn_centered_scaled", "saturn_stabilized"}
+GEOMETRY_RECIPES = {"saturn_centered_scaled", "saturn_stabilized", "colour"}
 
 STALE_BANNER = "STALE INPUTS: see stale.txt"
 
@@ -722,6 +699,23 @@ def input_problems(conn: sqlite3.Connection, seq: FrameSequence, recipes: list[s
 
 def _dir_bytes(path: Path) -> int:
     return sum(f.stat().st_size for f in path.rglob("*") if f.is_file())
+
+
+def encode(frames_dir: Path, video: Path) -> None:
+    """`frames_dir/image_%05d.png` -> `video`, at EXPORT_FRAMERATE with EXPORT_FFMPEG_ARGS."""
+    cmd = [
+        ffmpeg_exe(),
+        "-y",
+        "-framerate",
+        str(config.EXPORT_FRAMERATE),
+        "-i",
+        str(frames_dir / "image_%05d.png"),
+        *config.EXPORT_FFMPEG_ARGS,
+        str(video),
+    ]
+    print(f"[export] {' '.join(cmd)}")
+    subprocess.run(cmd, check=True)
+    print(f"[export] wrote {video}")
 
 
 def ffmpeg_exe() -> str:
@@ -1180,22 +1174,10 @@ def run_export(
         )
 
     if run_ffmpeg:
-        exe = ffmpeg_exe()
         for recipe in recipes:
-            video = out_dir / (f"video_{recipe}.mp4" if compare else "video.mp4")
-            cmd = [
-                exe,
-                "-y",
-                "-framerate",
-                str(config.EXPORT_FRAMERATE),
-                "-i",
-                str(frame_dirs[recipe] / "image_%05d.png"),
-                *config.EXPORT_FFMPEG_ARGS,
-                str(video),
-            ]
-            print(f"[export] {' '.join(cmd)}")
-            subprocess.run(cmd, check=True)
-            print(f"[export] wrote {video}")
+            encode(
+                frame_dirs[recipe], out_dir / (f"video_{recipe}.mp4" if compare else "video.mp4")
+            )
 
     print(f"[export] {out_dir} is {_dir_bytes(out_dir) / 1e9:.2f} GB")
     return out_dir

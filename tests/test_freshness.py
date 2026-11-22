@@ -264,22 +264,6 @@ def test_stale_stamps_dirty_those_rows_and_cascade_by_product(conn, stamped, cap
     assert "b: 1 row(s) have stale stamps: v_used ≠ up.v on 1 frame(s)" in capsys.readouterr().out
 
 
-def test_a_chained_stage_is_dirtied_from_the_earliest_stale_frame_to_the_end(
-    conn, stamped, monkeypatch
-):
-    stages, log = stamped
-    stages["b"].chained = True
-    stages["b"].inputs = stages["c"].inputs = ["P1", "P2", "P3", "P4"]
-    monkeypatch.setattr(pipeline, "film_ids", lambda conn: ["P1", "P2", "P3", "P4"])
-    _stamped(conn, {"P1": 1.0, "P2": 2.0, "P3": 3.0, "P4": 4.0}, {})
-    pipeline.run_with_deps(conn, "c", stages=stages)
-    log.clear()
-    conn.execute("UPDATE up SET v = 20.0 WHERE product_id = 'P2'")
-    conn.commit()
-    pipeline.run_with_deps(conn, "c", stages=stages)
-    assert sorted(p for s, p in log if s == "b") == ["P2", "P3", "P4"], "not before, all after"
-
-
 # --------------------------------------------------------------------------
 # freshness and the read-only report
 # --------------------------------------------------------------------------
@@ -344,13 +328,11 @@ PIDS = [f"KI45F{i}_GEOMED" for i in range(4)]
 @pytest.fixture
 def film(tmp_path):
     """Four narrow-angle September frames carried through every stage up to
-    `register_jump`, recorded done and correctly stamped -- a fresh pipeline."""
+    `orb_solve`, recorded done and correctly stamped -- a fresh pipeline."""
     from voyager_flyby.stages.cog import SCHEMA as COG_SCHEMA
     from voyager_flyby.stages.ingest import SCHEMA as METADATA_SCHEMA
     from voyager_flyby.stages.ingest import pickle_path
     from voyager_flyby.stages.normalize import SCHEMA as NORM_SCHEMA
-    from voyager_flyby.stages.register import SCHEMA as REGISTER_SCHEMA
-    from voyager_flyby.stages.register_jump import SCHEMA as JUMP_SCHEMA
     from voyager_flyby.stages.saturn_centered_scaled import SCHEMA as SCALED_SCHEMA
     from voyager_flyby.stages.spice import SCHEMA_GEOMETRY as SPICE_SCHEMA
 
@@ -361,8 +343,6 @@ def film(tmp_path):
         SCALED_SCHEMA,
         COG_SCHEMA,
         NORM_SCHEMA,
-        REGISTER_SCHEMA,
-        JUMP_SCHEMA,
     ):
         conn.executescript(schema)
     images = tmp_path / "images"
@@ -393,17 +373,6 @@ def film(tmp_path):
         conn.execute(
             "INSERT INTO image_cog (product_id, cog_row, cog_col) VALUES (?, 500.0, 500.0)", (pid,)
         )
-        conn.execute(
-            "INSERT INTO register (product_id, drow, dcol, canvas_drow, canvas_dcol, zoom_used, "
-            "chain_id, status, in_base_center_row, in_base_center_col) "
-            "VALUES (?, 2.0, 0.0, ?, 0.0, ?, 1, ?, 500.0, 500.0)",
-            (pid, 2.0 * zoom, zoom, "seeded" if i == 0 else "chained"),
-        )
-        conn.execute(
-            "INSERT INTO register_jump (product_id, e, attribution, in_register_canvas_drow, "
-            "in_register_canvas_dcol, in_base_zoom) VALUES (?, 3.0, 'n/a', ?, 0.0, ?)",
-            (pid, 2.0 * zoom, zoom),
-        )
         for stage in (
             "ingest",
             "qc",
@@ -411,8 +380,6 @@ def film(tmp_path):
             "normalize",
             "cog",
             "saturn_centered_scaled",
-            "register",
-            "register_jump",
         ):
             db.mark_done(conn, stage, pid)
     conn.commit()
@@ -425,20 +392,19 @@ def film(tmp_path):
 
 def test_the_fixture_film_is_fresh(film):
     conn, stages, _ = film
-    for last in ("register_jump", "orb_solve"):
-        order = pipeline.dependency_order(stages, last)
-        pipeline.reconcile_config(conn, order, stages)
-        assert pipeline.freshness(conn, order, stages) == []
+    order = pipeline.dependency_order(stages, "orb_solve")
+    pipeline.reconcile_config(conn, order, stages)
+    assert pipeline.freshness(conn, order, stages) == []
 
 
-def test_ki45_replay_a_schedule_edit_dirties_and_gates_register(film, monkeypatch, capsys):
+def test_ki45_replay_a_schedule_edit_dirties_and_gates_the_orb_stages(film, monkeypatch, capsys):
     """Turn 21 moved CAMERA_SWITCH_START, which is also SCALE_REGIME_B_START
     (the `cut1` scale anchor), and nothing noticed. Now: the base is dirtied
-    naming the key, `register` becomes pending through the cascade, and
-    `register_jump`'s task stops at the gate instead of starting a 46-minute run.
+    naming the key, `orb_features` becomes pending through the cascade, and
+    `orb_solve`'s task stops at the gate instead of starting the ORB re-run.
     """
     conn, stages, _ = film
-    order = pipeline.dependency_order(stages, "register_jump")
+    order = pipeline.dependency_order(stages, "orb_solve")
     pipeline.reconcile_config(conn, order, stages)  # the baseline, as a first run records it
     capsys.readouterr()
 
@@ -448,27 +414,25 @@ def test_ki45_replay_a_schedule_edit_dirties_and_gates_register(film, monkeypatc
     monkeypatch.setattr(config, "SCALE_REGIME_B_START", moved)
 
     with pytest.raises(pipeline.NeedsConfirmation) as e:
-        pipeline.run_with_deps(conn, "register_jump", stages=stages)
+        pipeline.run_with_deps(conn, "orb_solve", stages=stages)
     out = capsys.readouterr().out
     assert "saturn_centered_scaled: dirtied because" in out
     assert f"SCALE_REGIME_B_START changed {old!r} → {moved!r}" in out
-    assert "register" in e.value.stages
-    assert "register: 4 item(s) pending" in str(e.value)
-    assert stages["register"].pending(conn) == set(PIDS)
-    # nothing ran: the register rows are the stale ones, untouched
-    assert conn.execute("SELECT COUNT(*) FROM register").fetchone()[0] == 4
+    assert "orb_features" in e.value.stages
+    assert stages["orb_features"].pending(conn) == set(PIDS)
+    # nothing ran: the orb_features rows are the stale ones, untouched
+    assert conn.execute("SELECT COUNT(*) FROM orb_features").fetchone()[0] == 4
 
     # recorded at dirty time, so asking again re-dirties nothing
     with pytest.raises(pipeline.NeedsConfirmation):
-        pipeline.run_with_deps(conn, "register_jump", stages=stages)
+        pipeline.run_with_deps(conn, "orb_solve", stages=stages)
     assert "dirtied because" not in capsys.readouterr().out
 
 
 def test_ki45_replay_a_base_rewritten_behind_the_pipeline_is_refused(film, tmp_path):
-    """Turn 23 recomputed the base table without rebuilding `register`. Now:
-    `register`'s zoom stamp no longer matches, `freshness` says so, and so does
-    `orb_features`' (the film's geometry since turn 40): the export refuses, and
-    `--allow-stale` renders with `stale.txt` and the banner."""
+    """Turn 23 recomputed the base table without rebuilding what sat on it. Now:
+    `orb_features`' zoom stamp no longer matches and `freshness` says so: the
+    export refuses, and `--allow-stale` renders with `stale.txt` and the banner."""
     conn, stages, images = film
     kwargs = dict(conn=conn, images_dir=images, run_ffmpeg=False, dwell_sequence=[])
     assert input_problems(conn, FrameSequence.load(conn), ["saturn_stabilized"]) == []
@@ -476,9 +440,9 @@ def test_ki45_replay_a_base_rewritten_behind_the_pipeline_is_refused(film, tmp_p
     conn.execute("UPDATE saturn_centered_scaled SET zoom = zoom * 1.12")
     conn.commit()
 
-    stale = [s for s in pipeline.freshness(conn, ["register"], stages) if s.kind == "stamp"]
+    stale = [s for s in pipeline.freshness(conn, ["orb_features"], stages) if s.kind == "stamp"]
     assert len(stale) == 1
-    assert "zoom_used ≠ saturn_centered_scaled.zoom on 4 frame(s)" in stale[0].reason
+    assert "in_base_zoom ≠ saturn_centered_scaled.zoom on 4 frame(s)" in stale[0].reason
     assert set(stale[0].product_ids) == set(PIDS)
 
     with pytest.raises(StaleInputs, match="in_base_zoom ≠ saturn_centered_scaled.zoom"):
@@ -544,9 +508,9 @@ def test_a_saved_pin_makes_the_export_refuse_until_orb_solve_reruns(film, tmp_pa
     )
     problems = input_problems(conn, FrameSequence.load(conn), ["saturn_stabilized"])
     assert any("orb_solve: its inputs have changed since it ran" in p for p in problems)
-    assert not any(p.startswith("orb_links") for p in problems), (
-        "a translation pin re-votes nothing"
-    )
+    assert not any(
+        p.startswith("orb_links") for p in problems
+    ), "a translation pin re-votes nothing"
     run_alignment(conn, images)  # `inv orb-solve`: the ORB stages, only orb_solve pending
     assert input_problems(conn, FrameSequence.load(conn), ["saturn_stabilized"]) == []
     # the pin pulls its linked neighbours with it
@@ -556,27 +520,14 @@ def test_a_saved_pin_makes_the_export_refuse_until_orb_solve_reruns(film, tmp_pa
     assert row["pinned"] == 1
 
 
-def test_register_stage_stamps_are_the_upstream_columns(film):
+def test_orb_features_stamps_are_the_upstream_columns(film):
     _, stages, _ = film
-    assert stages["register"].stamps == {
-        "zoom_used": ("saturn_centered_scaled", "zoom"),
+    assert stages["orb_features"].stamps == {
+        "in_base_zoom": ("saturn_centered_scaled", "zoom"),
         "in_base_center_row": ("saturn_centered_scaled", "center_row"),
         "in_base_center_col": ("saturn_centered_scaled", "center_col"),
     }
-    assert stages["register"].expensive and stages["register"].chained
-
-
-def test_backfill_register_state(film):
-    from voyager_flyby.stages.register import backfill_state
-
-    conn, _, _ = film
-    conn.execute("DELETE FROM pipeline_state WHERE stage = 'register'")
-    conn.execute("UPDATE register SET status = NULL WHERE product_id = ?", (PIDS[3],))
-    db.mark_done(conn, "limb_fit", PIDS[0])
-    conn.commit()
-    assert backfill_state(conn) == {"register_rows_inserted": 3, "limb_fit_rows_deleted": 1}
-    assert db.done_ids(conn, "register") == set(PIDS[:3])
-    assert backfill_state(conn) == {"register_rows_inserted": 0, "limb_fit_rows_deleted": 0}
+    assert stages["orb_features"].expensive
 
 
 def test_the_status_task_is_read_only(film, capsys):
@@ -598,6 +549,6 @@ def test_the_status_task_is_read_only(film, capsys):
     finally:
         sys.path.remove(str(config.REPO_ROOT))
     out = capsys.readouterr().out
-    assert "zoom_used ≠ saturn_centered_scaled.zoom on 4 frame(s)" in out
+    assert "in_base_zoom ≠ saturn_centered_scaled.zoom on 4 frame(s)" in out
     assert "no config baseline yet" in out
     assert _md5(path) == before

@@ -17,9 +17,7 @@ layer computed against one upstream from being combined with another:
 * **consumed-input stamps** -- a stage that consumes another layer's geometry
   stores, per row, the upstream values it used (`Stage.stamps`). A stamp that
   differs from the current upstream value by more than `STAMP_TOL`, or is NULL,
-  marks that row stale. A `chained` stage (`register`, whose chain carries
-  state forward) is dirtied from the earliest stale frame in film order to the
-  end.
+  marks that row stale.
 * **the expensive gate** -- a stage flagged `expensive` with pending work,
   whether dirtied or never run, is not started without `yes=True`
   (`--yes`): `NeedsConfirmation` says why and the task layer exits non-zero.
@@ -72,8 +70,6 @@ class Stage:
       value cannot affect the output. Every key must be in the derived set.
     * `stamps` -- `{own column: (upstream table, column)}`: per-row consumed
       inputs, compared with the current upstream value.
-    * `chained` -- stamp-dirtying runs from the earliest stale frame (film
-      order) to the end, because each row depends on the one before it.
     * `pending(conn)` -- product_ids still to do. Default: is_used minus done.
       `{""}` means "the stage as a whole" (never run, or its input does not
       exist yet).
@@ -88,7 +84,6 @@ class Stage:
     cost: str = ""
     config_exclude: dict[str, str] = {}
     stamps: dict[str, tuple[str, str]] = {}
-    chained: bool = False
 
     def run(self, conn: sqlite3.Connection) -> None:
         raise NotImplementedError
@@ -187,8 +182,7 @@ def registry() -> dict[str, Stage]:
     from voyager_flyby.stages.orb_matches import OrbMatchesStage
     from voyager_flyby.stages.orb_solve import OrbSolveStage
     from voyager_flyby.stages.qc import QcStage
-    from voyager_flyby.stages.register import RegisterStage
-    from voyager_flyby.stages.register_jump import RegisterJumpStage
+    from voyager_flyby.stages.repair_mask import RepairMaskStage
     from voyager_flyby.stages.rotation_fix import RotationFixStage
     from voyager_flyby.stages.saturn_centered_scaled import SaturnCenteredScaledStage
     from voyager_flyby.stages.spice import SpiceStage
@@ -202,14 +196,13 @@ def registry() -> dict[str, Stage]:
         CogStage(),
         SpiceStage(),
         SaturnCenteredScaledStage(),
-        RegisterStage(),
-        RegisterJumpStage(),
         OrbFeaturesStage(),
         OrbBlemishesStage(),
         OrbMatchesStage(),
         RotationFixStage(),
         OrbLinksStage(),
         OrbSolveStage(),
+        RepairMaskStage(),
     ]
     return {s.name: s for s in stages}
 
@@ -465,30 +458,18 @@ def dirty_stale_stamps(
     conn: sqlite3.Connection, name: str, stages: dict[str, Stage]
 ) -> list[str] | None:
     """Mark `name`'s stale-stamped rows dirty (cascading by product). Returns
-    the reasons, or None if nothing is stale.
-
-    A `chained` stage is dirtied from the earliest stale frame in film order to
-    the end of the film, because each row carries the previous one's state.
-    """
+    the reasons, or None if nothing is stale."""
     stage = stages[name]
     ids, reasons = stamp_report(conn, stage)
     if not ids:
         return None
     targets = set(ids)
-    where = ""
-    if stage.chained:
-        film = film_ids(conn)
-        if film is not None:
-            first = next((i for i, pid in enumerate(film) if pid in ids), None)
-            if first is not None:
-                targets = set(film[first:]) | ids
-                where = f"; dirtied from film frame {first} ({film[first]}) to the end"
     dependents = sorted(dependents_of(stages, name))
     deleted = {t: db.clear_states(conn, t, sorted(targets)) for t in [name, *dependents]}
     conn.commit()
     cascade = f" (cascade: {', '.join(dependents)})" if dependents else ""
     print(
-        f"[pipeline] {name}: {len(ids)} row(s) have stale stamps: {'; '.join(reasons)}{where}: "
+        f"[pipeline] {name}: {len(ids)} row(s) have stale stamps: {'; '.join(reasons)}: "
         f"{len(targets)} frame(s), {deleted[name]} completion row(s) cleared{cascade}"
     )
     return reasons

@@ -1,7 +1,7 @@
 """Flask app for the browser-based jump-correction annotation tool (turn 31).
 
 The only module in this project that imports Flask. Everything it does is a
-thin JSON+PNG wrapper around `annotate.py`/`jump_triage.py`/`export.py`, kept
+thin JSON+PNG wrapper around `annotate.py`/`export.py`, kept
 deliberately thin so the actual logic stays importable and unit-testable
 without a web layer (`annotate.py`'s own docstring).
 
@@ -16,7 +16,7 @@ working group is the ORB solve's pinning review (`annotate.review_group`).
 `rotation_delta_deg`/`scale_factor` query params `/ellipse` takes, run
 through the identical `annotate.effective_geometry` (a wrapper over
 `placement.compose`, the formula the film itself uses) and the same
-`jump_triage.canvas_u8` renderer everything else uses (`KI-33` -- one
+`canvas_u8` renderer everything else uses (`KI-33` -- one
 rendering path, not a client-side approximation of it). The frontend
 re-requests both on every settled edit so the green disk and the blue
 predicted-limb ellipse move together, in lock step, as the human adjusts
@@ -44,7 +44,7 @@ import numpy as np
 from flask import Flask, Response, jsonify, request, send_file, send_from_directory
 from PIL import Image
 
-from voyager_flyby import annotate, config, export, jump_triage, placement
+from voyager_flyby import annotate, config, export, placement
 from voyager_flyby.stages.ingest import pickle_path
 
 STATIC_DIR = Path(__file__).parent / "annotate_static"
@@ -54,6 +54,25 @@ STATIC_DIR = Path(__file__).parent / "annotate_static"
 def _load_image_cached(images_dir: Path, product_id: str) -> np.ndarray:
     with open(pickle_path(images_dir, product_id), "rb") as f:
         return pickle.load(f)
+
+
+def canvas_u8(image: np.ndarray, row) -> np.ndarray:
+    """One frame, placed and rescaled exactly as `export` renders it.
+
+    Public (not `_`-prefixed) so tests can check the composite's channels
+    against this directly, without going through pickled files on disk.
+    """
+    p01, p99 = row["p01"], row["p99"]
+    canvas = export.place_on_canvas(
+        image,
+        row["zoom"] or 1.0,
+        row["rotation_deg"] or 0.0,
+        row["center_row"],
+        row["center_col"],
+        canvas=config.EXPORT_CANVAS_SIZE,
+        fill=p01,
+    )
+    return export.rescale(canvas, p01, p99)
 
 
 def _candidate_from_args(args) -> dict:
@@ -67,14 +86,14 @@ def _candidate_from_args(args) -> dict:
 
 def _green_panel(effective_row: dict, images_dir: Path) -> np.ndarray:
     image = _load_image_cached(images_dir, effective_row["product_id"])
-    g = jump_triage.canvas_u8(image, effective_row)
+    g = canvas_u8(image, effective_row)
     return np.stack([np.zeros_like(g), g, np.zeros_like(g)], axis=-1)
 
 
 def _red_panel(prior_row: sqlite3.Row, effective: dict, images_dir: Path) -> np.ndarray:
     image = _load_image_cached(images_dir, prior_row["product_id"])
     merged = {**dict(prior_row), **effective}
-    r = jump_triage.canvas_u8(image, merged)
+    r = canvas_u8(image, merged)
     return np.stack([r, np.zeros_like(r), np.zeros_like(r)], axis=-1)
 
 
@@ -83,13 +102,6 @@ def _png_response(rgb: np.ndarray) -> Response:
     Image.fromarray(rgb, mode="RGB").save(buf, format="PNG")
     buf.seek(0)
     return send_file(buf, mimetype="image/png")
-
-
-def _jump_row(conn: sqlite3.Connection, product_id: str) -> sqlite3.Row | None:
-    return conn.execute(
-        "SELECT e, delta_e, attribution FROM register_jump WHERE product_id = ?",
-        (product_id,),
-    ).fetchone()
 
 
 def _edit_state(override: sqlite3.Row | None, ctx: dict) -> dict:
@@ -212,7 +224,7 @@ def create_app(
     def current_png(product_id):
         """The current frame, green channel only, at a *candidate* edit
         state (same query params as `/ellipse`, defaulting to no
-        correction) -- re-rendered through `jump_triage.canvas_u8` on every
+        correction) -- re-rendered through `canvas_u8` on every
         settled edit so the frontend never has to approximate the effect
         of a correction on the image itself (`KI-33`)."""
         conn = conn_factory()
@@ -298,7 +310,6 @@ def create_app(
         conn = conn_factory()
         try:
             body = request.get_json(force=True)
-            jr = _jump_row(conn, product_id)
             try:
                 annotate.save_from_delta(
                     conn,
@@ -308,9 +319,9 @@ def create_app(
                     rotation_delta_deg=float(body.get("rotation_delta_deg", 0.0)),
                     scale_factor=float(body.get("scale_factor", 1.0)),
                     auto_refined=bool(body.get("auto_refined", False)),
-                    e_at_flag=jr["e"] if jr else None,
-                    delta_e_at_flag=jr["delta_e"] if jr else None,
-                    attribution_at_flag=jr["attribution"] if jr else None,
+                    e_at_flag=None,  # register_jump's numbers; retired in turn 42
+                    delta_e_at_flag=None,
+                    attribution_at_flag=None,
                 )
             except ValueError as e:
                 return jsonify({"error": str(e)}), 404
