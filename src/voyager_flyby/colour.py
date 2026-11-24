@@ -313,6 +313,13 @@ def to_rgb(r, g, b, valid, sky, saturation: float) -> np.ndarray:
     return (v * 255).astype(np.uint8)
 
 
+def telemetry_suffix(distance_km: float, speed_km_s: float) -> str:
+    """The caption's speed/distance readout (turn 43): speed to at most 4
+    significant figures, distance in thousands of km (spice_geometry's own
+    units are km)."""
+    return f"{speed_km_s:.4g} km/s   {distance_km / 1000:.0f} x1000 km"
+
+
 def caption(bgr: np.ndarray, text: str) -> None:
     """The burned-in caption every colour-film frame carries, bottom left."""
     s = scale()
@@ -329,11 +336,12 @@ def caption(bgr: np.ndarray, text: str) -> None:
     )
 
 
-def compose_group(g: dict, seq, place: Callable, masks: dict, note: str = ""):
+def compose_group(g: dict, seq, place: Callable, masks: dict, telemetry: dict, note: str = ""):
     """One colour frame: (BGR uint8 image, record) or (None, why it was skipped).
 
     `place(pid)` -> (placed image, valid); `masks` maps "WAC"/"NAC" to that
-    camera's repair mask; `note` is appended to the caption."""
+    camera's repair mask; `telemetry` maps product_id -> (distance_km,
+    speed_km_s), from `spice_geometry`; `note` is appended to the caption."""
     ch, rejected = choose(g, place)
     if ch is None:
         return None, "no reference channel"
@@ -374,7 +382,11 @@ def compose_group(g: dict, seq, place: Callable, masks: dict, note: str = ""):
     times = [s.t for s in used.values()]
     anchor = used[ref_name]
     span = (max(times) - min(times)).total_seconds() / 60
-    text = f"{anchor.t:%Y-%m-%d %H:%M} UT   R={rsrc} G={gsrc} B={bsrc}   span {span:.0f} min"
+    dist, speed = telemetry[anchor.product_id]
+    text = (
+        f"{anchor.t:%Y-%m-%d %H:%M}   R={rsrc} G={gsrc} B={bsrc}   span {span:.0f} min   "
+        f"{telemetry_suffix(dist, speed)}"
+    )
     bgr = cv2.cvtColor(to_rgb(R, G, B, valid, sky, config.COLOUR_SATURATION), cv2.COLOR_RGB2BGR)
     caption(bgr, text + note)
     record = dict(

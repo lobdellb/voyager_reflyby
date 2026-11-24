@@ -12,7 +12,7 @@ import pandas as pd
 import pytest
 
 from voyager_flyby import colour, config
-from voyager_flyby.export_colour import dwell_index
+from voyager_flyby.export_colour import decimate_range, dwell_index
 
 WA, NA = config.INSTRUMENT_WA, config.INSTRUMENT_NA
 T0 = datetime(1980, 10, 1, tzinfo=UTC)
@@ -212,3 +212,36 @@ def test_the_dwell_stills_go_where_the_film_skips_the_dwell_window():
 def test_pixel_sizes_follow_the_canvas(monkeypatch):
     monkeypatch.setattr(config, "COLOUR_CANVAS_PX", 2000)
     assert colour.px(7) == 14 and colour.scale() == 2.0
+
+
+# --------------------------------------------------------------------------
+# turn 43: caption telemetry, departure decimation
+# --------------------------------------------------------------------------
+
+
+def test_telemetry_suffix_rounds_speed_to_four_sig_figs_and_distance_to_1000km():
+    assert colour.telemetry_suffix(60_234_000, 16.321) == "16.32 km/s   60234 x1000 km"
+    assert colour.telemetry_suffix(190_000, 24.98) == "24.98 km/s   190 x1000 km"
+
+
+def _named(n, kind="colour"):
+    return (f"{n:%Y%m%d_%H%M%S}_Cfake", kind, None)
+
+
+def test_decimate_range_drops_every_other_frame_inside_the_window_only():
+    start = datetime(1980, 11, 26, tzinfo=UTC)
+    end = datetime(1980, 12, 15, tzinfo=UTC)
+    before = [_named(start - timedelta(hours=i)) for i in (2, 1)]
+    inside = [_named(start + timedelta(hours=i)) for i in range(6)]
+    after = [_named(end + timedelta(hours=i)) for i in (1, 2)]
+    items = before + inside + after
+    kept = decimate_range(items, start, end)
+    assert kept == before + inside[0::2] + after, "only the in-window frames are thinned"
+    assert len(kept) == len(before) + 3 + len(after)
+
+
+def test_decimate_range_window_is_half_open():
+    start = datetime(1980, 11, 26, tzinfo=UTC)
+    end = datetime(1980, 12, 15, tzinfo=UTC)
+    items = [_named(start), _named(end)]
+    assert decimate_range(items, start, end) == items, "end is excluded, so neither is dropped"

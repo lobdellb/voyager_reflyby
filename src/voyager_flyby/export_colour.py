@@ -53,9 +53,18 @@ from voyager_flyby.stages.repair_mask import load_masks
 
 
 def _metadata(conn: sqlite3.Connection) -> pd.DataFrame:
-    cols = "product_id, filter_name, instrument_name, image_time, edit_mode_id, exposure_duration"
+    cols = (
+        "m.product_id, m.filter_name, m.instrument_name, m.image_time, "
+        "m.edit_mode_id, m.exposure_duration, s.distance_km, s.speed_km_s"
+    )
     m = pd.DataFrame(
-        [dict(r) for r in conn.execute(f"SELECT {cols}, pvl_json FROM image_metadata")]
+        [
+            dict(r)
+            for r in conn.execute(
+                f"SELECT {cols}, m.pvl_json FROM image_metadata m "
+                "LEFT JOIN spice_geometry s ON s.product_id = m.product_id"
+            )
+        ]
     )
     m["scale"] = [json.loads(j)["IMAGE"]["REFLECTANCE_SCALING_FACTOR"] for j in m.pvl_json]
     m["t"] = pd.to_datetime(m.image_time, utc=True, format="ISO8601")
@@ -70,6 +79,25 @@ def dwell_index(times: list[datetime]) -> int | None:
     if not (any(t <= start for t in times) and any(t >= end for t in times)):
         return None
     return sum(t < end for t in times)
+
+
+def decimate_range(items: list[tuple], start: datetime, end: datetime) -> list[tuple]:
+    """Drop every other item (by position within the window) whose name's
+    leading `%Y%m%d_%H%M%S` timestamp falls in `[start, end)` -- turn 43's fix
+    for the slow, boring late-departure stretch. `items` are the (name, kind,
+    path) tuples of the sequence pass, name-sorted; items outside the window
+    pass through untouched, so the dwell splice point and frame numbering
+    that follow see one shorter, still name-sorted list."""
+    kept = []
+    seen_in_range = 0
+    for item in items:
+        t = datetime.strptime(item[0][:15], "%Y%m%d_%H%M%S").replace(tzinfo=UTC)
+        if start <= t < end:
+            seen_in_range += 1
+            if seen_in_range % 2 == 0:
+                continue
+        kept.append(item)
+    return kept
 
 
 def _append(path: Path, row: dict, columns: list[str]) -> None:
@@ -119,6 +147,9 @@ def run_colour_export(
     meta = _metadata(conn)
     edit_mode = dict(zip(meta.product_id, meta.edit_mode_id, strict=True))
     scale = dict(zip(meta.product_id, meta.scale, strict=True))
+    telemetry = dict(
+        zip(meta.product_id, zip(meta.distance_km, meta.speed_km_s, strict=True), strict=True)
+    )
     film = set(seq)
     masks = load_masks(mask_dir)
 
@@ -140,7 +171,7 @@ def run_colour_export(
         if key in seen:
             continue
         try:
-            bgr, record = colour.compose_group(g, seq, place, masks, note=suffix)
+            bgr, record = colour.compose_group(g, seq, place, masks, telemetry, note=suffix)
         except Exception as e:  # one odd group must not end a 35-minute run
             bgr, record = None, f"{type(e).__name__}: {e}"
         if bgr is None:
@@ -219,7 +250,12 @@ def run_colour_export(
         if not clipped:  # nothing clipped: draw it the way a colour frame is drawn, to its own top
             g, _, c = colour.clear_tone(lin, valid, subj, float(np.percentile(lin[valid], 99.7)))
         bgr = cv2.cvtColor(g, cv2.COLOR_GRAY2BGR)
-        colour.caption(bgr, f"{r.t:%Y-%m-%d %H:%M} UT   CLEAR (colour gap){suffix}")
+        dist, speed = telemetry[r.product_id]
+        colour.caption(
+            bgr,
+            f"{r.t:%Y-%m-%d %H:%M}   CLEAR (colour gap)   "
+            f"{colour.telemetry_suffix(dist, speed)}{suffix}",
+        )
         cv2.imwrite(str(png), bgr)
         row = dict(
             product_id=r.product_id,
@@ -250,7 +286,12 @@ def run_colour_export(
         bgr = cv2.cvtColor(
             cv2.resize(still, size, interpolation=cv2.INTER_AREA), cv2.COLOR_GRAY2BGR
         )
-        colour.caption(bgr, f"{times[e.product_id]:%Y-%m-%d %H:%M} UT   dwell still{suffix}")
+        dist, speed = telemetry[e.product_id]
+        colour.caption(
+            bgr,
+            f"{times[e.product_id]:%Y-%m-%d %H:%M}   dwell still   "
+            f"{colour.telemetry_suffix(dist, speed)}{suffix}",
+        )
         cv2.imwrite(str(png), bgr)
 
     # 4. the sequence: this run's colour frames and planned CLEAR frames that rendered
@@ -265,6 +306,7 @@ def run_colour_export(
         for kind, name in names
         if (frames_dir / f"{kind}_{name}.png").exists()
     )
+    items = decimate_range(items, config.COLOUR_DECIMATE_START, config.COLOUR_DECIMATE_END)
     ts = [datetime.strptime(name[:15], "%Y%m%d_%H%M%S").replace(tzinfo=UTC) for name, _, _ in items]
     at = dwell_index(ts)
     if entries and at is None:

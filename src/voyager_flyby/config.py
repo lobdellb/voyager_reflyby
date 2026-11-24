@@ -586,8 +586,8 @@ COLOUR_CANVAS_PX = 1000
 COLOUR_WHITE_PERCENTILE = 99.7
 COLOUR_GAMMA = 0.6
 # Each pixel's colour pushed this many times further from its own grey level
-# (1.0 = natural, 2.5 = the "enhanced" frames Bryce chose).
-COLOUR_SATURATION = 2.5
+# (1.0 = natural, chosen in turn 43; 2.5 was the "enhanced" turn-42 default).
+COLOUR_SATURATION = 1.0
 
 # Grouping: every GREEN frame anchors a group (ORANGE where no GREEN is within
 # COLOUR_MAX_DT_S), and takes the nearest ORANGE/GREEN/BLUE/VIOLET of the same
@@ -621,11 +621,21 @@ COLOUR_TRANSMITTED_COLS = {"3:5": (220, 776), "1:2": (266, 728)}
 # frames are thinned to that usual spacing. Long exposures (meant for the night
 # side) blow the rings out. The vidicon clips the lit crescent in most CLEAR
 # frames; the range from KNEE x clip up to clip is lifted smoothly so the plateau
-# lands at TOP (0.9 = 230/255) rather than full white.
+# lands at TOP (0.8 = 204/255, turn 43: a light grey, not white) rather than
+# full white.
 CLEAR_FILL_GAP_FACTOR = 2.5
 CLEAR_FILL_MIN_GAP_MIN = 60
 CLEAR_FILL_NEIGHBOURS = 21
 CLEAR_FILL_MAX_EXPOSURE_S = 10.0
 CLEAR_FILL_MAX_SKY_SPREAD = 0.1  # good frames < 0.02, dropout bands 0.2-4
-CLEAR_FILL_TOP = 0.9
-CLEAR_FILL_KNEE = 0.5  # 0.75 speckles the plateau, 0.35 lifts the rings
+CLEAR_FILL_TOP = 0.8  # was 0.9 through turn 42; turn 43 wanted it ~10% lower
+CLEAR_FILL_KNEE = 0.35  # was 0.5 through turn 42; lower lifts the rings more
+
+# Turn 43: the late-departure leg recedes slowly and was judged boring at full
+# cadence (video ~2:40-3:40 in the turn-42 render). Every other colour/CLEAR
+# frame whose own time falls in [START, END) is dropped from the sequence pass
+# -- real frames removed, not sped-up playback. Bounds are this stretch's own
+# first and last frame times in that render, so the window means the same
+# thing regardless of any other turn-43 change to pacing or frame count.
+COLOUR_DECIMATE_START = datetime(1980, 11, 26, 16, 35, 47, tzinfo=UTC)
+COLOUR_DECIMATE_END = datetime(1980, 12, 15, 13, 26, 59, tzinfo=UTC)

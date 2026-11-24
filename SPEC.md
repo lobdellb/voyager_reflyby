@@ -1754,10 +1754,11 @@ repaired (there is only one channel).
 below zero); white is shared by the three channels, at the
 `COLOUR_WHITE_PERCENTILE` (99.7th) of the brightest channel, with 1% taken off
 the bottom; one gamma, `COLOUR_GAMMA` (0.6), for all three keeps the hue. Then
-each pixel's colour is pushed `COLOUR_SATURATION` (2.5) times further from its
-own grey level. The white point is set per group. A group is skipped when its
-frames share less than `COLOUR_MIN_OVERLAP` of the canvas once eroded for the
-shifts.
+each pixel's colour is pushed `COLOUR_SATURATION` times further from its own
+grey level — `1.0` (natural, chosen in turn 43) by default; turn 42's film used
+`2.5` ("enhanced"). The white point is set per group. A group is skipped when
+its frames share less than `COLOUR_MIN_OVERLAP` of the canvas once eroded for
+the shifts.
 
 **CLEAR fill** (`colour.plan_clear_fill`). A gap is two consecutive colour
 frames further apart than `CLEAR_FILL_GAP_FACTOR` (2.5) × the usual spacing
@@ -1773,13 +1774,28 @@ night side come out as bright as next to them. A frame whose sky spread exceeds
 most CLEAR frames, leaving a plateau (at least 3% of Saturn within 3% of its
 99.7th percentile, the clip level c); there the range from `CLEAR_FILL_KNEE` ×
 c to c is lifted smoothly (smoothstep) so the plateau lands at `CLEAR_FILL_TOP`
-(0.9) rather than full white. An unclipped CLEAR frame is drawn to its own top.
+(`0.8` since turn 43, a light grey rather than near-white; `0.9` through turn
+42) rather than full white. Lowering `CLEAR_FILL_KNEE` (`0.35` since turn 43,
+was `0.5`) widens that lifted range downward, which is also what raises the
+rings' brightness and contrast. An unclipped CLEAR frame is drawn to its own
+top.
 
 **Dwell stills.** The enabled entries of `data/inputs/dwell_sequence.json`,
 drawn as the greyscale export draws them (`export.render_dwell_canvas`, each
 with its own stretch), resized to `COLOUR_CANVAS_PX`, are spliced in before the
 first frame at or after `DWELL_WINDOW_END` (only when the sequence has frames on
-both sides of the window), each held for its `hold_seconds`.
+both sides of the window), each held for its `hold_seconds`. Each still is drawn from one source frame, as the greyscale
+export draws it — dwell stills are not composited in colour.
+
+**Departure decimation (turn 43).** `export_colour.decimate_range`, applied in
+the sequence pass, drops every other colour/CLEAR frame (by position, not by
+a fixed stride through all frames) whose own time falls in
+`[COLOUR_DECIMATE_START, COLOUR_DECIMATE_END)` — 1980-11-26 16:35:47 to
+1980-12-15 13:26:59, the late-departure leg judged too slow and uneventful at
+full cadence. Frames outside the window are untouched. This drops real frames
+from the final sequence; passes 1–3 still compose and write every frame (so
+render time is unaffected), and the drop happens only when the sequence is
+assembled.
 
 **Output.** `frames/colour_<tag>.png`, `frames/clear_<tag>.png` and
 `frames/dwell_<product_id>.png`, where `<tag>` is `YYYYmmdd_HHMMSS_<product_id>`
@@ -1791,9 +1807,18 @@ was skipped) and `clear_frames.csv`; `images/image_NNNNN.png` and `frames.csv`
 `video.mp4`. Two groups can produce the same frame: when a group's reference
 channel fails the sky test and its replacement is another group's anchor, both
 write that anchor's file, the later write stands, and the frame counts once
-(both groups keep a row in `groups.csv`). Every frame carries a caption: the UT time and the channels, `CLEAR
-(colour gap)`, or `dwell still`. The full film is 1,736 colour frames, 338 CLEAR
-frames and 150 dwell frames; the colour pass takes about 35 minutes.
+(both groups keep a row in `groups.csv`). Every frame carries a caption
+(`colour.caption`, bottom left): the date and time (no timezone label — it is
+always UTC), `CLEAR (colour gap)` or `dwell still` where applicable, a colour
+frame's channel sources and its group's `span` (the spread between its
+channels' own capture times, in minutes), and — every frame, since turn 43 —
+the spacecraft's speed relative to Saturn (`spice_geometry.speed_km_s`, at
+most 4 significant figures) and its distance from Saturn in thousands of km
+(`distance_km / 1000`, via `colour.telemetry_suffix`). Before turn 43 the full
+film was 1,736 colour frames, 338 CLEAR frames and 150 dwell frames; the
+departure decimation now removes about 300 more (half of the ~600-frame
+window). The colour pass itself (every frame composed and written) still
+takes about 35 minutes regardless.
 
 Pixel-sized constants in `colour.py` (kernel sizes, the shift limit, the caption)
 are written for a 1000 px canvas and scaled by `COLOUR_CANVAS_PX / 1000`.

@@ -94,6 +94,7 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-73 | The colour path trusts `EDIT_MODE_ID`, so `KI-28`'s mislabelled frames keep their fill columns | Limitation | Open (turn 42) — unchecked in the colour film |
 | KI-74 | Moving the camera switch dates would likely flag most pins as stale | Compromise | Open (turn 42) — unverified; not fixed |
 | KI-75 | The commit hook's ruff (0.8.4) and the project's ruff (0.15) format some `assert` messages differently | Compromise | Open (turn 42) — found, not fixed |
+| KI-76 | The late-departure leg is shortened by dropping every other real frame, not by a general pacing mechanism | Compromise | Open (deliberate, turn 43) |
 
 ---
 
@@ -3277,6 +3278,9 @@ filling that gap, the jump shows. Which side is off has not been checked.
 **Closes when** the frames either side of the switch line up in the rendered film, e.g. by a pin
 on the first narrow-angle frame lined up against the last wide-angle one.
 
+**Turn 43:** Bryce said this one doesn't concern him. Left open, not scheduled; still closeable by
+the one pin described above whenever it does.
+
 ---
 
 ## KI-71 — In the colour film, moons show every filter's colour
@@ -3294,6 +3298,10 @@ from the other channels for that frame (`colour.refill`); this is rare and a few
 pixels.
 
 **Closes when** moons are drawn from one channel, or masked individually.
+
+**Turn 43:** both sketched fixes were judged not worth the effort for the result (losing a moon's
+colour entirely, or a per-moon detect-and-recombine step with its own failure modes) and declined.
+Not scheduled.
 
 
 ---
@@ -3364,3 +3372,29 @@ ruff) reports "would reformat" for files the hook has just formatted. After turn
 the code; noisy in `inv lint`.
 
 **Closes when** the hook's `rev` and the venv's ruff are the same version.
+
+---
+
+## KI-76 — The late-departure leg is shortened by dropping every other real frame, not by a general pacing mechanism
+
+**Category:** Compromise **Status:** Open (deliberate, turn 43)
+**Found:** turn 43 **Where:** `export_colour.decimate_range`, `config.COLOUR_DECIMATE_START/END`
+
+The late-departure leg (video ~2:40–3:40 in the turn-42 render, 1980-11-26
+16:35 → 1980-12-15 13:27) recedes slowly at full cadence and was judged
+boring. Turn 43's fix is the simplest possible one: within that fixed time
+window, keep every other colour/CLEAR frame and drop the rest — about 300 of
+the ~600 frames there. This is a real, lossy cut, not pacing: it does not
+look at how similar neighbouring frames are, does not preserve even visual
+spacing where the native cadence was already uneven, and the window's
+boundaries are hand-picked from one render rather than derived from anything
+(e.g. recession rate, or a boredom measure).
+
+`SPEC.md`'s future-work item 7 ("warp the time scale to the experience of the
+flyby") is the general version of this — an ordered list of segments, each
+with its own pacing — and was deferred in favour of this one-off. Building
+item 7 properly would subsume this constant pair and let the stretch (and
+others like it) be re-paced without picking new frames to literally discard.
+
+**Closes when** item 7's general timeline exists and this stretch is
+expressed through it instead of a dedicated drop rule.
