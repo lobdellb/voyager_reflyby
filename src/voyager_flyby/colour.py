@@ -81,16 +81,31 @@ def placed(seq, edit_mode: dict, pid: str, images_dir: Path) -> tuple[np.ndarray
     overshoot."""
     p = _place_saturn_stabilized(seq.row(pid, upto="override"))
     img = pickle.loads(Path(pickle_path(images_dir, pid)).read_bytes()).astype(np.float32)
+    return place_source(
+        img, edit_mode.get(pid), zoom_for(p), p.rotation_deg, p.center_row, p.center_col
+    )
+
+
+def place_source(
+    img: np.ndarray,
+    edit_mode: str | None,
+    zoom: float,
+    rotation_deg: float,
+    center_row: float,
+    center_col: float,
+) -> tuple[np.ndarray, np.ndarray]:
+    """`placed`'s pixel work for a source frame and an explicit placement."""
+    img = img.astype(np.float32)
     ok = ~edge_zeros(img)
-    if edit_mode.get(pid) in config.COLOUR_TRANSMITTED_COLS:
-        lo, hi = config.COLOUR_TRANSMITTED_COLS[edit_mode[pid]]
+    if edit_mode in config.COLOUR_TRANSMITTED_COLS:
+        lo, hi = config.COLOUR_TRANSMITTED_COLS[edit_mode]
         ok[:, :lo] = ok[:, hi:] = False
     img = np.where(ok, img, np.median(img[ok]))
-    z, canvas = zoom_for(p), config.COLOUR_CANVAS_PX
+    canvas = config.COLOUR_CANVAS_PX
 
     def put(a, fill):
         return place_on_canvas(
-            a, z, p.rotation_deg, p.center_row, p.center_col, canvas=canvas, fill=fill
+            a, zoom, rotation_deg, center_row, center_col, canvas=canvas, fill=fill
         )
 
     m = put(ok.astype(np.float32), 0.0) > 0.99
@@ -102,17 +117,23 @@ def placed_repair_mask(seq, pid: str, mask: np.ndarray) -> tuple[np.ndarray, flo
     """(where the archive repaired this frame, 0..1 on the colour canvas; the
     reseau patch radius in canvas px), placed exactly like the image."""
     p = _place_saturn_stabilized(seq.row(pid, upto="override"))
-    z = zoom_for(p)
+    return place_mask(mask, zoom_for(p), p.rotation_deg, p.center_row, p.center_col)
+
+
+def place_mask(
+    mask: np.ndarray, zoom: float, rotation_deg: float, center_row: float, center_col: float
+) -> tuple[np.ndarray, float]:
+    """`placed_repair_mask`'s pixel work for an explicit placement."""
     m = place_on_canvas(
         mask.astype(np.float32),
-        z,
-        p.rotation_deg,
-        p.center_row,
-        p.center_col,
+        zoom,
+        rotation_deg,
+        center_row,
+        center_col,
         canvas=config.COLOUR_CANVAS_PX,
         fill=0.0,
     )
-    return np.clip(m, 0, 1), config.REPAIR_RESEAU_RADIUS_PX * z
+    return np.clip(m, 0, 1), config.REPAIR_RESEAU_RADIUS_PX * zoom
 
 
 # --------------------------------------------------------------------------
@@ -313,27 +334,37 @@ def to_rgb(r, g, b, valid, sky, saturation: float) -> np.ndarray:
     return (v * 255).astype(np.uint8)
 
 
-def telemetry_suffix(distance_km: float, speed_km_s: float) -> str:
-    """The caption's speed/distance readout (turn 43): speed to at most 4
-    significant figures, distance in thousands of km (spice_geometry's own
-    units are km)."""
-    return f"{speed_km_s:.4g} km/s   {distance_km / 1000:.0f} x1000 km"
+CAPTION_MIDDLE_CHARS = 11  # "span NN min", "dwell still", or blank
+
+
+def caption_text(t, distance_km: float, speed_km_s: float, middle: str = "") -> str:
+    """The caption, every field a fixed number of characters: UTC date and
+    12-hour time, `middle` padded, speed to 5 significant figures (15-26 km/s in
+    this film), distance in thousands of km."""
+    return (
+        f"{t:%m/%d/%Y %I:%M %p}   {middle:<{CAPTION_MIDDLE_CHARS}}   "
+        f"{speed_km_s:6.3f} km/s   {distance_km / 1000:>7,.0f} thousand km"
+    )
 
 
 def caption(bgr: np.ndarray, text: str) -> None:
-    """The burned-in caption every colour-film frame carries, bottom left."""
-    s = scale()
-    h = bgr.shape[0]
-    cv2.putText(
-        bgr,
-        text,
-        (px(10), h - px(14)),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        0.6 * s,
-        (200, 200, 200),
-        px(1),
-        cv2.LINE_AA,
-    )
+    """Burn `text` in bottom left, one character per fixed-width cell. Hershey
+    glyphs are proportional (a space is half a digit), so drawn as one string a
+    field that changes would shift everything after it. The Hershey comma is a
+    dot at this size and reads as a decimal point, so it is drawn as a stroke
+    from the baseline down and to the left."""
+    font, size, thick = cv2.FONT_HERSHEY_SIMPLEX, 0.6 * scale(), px(1)
+    pitch, x0, y = px(12), px(10), bgr.shape[0] - px(14)
+    colour = tuple(reversed(config.COLOUR_CAPTION_RGB))
+    for i, ch in enumerate(text):
+        if ch == ",":
+            cx = x0 + i * pitch + pitch // 2
+            top, tail = (cx, y - px(1)), (cx - px(3), y + px(5))
+            cv2.line(bgr, top, tail, colour, max(thick, px(2)), cv2.LINE_AA)
+        elif ch != " ":
+            w = cv2.getTextSize(ch, font, size, thick)[0][0]
+            x = x0 + i * pitch + (pitch - w) // 2
+            cv2.putText(bgr, ch, (x, y), font, size, colour, thick, cv2.LINE_AA)
 
 
 def compose_group(g: dict, seq, place: Callable, masks: dict, telemetry: dict, note: str = ""):
@@ -383,10 +414,7 @@ def compose_group(g: dict, seq, place: Callable, masks: dict, telemetry: dict, n
     anchor = used[ref_name]
     span = (max(times) - min(times)).total_seconds() / 60
     dist, speed = telemetry[anchor.product_id]
-    text = (
-        f"{anchor.t:%Y-%m-%d %H:%M}   R={rsrc} G={gsrc} B={bsrc}   span {span:.0f} min   "
-        f"{telemetry_suffix(dist, speed)}"
-    )
+    text = caption_text(anchor.t, dist, speed, f"span {span:2.0f} min")
     bgr = cv2.cvtColor(to_rgb(R, G, B, valid, sky, config.COLOUR_SATURATION), cv2.COLOR_RGB2BGR)
     caption(bgr, text + note)
     record = dict(

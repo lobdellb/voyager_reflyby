@@ -544,6 +544,7 @@ src/voyager_flyby/
 ├── annotate_server.py  # the tool's Flask app
 ├── triage.py           # bad-image review sheets (stretches, stats, classes)
 ├── dwell.py            # the dwell sequence: which stills, held how long
+├── dwell_runs.py       # turn 44: dwell candidates by run, and colour stills
 └── io/
     ├── pvl.py
     └── vicar.py
@@ -664,11 +665,11 @@ config key, and the labels file's path is excluded as a location, so **an edit
 to the labels file is not detected** — run `inv mark-dirty qc` after one
 (`KI-47`).
 
-Current counts: 17,364 products, of which 14,572 are Saturn-targeted and 104 are
-flagged bad, leaving **14,468 `is_used`**. The labels file covers 263 products
-(159 good, 104 bad).
+Current counts: 17,364 products, of which 14,572 are Saturn-targeted and 138 are
+flagged bad (105 by the labels file, 33 by `marked_bad.json`), leaving **14,434
+`is_used`**. The labels file covers 264 products (159 good, 105 bad).
 
-The most recent 18 rejections are `triage_class: "archive_half_scale"` — frames
+19 rejections are `triage_class: "archive_half_scale"` — frames
 whose `_CALIB` product in the PDS archive renders the scene at half scale while
 the `_RAW` image is correct (`KI-30`). They are excluded rather than recovered:
 the raw data is intact, but reconstructing them means writing our own
@@ -1754,9 +1755,10 @@ repaired (there is only one channel).
 below zero); white is shared by the three channels, at the
 `COLOUR_WHITE_PERCENTILE` (99.7th) of the brightest channel, with 1% taken off
 the bottom; one gamma, `COLOUR_GAMMA` (0.6), for all three keeps the hue. Then
-each pixel's colour is pushed `COLOUR_SATURATION` times further from its own
-grey level — `1.0` (natural, chosen in turn 43) by default; turn 42's film used
-`2.5` ("enhanced"). The white point is set per group. A group is skipped when
+each pixel's colour is pushed `COLOUR_SATURATION` (1.75) times further from its
+own grey level — halfway between natural (1.0) and turn 42's "enhanced" (2.5).
+The white point is set per group, so every colour frame's brightest pixels
+render at full scale (255) wherever Saturn is (`KI-72`). A group is skipped when
 its frames share less than `COLOUR_MIN_OVERLAP` of the canvas once eroded for
 the shifts.
 
@@ -1807,14 +1809,22 @@ was skipped) and `clear_frames.csv`; `images/image_NNNNN.png` and `frames.csv`
 `video.mp4`. Two groups can produce the same frame: when a group's reference
 channel fails the sky test and its replacement is another group's anchor, both
 write that anchor's file, the later write stands, and the frame counts once
-(both groups keep a row in `groups.csv`). Every frame carries a caption
-(`colour.caption`, bottom left): the date and time (no timezone label — it is
-always UTC), `CLEAR (colour gap)` or `dwell still` where applicable, a colour
-frame's channel sources and its group's `span` (the spread between its
-channels' own capture times, in minutes), and — every frame, since turn 43 —
-the spacecraft's speed relative to Saturn (`spice_geometry.speed_km_s`, at
-most 4 significant figures) and its distance from Saturn in thousands of km
-(`distance_km / 1000`, via `colour.telemetry_suffix`). Before turn 43 the full
+(both groups keep a row in `groups.csv`). Every frame carries a caption,
+built by `colour.caption_text` and drawn by `colour.caption` bottom left in
+`COLOUR_CAPTION_RGB` (cornflower blue), e.g.
+`09/01/1980 12:03 AM   span  3 min   15.225 km/s    96,578 thousand km`:
+the UTC date and 12-hour time (no timezone label); a middle field — a colour
+frame's `span` (the spread of its channels' capture times, in minutes),
+`dwell still`, or blank on a CLEAR frame; the spacecraft's speed relative to
+Saturn (`spice_geometry.speed_km_s`, 5 significant figures) and its distance
+from Saturn in thousands of km (`distance_km`). Filter names are not shown.
+Every field is padded to a fixed number of characters and each character is
+drawn centred in its own fixed-width cell (`px(12)`), because the Hershey font
+is proportional: drawn as one string, a field changing width would shift
+everything after it. So no part of the caption moves from frame to frame. The
+thousands separator is drawn as a stroke descending below the baseline rather
+than as the font's comma, which at this size is a dot indistinguishable from a
+decimal point. Before turn 43 the full
 film was 1,736 colour frames, 338 CLEAR frames and 150 dwell frames; the
 departure decimation now removes about 300 more (half of the ~600-frame
 window). The colour pass itself (every frame composed and written) still
@@ -1822,6 +1832,58 @@ takes about 35 minutes regardless.
 
 Pixel-sized constants in `colour.py` (kernel sizes, the shift limit, the caption)
 are written for a 1000 px canvas and scaled by `COLOUR_CANVAS_PX / 1000`.
+
+### Dwell runs and colour stills (`inv dwell-runs`, turn 44)
+
+A review output for choosing dwell stills, not a stage: nothing reads it and it
+has no table. It depends on `ingest` and `repair_mask`, reads `spice_geometry`,
+and takes about a minute. The film is unchanged by it; the stills that play are
+still those enabled in `data/inputs/dwell_sequence.json`, in greyscale.
+
+**Runs.** The dwell candidates (`dwell_candidate` in the labels file, 109) in
+time order, split wherever the camera changes or the gap to the previous
+candidate exceeds `DWELL_RUN_MAX_GAP_S` (15 min; the measured gaps are either
+≤ 12.8 min or ≥ 16 min). There are 27 runs, from single frames to 18.
+
+**Colour sets.** Within a run, a set grows while the next colour-filter frame is
+within `COLOUR_MAX_DT_S` of the set's first frame, aimed within
+`DWELL_COLOUR_MAX_AIM_PX` (250 source px) of it, and not a repeat of a filter
+already in the set. The aim is the shift in Saturn's predicted position
+(`spice_geometry.saturn_row/col`). CLEAR and CH4 frames neither join nor break a
+set. A set makes a still when it has GREEN or ORANGE and BLUE or VIOLET, as a
+film colour group must.
+
+**A still** (`dwell_runs.compose_still`) uses the colour film's pixel work, with
+one difference: these frames are not in the ORB solve, so each channel is placed
+by its aim shift relative to the reference channel (GREEN, else ORANGE)
+(`colour.place_source`, `colour.place_mask`), then aligned by ECC. ECC fits a
+translation by correlation coefficient, coarse to fine at 8×, 4×, 2× and 1×, so
+a filter's different brightness does not matter. The pointing alone leaves
+channels 2–56 px apart, more than the film's ±25 px phase correlation accepts
+and too smooth a scene for its response test. A channel is left out when its
+fit's correlation is below `DWELL_COLOUR_MIN_ECC` (0.94) or the correction
+exceeds `DWELL_COLOUR_MAX_CORRECTION_PX` (60). A channel with an uneven sky is
+also left out, by the film's `sky_spread` rule. If no blue channel or fewer than
+two channels survive, the set is skipped. Otherwise, the channels are repaired
+under their reseau discs (`colour.refill`) and toned by `colour.to_rgb` at
+`COLOUR_SATURATION`, with the film's synthetic green or red where one is
+missing. Stills are written at `COLOUR_CANVAS_PX` with no caption. Current
+result: 11 stills from 17 sets (`KI-77`).
+
+**Output**, `output/dwell-runs/` (the task removes only the `run_*`
+directories and `index.csv` it wrote before):
+
+```
+run_NN_<date>_<HHMM[-HHMM]>_<WA|NA>_<n>frames/
+  NN_HHMM_<FILTER>_<id>.png             the dwell-options five-stretch sheet
+  colour_K_HHMM-HHMM_<filters>.png      a colour still (filters as V/B/G/O)
+index.csv                               one row per file or skipped set: times,
+                                        filters, products, each channel's ECC
+                                        correction, and what was left out and why
+```
+
+Every name sorts chronologically: runs by number, frames by number within a
+run, and colour stills after the frames.
 
 
 ## Diagnostic notebooks
@@ -2319,6 +2381,9 @@ database without running a stage: `status`, `geometry-snapshot`,
   `data/inputs/register_overrides.json` (format 2; import also accepts format 1)
   (`KI-44`).
 - `inv dwell-options [--out DIR]` — render every dwell-flagged frame, selected or not.
+- `inv dwell-runs [--out DIR]` — the dwell-flagged frames grouped by run of
+  consecutive shots, with a colour still for every colour set (see *Dwell runs
+  and colour stills*).
 - `inv excluded [--out DIR]` — render every frame the hand review rejected.
 - `inv dwell-window-review [--out DIR]` — render the frames the dwell section cuts out.
 - `inv band-review [--out DIR] [--product PID] [--no-band-limit N] [--all-frames]`

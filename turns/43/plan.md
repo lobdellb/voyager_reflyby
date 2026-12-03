@@ -131,3 +131,51 @@ dropped "UT" label and the two new telemetry fields.
 `KNOWN_ISSUES.md`: notes added to `KI-70` and `KI-71` recording this turn's
 decision not to pursue either; new `KI-76` for the decimation's lossy-cut
 compromise.
+
+---
+
+## Round 2
+
+**Saturation.** `COLOUR_SATURATION` 1.0 → 1.75.
+
+**Caption.** `colour.telemetry_suffix` is replaced by
+`colour.caption_text(t, distance_km, speed_km_s, middle="")`, which pads every
+field to a fixed number of characters: `%m/%d/%Y %I:%M %p`; a middle field of
+11 characters (`span NN min` with the minutes `:2.0f`, `dwell still`, or blank
+on CLEAR frames — which also drops the `CLEAR (colour gap)` label, a filter
+annotation); speed `:6.3f` (15–26 km/s here, so 5 significant figures);
+distance `:>7,.0f` thousand km (184 to 107,719). The R/G/B sources leave the
+caption (still in `groups.csv`). Fixed character counts are not enough on
+their own: the Hershey font is proportional (a space is 5 px, a digit 11, `m`
+16, `AM` and `PM` differ), so `colour.caption` now draws each character centred
+in a `px(12)` cell. Colour from new `config.COLOUR_CAPTION_RGB` (100, 149, 237).
+Tests: exact text, equal length across extremes, and a rendered check that the
+`km/s` and `thousand km` pixels are identical between two very different
+captions (fails against the old one-string drawing).
+
+**The 2:30 frame.** Found by measuring lit area per output frame: frame 1502,
+`C3517259_GEOMED`. A half-scale archive frame (`KI-30`); recorded there.
+Exclusion left to Bryce because of the `orb_matches` re-run it costs.
+
+**Brightness.** Measured on the preview and in calibrated reflectance;
+recorded under `KI-72`. No change made.
+
+**Reseau.** Checked the mask discs against visible spots on one departure CLEAR
+frame; recorded under `KI-18` as parked.
+
+## Round 3
+
+**Comma.** The text already used `,`; the Hershey comma at 0.6 scale is a
+dot, so it read as `.`. `colour.caption` now draws `,` as a line from just
+above the baseline down and left below it (`px(2)` thick, `px(5)` below).
+Test: the comma cell has pixels below the baseline and the period cell does
+not.
+
+**`C3517259`.** Added to `image_quality_labels.json` as the 19th
+`archive_half_scale` bad product; `inv mark-dirty qc`, `inv orb-solve --yes`
+(re-runs `orb_matches`), `inv repair-mask --yes`, then the low-res preview
+re-rendered and the artifact updated.
+
+**KI-72 white point.** Not changed: the per-frame white point does change
+the picture (it is what holds departure at the same top level as approach),
+but a fixed one would move departure's top only from 255 to about 228.

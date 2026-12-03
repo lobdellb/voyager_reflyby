@@ -648,6 +648,32 @@ def dwell_options(c, out=None):
         print(f"  {k:<12} {n:>4}")
 
 
+@task(name="dwell-runs")
+def dwell_runs(c, out=None):
+    """Dwell candidates grouped by run of consecutive shots, with colour stills (turn 44).
+
+    Writes output/dwell-runs/run_NN_<date>_<times>_<camera>_<n>frames/: each
+    frame as the dwell-options five-stretch sheet, named NN_HHMM_FILTER_ID.png
+    in capture order, plus colour_K_<times>_<filters>.png for every colour set
+    in the run (dwell_runs.colour_sets), composed with the colour film's channel
+    work and tone; and index.csv. Removes only the run_* directories and
+    index.csv an earlier run wrote. Review output: the film is unchanged.
+    """
+    from pathlib import Path
+
+    from voyager_flyby import config, dwell, dwell_runs, triage
+
+    _run_stage("ingest")
+    _run_stage("repair_mask")
+    out_dir = Path(out) if out else config.REPO_ROOT / "output/dwell-runs"
+    chosen = {e.product_id for e in dwell.load_sequence()}
+    counts = dwell_runs.write(_connect(), out_dir, triage.dwell_ids(), chosen)
+    print(
+        f"\n[dwell-runs] {counts['runs']} runs, {counts['frames']} frames, "
+        f"{counts['stills']} colour stills ({counts['sets_skipped']} sets skipped) -> {out_dir}"
+    )
+
+
 @task(name="band-review", iterable=["product"])
 def band_review(c, out=None, product=None, no_band_limit=600, all_frames=False):
     """Classify every used frame for horizontal dropout bands and render both classes.

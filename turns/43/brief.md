@@ -39,3 +39,31 @@ everything above applied, so Bryce can check it before doing the pin pass
 and picking dwell stills. The full-resolution (1000 px canvas) render is not
 part of this turn — it's cheap to produce once the preview looks right, and
 expensive (~35 min) to redo if it doesn't.
+
+---
+
+## Round 2 (after watching the first preview)
+
+1. **A little colour enhancement:** saturation halfway between natural and
+   enhanced. (It is `COLOUR_SATURATION`, not gamma: 1.75.)
+2. **Caption:** date as MM/DD/YYYY and the time as 12-hour AM/PM (still UTC);
+   a 5th significant figure on the speed; distance labelled "thousand km";
+   drop the filter annotation; `span` always the same width; nothing in the
+   caption may wiggle; caption colour cornflower blue.
+3. **Find the frame just before 2:30** where Saturn shrinks and comes back,
+   and say what it is.
+4. **Report the top brightness in the departure phase** — Bryce suspects the
+   max is capped and rescaled, since departure looks as bright as approach.
+5. **Reseau spots:** give up on them, if the diagnosis holds.
+
+Deliverable: re-rolled low-res preview, published as an artifact so it can be
+watched in a browser. Bryce does next: pick the dwell stills, re-do the 44
+conflicting pins.
+
+## Round 3 (after watching the second preview)
+
+1. Colour: keep 1.75.
+2. Caption: the thousands separator must read as a comma, not a period.
+3. Exclude the 2:30 half-scale frame (`C3517259`).
+4. Departure brightness: leave as is.
+5. Reseau spots and stills running into the caption: accepted.

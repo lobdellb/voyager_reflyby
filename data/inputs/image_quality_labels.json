@@ -4072,7 +4072,22 @@
     "saw": "apparent Saturn 0.39-0.56 of predicted ring diameter against 0.77-0.78 for same-day same-configuration neighbours; peak DN 751-758 against 960-1000. Traced RAW -> CALIB -> GEOMED on C3520520: RAW ratio 1.007, CALIB 0.472."
    },
    "rejection_confirmed": true
+  },
+  "C3517259_GEOMED": {
+   "triage_class": "archive_half_scale",
+   "verdict": "bad",
+   "note": "the archive's _CALIB product renders the scene at half scale; the _RAW image is correct. Not a spacecraft or downlink fault and not recoverable without re-deriving calibration from _RAW.",
+   "note_scope": "product",
+   "dwell_candidate": false,
+   "image_time": "1980-11-20T14:54:11+00:00",
+   "instrument": "WA",
+   "filter": "CLEAR",
+   "review": {
+    "reviewer": "measurement",
+    "agreement": "n/a",
+    "saw": "turn 43: lit area in source GEOMED 4,093 px against ~18,500 for same-day neighbours (0.22 area, 0.47 linear, matching KI-30's 0.472) at the same solved zoom. Missed by the turn-15 peak-DN check because this frame clips (peak 997). Seen by Bryce as the size jump at 2:30 in the turn-43 preview."
+   }
   }
  },
- "amendments": "Four products were revisited after the first pass: C3503923 given a verdict (bad), C3483213 promoted to good and flagged for the dwell section, C3481401 re-examined and left bad, C3363955 kept good with its dropped-scan band recorded. turns/11/image_quality_classifications.md is the frozen original; this file is authoritative. Two later review passes: all 86 rejections were re-examined in output/excluded/ and confirmed (no good photo among them, marked rejection_confirmed); and all 93 frames inside the dwell window were reviewed in output/dwell-window-review/ and kept, every one becoming a dwell candidate. Turn 15 added 18 products with triage_class 'archive_half_scale': the PDS _CALIB product carries the scene at half scale while _RAW is correct (turns/15/artifact_catalog.md §10, KI-30). These are excluded because the defect is in the delivered archive and recovering them would mean writing our own calibration path; the raw data is intact should that ever be worth doing."
+ "amendments": "Four products were revisited after the first pass: C3503923 given a verdict (bad), C3483213 promoted to good and flagged for the dwell section, C3481401 re-examined and left bad, C3363955 kept good with its dropped-scan band recorded. turns/11/image_quality_classifications.md is the frozen original; this file is authoritative. Two later review passes: all 86 rejections were re-examined in output/excluded/ and confirmed (no good photo among them, marked rejection_confirmed); and all 93 frames inside the dwell window were reviewed in output/dwell-window-review/ and kept, every one becoming a dwell candidate. Turn 15 added 18 products with triage_class 'archive_half_scale': the PDS _CALIB product carries the scene at half scale while _RAW is correct (turns/15/artifact_catalog.md §10, KI-30). These are excluded because the defect is in the delivered archive and recovering them would mean writing our own calibration path; the raw data is intact should that ever be worth doing. Turn 43 added a 19th archive_half_scale product, C3517259 (KI-30)."
 }

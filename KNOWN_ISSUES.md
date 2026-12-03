@@ -36,7 +36,7 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-15 | Excluding the rare filters thins the wide-angle cadence | Compromise | Open (deliberate) |
 | KI-16 | Some C-kernel records are fresh but wrong, putting Saturn thousands of px off-frame | Defect | Open — export half fixed in turn 14 |
 | KI-17 | `saturn_bad_images.json` records a verdict with no reason and no alternative to exclusion | Compromise | **Fixed in turn 11** |
-| KI-18 | GEOMED carries a fixed grid of reseau-removal patches, which smear on sharp edges | Limitation | Open (external) — correlator warning corrected in turn 17; repaired in the colour film (turn 42) |
+| KI-18 | GEOMED carries a fixed grid of reseau-removal patches, which smear on sharp edges | Limitation | Open (external) — correlator warning corrected in turn 17; repaired in the colour film (turn 42) except on CLEAR frames; parked (turn 43) |
 | KI-19 | The dwell section plays stills captured outside the window it occupies | Compromise | Open (deliberate) |
 | KI-20 | The enabled dwell stills are a seeded-random sample, not a curated cut | Compromise | Open |
 | KI-21 | The hand review covers 245 of 17,364 products; the rest is unreviewed | Limitation | Open |
@@ -48,7 +48,7 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-27 | Vidicon read-out editing blanks 40–50% of 1,108 frames and relevels the rest of each one | Limitation | Open (external) — relevelling fixed in turn 13 |
 | KI-28 | `EDIT_MODE_ID` is wrong on at least three frames | Limitation | Open (external) — designed around in turn 13 |
 | KI-29 | Some telemetry arrives as random bytes, giving bright noise bands | Limitation | Open (external) — documented in turn 15 |
-| KI-30 | The archive's `_CALIB` product renders 18 frames at half scale | Defect | Open (external) — excluded in turn 15 |
+| KI-30 | The archive's `_CALIB` product renders 18 frames at half scale | Defect | Open (external) — excluded in turn 15; a 19th frame found and excluded in turn 43 |
 | KI-31 | Registration's confidence measure was evaluated at the negated shift | Defect | **Fixed in turn 19** |
 | KI-32 | Large frame-to-frame shifts near closest approach are applied with nothing to gate them | Compromise | **Retired (turn 42)** — concerned the frame-to-frame `register` stage, which no longer exists |
 | KI-33 | `notebook-centering`'s correlation-surface panel assumes its `df` ordering matches `register`'s chain, unverified per-frame | Compromise | **Retired (turn 42)** — `notebook-centering` was retired with `register` |
@@ -88,13 +88,14 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-67 | Frames marked bad in the annotation tool are recorded but not removed from the film | Compromise | **Fixed (turn 40)** — `qc` reads `marked_bad.json` |
 | KI-68 | A frame marked bad leaves the film only after `inv mark-dirty qc`, and once it has left, the tool can no longer open it to clear the mark | Limitation | Open (turn 40) |
 | KI-69 | Pins saved before the stale-pin record existed are checked by save times only: one whose unpinned frame-before moved in a re-solve is not flagged | Limitation | Open (turn 40) |
-| KI-70 | Saturn jumps ~75–110 px at the Dec 1 camera switch: the wide- and narrow-angle sides are separate linked groups with no ORB link between them | Defect | Open (found 2026-11-18) |
-| KI-71 | In the colour film, moons show every filter's colour | Compromise | Open (turn 42) — accepted |
+| KI-70 | Saturn jumps ~75–110 px at the Dec 1 camera switch: the wide- and narrow-angle sides are separate linked groups with no ORB link between them | Defect | Open (found 2026-11-18) — not a priority (turn 43) |
+| KI-71 | In the colour film, moons show every filter's colour | Compromise | Open (turn 42) — accepted; fixes declined (turn 43) |
 | KI-72 | The colour film's white point is set per group, so its brightness can breathe | Compromise | Open (turn 42) |
 | KI-73 | The colour path trusts `EDIT_MODE_ID`, so `KI-28`'s mislabelled frames keep their fill columns | Limitation | Open (turn 42) — unchecked in the colour film |
 | KI-74 | Moving the camera switch dates would likely flag most pins as stale | Compromise | Open (turn 42) — unverified; not fixed |
 | KI-75 | The commit hook's ruff (0.8.4) and the project's ruff (0.15) format some `assert` messages differently | Compromise | Open (turn 42) — found, not fixed |
 | KI-76 | The late-departure leg is shortened by dropping every other real frame, not by a general pacing mechanism | Compromise | Open (deliberate, turn 43) |
+| KI-77 | Dwell colour stills align channels by translation only, and some sets cannot be aligned | Limitation | Open (turn 44) |
 
 ---
 
@@ -988,6 +989,15 @@ the greyscale film, and the colour film's grey CLEAR gap frames, which have only
 one channel to draw on. Where every channel's patches overlap, the archive's
 repaint is kept (uncoloured).
 
+**Parked (turn 43).** Bryce still saw salient spots and asked whether the
+diagnosis held. Checked on pixels: on a departure CLEAR frame (`C3517203`,
+1980-11-20) the repair-mask discs were drawn over the rendered preview, and the
+visible smudges (one on the crescent's inner edge, one on the rings) sit inside
+discs. So the remaining spots are the archive's reseau repaints on the
+single-channel CLEAR frames, which `colour.refill` cannot rebuild. Bryce chose
+to give up on them. A fix would need a temporal neighbour (the same patch,
+clean, in another CLEAR frame) rather than a spectral one; not designed.
+
 
 ---
 
@@ -1503,6 +1513,24 @@ to do. Recorded so the option stays open.
 
 **Worth reporting upstream.** Reproducible from the volume's own `_RAW` and
 `_CALIB` products; the PDS Ring-Moon Systems Node would plausibly want to know.
+
+**A 19th frame (turn 43): `C3517259_GEOMED`**, wide angle CLEAR, 1980-11-20
+14:54:11, 2.88 s. Bryce saw Saturn halve in size for one frame of the colour
+film (CLEAR gap fill, video ~2:30). Measured in the GEOMED pixels: lit area
+(DN > 300) 4,093 px against 18,414–18,875 for the same-configuration frames
+either side, an area ratio of 0.22, i.e. 0.47× linear — the same 0.472 as the
+original 18. Its placement zoom (3.720) matches its neighbours' (3.715, 3.722),
+so the pipeline drew it correctly; the source is half-scale. The turn-15
+detector missed it because its peak DN is 997, not ~750: the frame clips, so
+the 0.75× photometry drop that identified the others does not show. A lit-area
+dip against neighbours (below 0.5× the median of ±4 frames) across the whole
+colour film flagged 22 other frames; by eye none is half-scale (they are
+composites whose channels share only a sliver of canvas, Saturn cut by the
+frame edge, and the `KI-70` switch). So the lit-area test finds this class on
+clipped frames where peak DN cannot, but it is not a detector to trust alone.
+Excluded in turn 43 like the others: a `verdict: "bad"`, `triage_class:
+"archive_half_scale"` entry in `image_quality_labels.json`, then `inv
+mark-dirty qc` and the `orb_matches` re-run it forces (`KI-68`).
 
 ---
 
@@ -3319,6 +3347,18 @@ interpolate the whites of the colour frames either side, so they inherit it.
 
 **Closes when** the white point follows a slowly varying target across the film.
 
+**Measured (turn 43)**, on the 500 px preview: every colour frame's brightest
+pixel is 255 and every clipped CLEAR frame's is 204 (`CLEAR_FILL_TOP` 0.8),
+approach and departure alike, while the median lit pixel falls from 163 on
+approach to 22–31 on departure. So the top of the range is pinned per frame,
+which is why departure looks as bright as approach. In calibrated reflectance
+(GEOMED DN × `REFLECTANCE_SCALING_FACTOR`, the reference channel's 99.7th
+percentile, every 8th colour frame) the brightest pixels are 0.60 on approach
+and 0.50 on departure: the crescent's surface really is only ~17% dimmer per
+pixel; what shrinks is the lit area. A film-wide fixed white would put
+departure's top at about 0.83^0.6 × 255 ≈ 228, a modest change. CLEAR frames
+clip at source, so their true top is unknown.
+
 
 ---
 
@@ -3398,3 +3438,37 @@ others like it) be re-paced without picking new frames to literally discard.
 
 **Closes when** item 7's general timeline exists and this stretch is
 expressed through it instead of a dedicated drop rule.
+
+---
+
+## KI-77 — Dwell colour stills align channels by translation only, and some sets cannot be aligned
+
+**Category:** Limitation **Status:** Open (turn 44)
+**Found:** turn 44 build **Where:** `dwell_runs.compose_still`, `dwell_runs.align_ecc`, `config.DWELL_COLOUR_*`
+
+The dwell frames are not in the ORB solve, so a colour still places each
+channel by its SPICE aim shift and corrects that by an ECC translation. The
+pointing alone is off by 2–56 px between channels. Three compromises follow:
+
+- **Translation only.** No twist or scale change between channels is fitted. Within a set
+  (at most 20 min, aim within 250 px) both are small, but a fringe that grows towards one
+  corner would be this.
+- **Thresholds, not a proof.** A channel is accepted when ECC's correlation is ≥ 0.94 and
+  the correction ≤ 60 px. 0.94 was set by eye on the 17 sets. At 0.98, set D's violet
+  (cc 0.945, a 5 px correction that looks right) was lost. At 0.94, every accepted still
+  looked aligned. A wrong fit that passes both tests would show as a coloured limb.
+- **Sets left out.** 6 of the 17 candidate sets make no still. Five sets have too few
+  channels that can be aligned (run 09 G-O-B on the dim night side, cc 0.70–0.78; run 10
+  B-V-O; two G-V sets in run 12; V-G in run 13). In run 18 the blue frame is mostly
+  missing. These are mostly sets where the camera stepped across the limb or terminator,
+  so the channels share little structure.
+
+Also: a set's 20-minute limit is measured from its first frame, not from a reference
+frame as film groups are. So the run-21 set from 17:58 to 18:15 (B-V-G) misses the
+orange frame at 18:21, which a film group anchored on the green frame would include.
+Line dropouts in one channel (`KI-25`) show as coloured streaks when the sky test
+doesn't catch them (run 22, the 00:34 still).
+
+**Closes when** colour stills go into the film, if they do. At that point, decide whether
+these limits are acceptable for the chosen sets, or fit a similarity transform per
+channel.

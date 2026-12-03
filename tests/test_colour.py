@@ -219,9 +219,47 @@ def test_pixel_sizes_follow_the_canvas(monkeypatch):
 # --------------------------------------------------------------------------
 
 
-def test_telemetry_suffix_rounds_speed_to_four_sig_figs_and_distance_to_1000km():
-    assert colour.telemetry_suffix(60_234_000, 16.321) == "16.32 km/s   60234 x1000 km"
-    assert colour.telemetry_suffix(190_000, 24.98) == "24.98 km/s   190 x1000 km"
+def test_caption_text_fields_and_formats():
+    t = datetime(1980, 9, 1, 0, 3, tzinfo=UTC)
+    text = colour.caption_text(t, 96_578_400, 15.22523, "span  3 min")
+    assert text == "09/01/1980 12:03 AM   span  3 min   15.225 km/s    96,578 thousand km"
+
+
+def test_caption_text_is_the_same_length_whatever_the_values():
+    early = colour.caption_text(datetime(1980, 9, 1, 0, 3, tzinfo=UTC), 184_030, 25.308)
+    late = colour.caption_text(
+        datetime(1980, 12, 15, 22, 24, tzinfo=UTC), 107_719_009, 15.166, "span 19 min"
+    )
+    dwell = colour.caption_text(T0, 1_000_000, 20.0, "dwell still")
+    assert len(early) == len(late) == len(dwell)
+    assert late.index("km/s") == early.index("km/s") and late.index("thou") == early.index("thou")
+
+
+def test_caption_labels_do_not_move_when_the_numbers_change():
+    """Rendered, not just counted: the pixels of the fixed labels are identical."""
+    a, b = np.zeros((1000, 1000, 3), np.uint8), np.zeros((1000, 1000, 3), np.uint8)
+    colour.caption(a, colour.caption_text(T0, 184_030, 25.308, "span  3 min"))
+    colour.caption(
+        b, colour.caption_text(T0 + timedelta(hours=13), 107_719_009, 15.111, "span 19 min")
+    )
+    text = colour.caption_text(T0, 184_030, 25.308, "span  3 min")
+    x0, pitch = colour.px(10), colour.px(12)
+    for label in ("km/s", "thousand km"):
+        i = text.index(label)
+        cols = slice(x0 + i * pitch, x0 + (i + len(label)) * pitch)
+        assert np.array_equal(a[-40:, cols], b[-40:, cols]), label
+
+
+def test_caption_comma_descends_below_the_baseline_unlike_a_period():
+    """The thousands separator must not read as a decimal point."""
+    comma, period = np.zeros((1000, 1000, 3), np.uint8), np.zeros((1000, 1000, 3), np.uint8)
+    colour.caption(comma, "1,0")
+    colour.caption(period, "1.0")
+    baseline = 1000 - colour.px(14)
+    cell = slice(colour.px(10) + colour.px(12), colour.px(10) + 2 * colour.px(12))
+    below = slice(baseline + colour.px(2), baseline + colour.px(6))
+    assert comma[below, cell].any(), "comma has a tail below the baseline"
+    assert not period[below, cell].any(), "period sits on the baseline"
 
 
 def _named(n, kind="colour"):

@@ -251,11 +251,7 @@ def run_colour_export(
             g, _, c = colour.clear_tone(lin, valid, subj, float(np.percentile(lin[valid], 99.7)))
         bgr = cv2.cvtColor(g, cv2.COLOR_GRAY2BGR)
         dist, speed = telemetry[r.product_id]
-        colour.caption(
-            bgr,
-            f"{r.t:%Y-%m-%d %H:%M}   CLEAR (colour gap)   "
-            f"{colour.telemetry_suffix(dist, speed)}{suffix}",
-        )
+        colour.caption(bgr, colour.caption_text(r.t, dist, speed) + suffix)
         cv2.imwrite(str(png), bgr)
         row = dict(
             product_id=r.product_id,
@@ -287,11 +283,8 @@ def run_colour_export(
             cv2.resize(still, size, interpolation=cv2.INTER_AREA), cv2.COLOR_GRAY2BGR
         )
         dist, speed = telemetry[e.product_id]
-        colour.caption(
-            bgr,
-            f"{times[e.product_id]:%Y-%m-%d %H:%M}   dwell still   "
-            f"{colour.telemetry_suffix(dist, speed)}{suffix}",
-        )
+        text = colour.caption_text(times[e.product_id], dist, speed, "dwell still")
+        colour.caption(bgr, text + suffix)
         cv2.imwrite(str(png), bgr)
 
     # 4. the sequence: this run's colour frames and planned CLEAR frames that rendered

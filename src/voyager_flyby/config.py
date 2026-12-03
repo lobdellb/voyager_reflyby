@@ -38,6 +38,18 @@ DWELL_HOLD_SECONDS = 3.0
 # between them is replaced. Chosen by eye from an export -- see turns/11/brief.md.
 DWELL_WINDOW_START = datetime(1980, 11, 12, 9, 55, 46, tzinfo=UTC)  # C3492646_GEOMED
 DWELL_WINDOW_END = datetime(1980, 11, 15, 8, 19, 47, tzinfo=UTC)  # C3501443_GEOMED
+# `inv dwell-runs` (turn 44): dwell candidates split into runs of consecutive
+# shots wherever the camera changes or the gap exceeds this. Measured over the
+# 109 candidates, gaps are <= 12.8 min or >= 16 min.
+DWELL_RUN_MAX_GAP_S = 15 * 60
+# A colour still's channels must be aimed within this of its first frame, by
+# the shift of Saturn's predicted position (source px on the 1000 px frame).
+DWELL_COLOUR_MAX_AIM_PX = 250.0
+# Each channel is then aligned to the reference by ECC (the pointing is good to
+# only ~5-20 px). A channel whose fit is weaker than this, or that would move
+# further than this (canvas px at 1000), is left out of the still.
+DWELL_COLOUR_MIN_ECC = 0.94
+DWELL_COLOUR_MAX_CORRECTION_PX = 60.0
 
 # Instrument identifiers (PVL INSTRUMENT_NAME values)
 INSTRUMENT_NA = "IMAGING SCIENCE SUBSYSTEM - NARROW ANGLE"
@@ -586,8 +598,10 @@ COLOUR_CANVAS_PX = 1000
 COLOUR_WHITE_PERCENTILE = 99.7
 COLOUR_GAMMA = 0.6
 # Each pixel's colour pushed this many times further from its own grey level
-# (1.0 = natural, chosen in turn 43; 2.5 was the "enhanced" turn-42 default).
-COLOUR_SATURATION = 1.0
+# (1.0 = natural, 2.5 = turn 42's "enhanced"; turn 43 settled halfway).
+COLOUR_SATURATION = 1.75
+# The burned-in caption's colour: cornflower blue.
+COLOUR_CAPTION_RGB = (100, 149, 237)
 
 # Grouping: every GREEN frame anchors a group (ORANGE where no GREEN is within
 # COLOUR_MAX_DT_S), and takes the nearest ORANGE/GREEN/BLUE/VIOLET of the same
