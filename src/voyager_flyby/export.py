@@ -967,16 +967,6 @@ def run_export(
         print(f"[export] {pinned} frame(s) have a hand-corrected register_override")
 
     dwell_entries = dwell.load_sequence() if dwell_sequence is None else dwell_sequence
-    problems = dwell.validate(dwell_entries, set(triage.dwell_ids()))
-    # Check the pickles up front: discovering a missing one 6,000 frames into a
-    # 20-minute render is the kind of failure this codebase has paid for before.
-    problems += [
-        f"{e.product_id}: no pickle at {pickle_path(images_dir, e.product_id)}"
-        for e in dwell_entries
-        if not pickle_path(images_dir, e.product_id).exists()
-    ]
-    if problems:
-        raise RuntimeError("dwell sequence is invalid:\n  " + "\n  ".join(problems))
     dwell_meta: dict = {}
     if dwell_entries:
         dwell_meta = {
@@ -985,8 +975,23 @@ def run_export(
                 "SELECT product_id, image_time, instrument_name, filter_name FROM image_metadata"
             )
         }
-        times = {pid: r["image_time"] for pid, r in dwell_meta.items()}
-        dwell_entries = dwell.sort_chronologically(dwell_entries, times)
+    # A colour still comes back as its reference channel with the default
+    # stretch: this film is grey, so it shows that one frame in the still's place
+    # (KI-78), and plays the section in the sequence file's order.
+    dwell_entries, problems = dwell.check(
+        dwell_entries,
+        set(triage.dwell_ids()),
+        {pid: r["filter_name"] for pid, r in dwell_meta.items()},
+    )
+    # Check the pickles up front: discovering a missing one 6,000 frames into a
+    # 20-minute render is the kind of failure this codebase has paid for before.
+    problems += [
+        f"{e.product_id}: no pickle at {pickle_path(images_dir, e.product_id)}"
+        for e in dwell_entries
+        if e.product_id and not pickle_path(images_dir, e.product_id).exists()
+    ]
+    if problems:
+        raise RuntimeError("dwell sequence is invalid:\n  " + "\n  ".join(problems))
     dwell_at = dwell_insertion_point(frames) if dwell_entries else None
     if dwell_entries and dwell_at is None:
         print(

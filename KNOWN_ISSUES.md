@@ -37,8 +37,8 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-16 | Some C-kernel records are fresh but wrong, putting Saturn thousands of px off-frame | Defect | Open — export half fixed in turn 14 |
 | KI-17 | `saturn_bad_images.json` records a verdict with no reason and no alternative to exclusion | Compromise | **Fixed in turn 11** |
 | KI-18 | GEOMED carries a fixed grid of reseau-removal patches, which smear on sharp edges | Limitation | Open (external) — correlator warning corrected in turn 17; repaired in the colour film (turn 42) except on CLEAR frames; parked (turn 43) |
-| KI-19 | The dwell section plays stills captured outside the window it occupies | Compromise | Open (deliberate) |
-| KI-20 | The enabled dwell stills are a seeded-random sample, not a curated cut | Compromise | Open |
+| KI-19 | The dwell section may play stills captured outside the window it occupies | Compromise | Open (deliberate; latent — no current still is outside) |
+| KI-20 | The enabled dwell stills are a seeded-random sample, not a curated cut | Compromise | Fixed in turn 45 |
 | KI-21 | The hand review covers 245 of 17,364 products; the rest is unreviewed | Limitation | Open |
 | KI-22 | The uncovered canvas rendered as a flickering grey, not black | Defect | **Fixed in turn 12** |
 | KI-23 | `--limit` / `--since` / `--until` dropped or misplaced the dwell section | Defect | **Fixed in turn 12** |
@@ -95,7 +95,8 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-74 | Moving the camera switch dates would likely flag most pins as stale | Compromise | Open (turn 42) — unverified; not fixed |
 | KI-75 | The commit hook's ruff (0.8.4) and the project's ruff (0.15) format some `assert` messages differently | Compromise | Open (turn 42) — found, not fixed |
 | KI-76 | The late-departure leg is shortened by dropping every other real frame, not by a general pacing mechanism | Compromise | Open (deliberate, turn 43) |
-| KI-77 | Dwell colour stills align channels by translation only, and some sets cannot be aligned | Limitation | Open (turn 44) |
+| KI-77 | Dwell colour stills align channels by translation only, and some sets cannot be aligned | Limitation | Open (turn 44; accepted for the three in the film, turn 45) |
+| KI-78 | The grey film shows a colour dwell still as one grey channel | Compromise | Open (deliberate, turn 45) |
 
 ---
 
@@ -1001,9 +1002,9 @@ clean, in another CLEAR frame) rather than a spectral one; not designed.
 
 ---
 
-## KI-19 — The dwell section plays stills captured outside the window it occupies
+## KI-19 — The dwell section may play stills captured outside the window it occupies
 
-**Category:** Compromise **Status:** Open (deliberate) **Found:** turn 11
+**Category:** Compromise **Status:** Open (deliberate; latent — no current still is outside) **Found:** turn 11
 **Where:** `data/inputs/dwell_sequence.json`, `src/voyager_flyby/dwell.py`
 
 The dwell section replaces the timelapse between 1980-11-12 09:55:46 and
@@ -1012,10 +1013,11 @@ flagged `dwell_candidate`. Ninety-three of those come from inside the window, bu
 sixteen do not: twelve were captured up to a week *before* it (1980-11-05 23:02
 onward) and four *after* it (1980-11-16 02:27 onward).
 
-The sequence is sorted by `image_time`, so the section is chronological **within
-itself** — but not with respect to the film around it. Enable one of the sixteen
-and the video jumps backwards (or forwards) in time at the cut, by up to seven
-days.
+Since turn 45 the section plays in the order the sequence file lists its stills,
+not sorted by `image_time`, so it is chronological within itself only if the
+file is. Either way it is not chronological with respect to the film around it
+once one of the sixteen is listed: the video then jumps backwards (or forwards)
+in time at the cut, by up to seven days.
 
 **Why it is accepted.** This is option (a) of three, taken knowingly:
 
@@ -1030,16 +1032,21 @@ The timeline structure supports (b) and (c) unchanged; neither is foreclosed.
 Nothing is lost by deferring the decision until the section has been watched,
 which is the point of shipping it plainly first.
 
-**Currently invisible:** all five enabled stills happen to lie inside the window
-(`KI-20`), so the defect is latent rather than on screen. Enabling any of the
-sixteen makes it visible immediately.
+**Currently invisible:** the three stills in the sequence (turn 45: colour
+stills from 1980-11-12 11:22, 11-12 18:02 and 11-14 00:11) all lie inside the
+window, so the defect is latent rather than on screen. Listing any of the
+sixteen makes it visible immediately — e.g. the grey picks from 1980-11-09 and
+11-10 in the Nov 24 contrast trial.
 
 
 ---
 
 ## KI-20 — The enabled dwell stills are a seeded-random sample, not a curated cut
 
-**Category:** Compromise **Status:** Open **Found:** turn 11
+**Category:** Compromise **Status:** Fixed in turn 45 — the sequence now holds
+three colour stills Bryce picked by hand from `inv dwell-runs`; the random five
+are gone, along with the 104 disabled entries (the file is now only the play
+list) **Found:** turn 11
 **Where:** `data/inputs/dwell_sequence.json`
 
 All 109 dwell candidates are listed; five carry `enabled: true`. Those five were
@@ -3469,6 +3476,36 @@ orange frame at 18:21, which a film group anchored on the green frame would incl
 Line dropouts in one channel (`KI-25`) show as coloured streaks when the sky test
 doesn't catch them (run 22, the 00:34 still).
 
-**Closes when** colour stills go into the film, if they do. At that point, decide whether
-these limits are acceptable for the chosen sets, or fit a similarity transform per
-channel.
+**Turn 45:** colour stills went into the film, and the decision was made: the three
+chosen sets (run 09 V-G-O, run 11 V-G, run 22 B-V-O) were picked by eye from the
+rendered stills, so translation-only alignment is accepted for them. The colour film
+stops rather than show one of them with a channel left out, so a later change in
+the inputs cannot quietly degrade them. The entry stays open for the sets that make
+no still, and for any set chosen later.
+
+**Closes when** a chosen set needs a channel this cannot align — then fit a similarity
+transform per channel — or the remaining sets are dropped from consideration.
+
+
+---
+
+## KI-78 — The grey film shows a colour dwell still as one grey channel
+
+**Category:** Compromise **Status:** Open (deliberate, turn 45)
+**Found:** turn 45 design **Where:** `dwell.check`, `export.run_export`
+
+Both films read `data/inputs/dwell_sequence.json`. A colour entry names a colour
+set, which only the colour film can composite. The grey film (`inv export`) has no
+colour work, so it shows the set's reference channel (GREEN, else ORANGE) in grey,
+with the default stretch (`equalized`), where the colour film shows the colour
+still. The two films keep the same dwell section — same stills, order and length —
+and `inv export` keeps working, at almost no code.
+
+What is on screen in the grey film is therefore a frame nobody chose as a grey
+still, drawn with a stretch nobody chose for it; its `frames.csv` rows name the
+reference channel with `stretch = equalized` and do not say it is a stand-in.
+Accepted because the colour film is the film; Bryce does not expect to use the grey
+one.
+
+**Closes when** the planned generic reshape decides whether the grey film is kept
+(then give it a real rule) or retired.

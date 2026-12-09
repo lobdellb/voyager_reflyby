@@ -360,12 +360,13 @@ def export(
 
 @task(name="export-colour")
 def export_colour(c, limit=None, since=None, until=None, resume=None, allow_stale=False, db=None):
-    """Render the colour film (turn 42): colour frames, CLEAR gap frames and the
-    dwell stills in time order, at EXPORT_FRAMERATE and COLOUR_CANVAS_PX.
+    """Render the colour film (turn 42): colour frames and CLEAR gap frames in
+    time order, with the dwell stills (colour or grey, turn 45) spliced in in the
+    sequence file's order, at EXPORT_FRAMERATE and COLOUR_CANVAS_PX.
 
     Writes output/export_colour_<stamp>/: frames/ (one PNG per colour group,
-    CLEAR frame and still), groups.csv and clear_frames.csv (what each frame is
-    made of, and what was skipped), images/image_NNNNN.png + frames.csv (the
+    CLEAR frame and still), groups.csv, clear_frames.csv and dwell.csv (what each
+    frame is made of, and what was skipped), images/image_NNNNN.png + frames.csv (the
     numbered film) and video.mp4. --limit N, --since and --until (YYYY-MM-DD)
     narrow the film's frame list for a quick look. --resume DIR re-enters a run
     and renders only what is missing (a full run is ~35 min). Like `inv export`
@@ -635,7 +636,7 @@ def dwell_options(c, out=None):
 
     _run_stage("ingest")
     out_dir = Path(out) if out else config.REPO_ROOT / "output/dwell-options"
-    chosen = {e.product_id for e in dwell.load_sequence()}
+    chosen = {pid for e in dwell.load_sequence() for pid in e.frames}
     pids = triage.dwell_ids()
     counts = triage.run(
         _connect(),
@@ -666,7 +667,7 @@ def dwell_runs(c, out=None):
     _run_stage("ingest")
     _run_stage("repair_mask")
     out_dir = Path(out) if out else config.REPO_ROOT / "output/dwell-runs"
-    chosen = {e.product_id for e in dwell.load_sequence()}
+    chosen = {pid for e in dwell.load_sequence() for pid in e.frames}
     counts = dwell_runs.write(_connect(), out_dir, triage.dwell_ids(), chosen)
     print(
         f"\n[dwell-runs] {counts['runs']} runs, {counts['frames']} frames, "

@@ -1,4 +1,4 @@
-"""The colour film (turn 42): colour frames, CLEAR gap frames and the dwell stills, in time order.
+"""The colour film (turn 42): colour and CLEAR gap frames in time order, and the dwell stills.
 
 Untracked, like `export.run_export`, and with its conventions: it runs no
 stage, refuses stale inputs (`export.input_problems` for the `colour` recipe,
@@ -9,16 +9,19 @@ which adds `repair_mask` to what the film's placement needs) unless
 Four passes, because which CLEAR frames fill a gap depends on which colour
 frames survived:
 
-1. **colour frames** -> `frames/colour_<tag>.png` and a row per group in
+1. **dwell stills** (`data/inputs/dwell_sequence.json`): a colour still
+   composed from its frames (`dwell_runs.compose_still`), a grey one drawn with
+   its own stretch -> `frames/<dwell_png_name>` and a row each in `dwell.csv`.
+   First, so that a still that cannot be made stops the run in seconds, not
+   after the long passes;
+2. **colour frames** -> `frames/colour_<tag>.png` and a row per group in
    `groups.csv` (channels, rejections, shifts, or why it was skipped);
-2. **CLEAR fill** from the surviving colour frames' times ->
+3. **CLEAR fill** from the surviving colour frames' times ->
    `frames/clear_<tag>.png`, `clear_frames.csv`;
-3. **dwell stills** (`data/inputs/dwell_sequence.json`, greyscale, each with
-   its own stretch) -> `frames/dwell_<product_id>.png`;
-4. **sequence**: everything by time, the dwell section spliced in where the
-   film's frames skip the dwell window, each still held its `hold_seconds` ->
-   `images/image_NNNNN.png` and `frames.csv` (one row per output frame), then
-   `video.mp4` at `EXPORT_FRAMERATE`.
+4. **sequence**: colour and CLEAR frames by time, the dwell stills spliced in,
+   in the sequence file's order, where the film's frames skip the dwell window,
+   each held its `hold_seconds` -> `images/image_NNNNN.png` and `frames.csv`
+   (one row per output frame), then `video.mp4` at `EXPORT_FRAMERATE`.
 
 `<tag>` is `YYYYmmdd_HHMMSS_<product_id>` of the frame's time (a colour frame's
 is its reference channel's), which is also the sort order.
@@ -38,7 +41,7 @@ import cv2
 import numpy as np
 import pandas as pd
 
-from voyager_flyby import colour, config, dwell, triage
+from voyager_flyby import colour, config, dwell, dwell_runs, triage
 from voyager_flyby.export import (
     STALE_BANNER,
     FrameManifest,
@@ -100,6 +103,57 @@ def decimate_range(items: list[tuple], start: datetime, end: datetime) -> list[t
     return kept
 
 
+DWELL_COLUMNS = [
+    "file",
+    "kind",
+    "frames",
+    "reference",
+    "stretch",
+    "channels",
+    "ORANGE_correction",
+    "BLUE_correction",
+    "VIOLET_correction",
+]
+
+
+def dwell_png_name(e: dwell.DwellEntry) -> str:
+    """A dwell still's file in `frames/`, named by everything that decides its
+    pixels, so a resumed run never reuses a still whose entry has changed. The
+    hold is not in it: that changes how long a still shows, not the picture."""
+    if e.colour:
+        return "dwell_colour_" + "_".join(pid.split("_")[0] for pid in e.colour) + ".png"
+    zoom = "" if e.zoom == dwell.DEFAULT_ZOOM else f"_zoom{e.zoom:g}"
+    return f"dwell_{e.product_id.split('_')[0]}_{e.stretch}{zoom}.png"
+
+
+def dwell_still(
+    e: dwell.DwellEntry, conn: sqlite3.Connection, load, masks: dict
+) -> tuple[np.ndarray, dict]:
+    """(uncaptioned BGR still at `COLOUR_CANVAS_PX`, what it is made of).
+
+    A grey still is drawn as the grey film draws it (`render_dwell_canvas`, its
+    own stretch), then resized. A colour still is composed from its frames as
+    `inv dwell-runs` composes it. The film must show exactly the channels the
+    entry names, so this raises when the composer skips the set, or leaves out
+    any of its channels -- the entry is edited, rather than the film quietly
+    showing a different picture from the one that was picked."""
+    size = (config.COLOUR_CANVAS_PX, config.COLOUR_CANVAS_PX)
+    if not e.colour:
+        still = render_dwell_canvas(load(e.product_id), e.stretch, e.zoom)
+        bgr = cv2.resize(still, size, interpolation=cv2.INTER_AREA)
+        return cv2.cvtColor(bgr, cv2.COLOR_GRAY2BGR), {"stretch": e.stretch}
+    frames = dwell_runs.load_frames(conn, list(e.colour))
+    unaimed = [f.product_id for f in frames if f.saturn_row is None or f.saturn_col is None]
+    if unaimed:
+        raise RuntimeError(f"dwell still {e.label}: no spice_geometry pointing for {unaimed}")
+    bgr, record = dwell_runs.compose_still(frames, load, masks)
+    lost = " ".join(x for x in (record.get("dropped"), record.get("unaligned")) if x)
+    if bgr is None or lost:
+        why = record.get("skipped") or f"left out {lost}"
+        raise RuntimeError(f"dwell still {e.label} cannot be made as listed: {why}")
+    return bgr, record
+
+
 def _append(path: Path, row: dict, columns: list[str]) -> None:
     frame = pd.DataFrame([row]).reindex(columns=columns)
     frame.to_csv(path, mode="a", header=not path.exists(), index=False)
@@ -152,11 +206,42 @@ def run_colour_export(
     )
     film = set(seq)
     masks = load_masks(mask_dir)
+    times = dict(zip(meta.product_id, meta.t, strict=True))
 
     def place(pid):
         return colour.placed(seq, edit_mode, pid, images_dir)
 
-    # 1. colour frames
+    # 1. dwell stills
+    entries = dwell.load_sequence() if dwell_sequence is None else dwell_sequence
+    filters = dict(zip(meta.product_id, meta.filter_name, strict=True))
+    entries, bad = dwell.check(entries, set(triage.dwell_ids()), filters)
+    if bad:
+        raise RuntimeError("dwell sequence is invalid:\n  " + "\n  ".join(bad))
+
+    def load(pid):
+        with open(pickle_path(images_dir, pid), "rb") as f:
+            return pickle.load(f)
+
+    for e in entries:
+        png = frames_dir / dwell_png_name(e)
+        if png.exists():
+            continue
+        bgr, record = dwell_still(e, conn, load, masks)
+        dist, speed = telemetry[e.product_id]
+        text = colour.caption_text(times[e.product_id], dist, speed, "dwell still")
+        colour.caption(bgr, text + suffix)
+        cv2.imwrite(str(png), bgr)
+        row = {
+            "file": png.name,
+            "kind": "colour" if e.colour else "grey",
+            "frames": " ".join(e.frames),
+            "reference": e.product_id,
+            **record,
+        }
+        _append(out_dir / "dwell.csv", row, DWELL_COLUMNS)
+        print(f"[export-colour] dwell still {png.name}", flush=True)
+
+    # 2. colour frames
     d = meta[meta.product_id.isin(film)].drop(columns="t")
     d = colour.frame_table(d.to_dict("records"))
     groups = colour.plan_groups(d)
@@ -187,7 +272,7 @@ def run_colour_export(
             rate = (time.monotonic() - started) / (k + 1)
             print(f"[{k + 1}/{len(groups)}] {key} ({rate:.1f} s/group)", flush=True)
 
-    # 2. CLEAR fill, from the colour frames that survived. Two groups can make the
+    # 3. CLEAR fill, from the colour frames that survived. Two groups can make the
     # same frame (one's reference channel swapped for the other's anchor); the
     # later write is the file, and the frame counts once.
     ok = pd.read_csv(groups_csv).query("status == 'ok'")
@@ -265,28 +350,6 @@ def run_colour_export(
         )
         _append(clear_csv, row, clear_columns)
 
-    # 3. dwell stills
-    entries = dwell.load_sequence() if dwell_sequence is None else dwell_sequence
-    bad = dwell.validate(entries, set(triage.dwell_ids()))
-    if bad:
-        raise RuntimeError("dwell sequence is invalid:\n  " + "\n  ".join(bad))
-    times = dict(zip(meta.product_id, meta.t, strict=True))
-    entries = dwell.sort_chronologically(entries, times)
-    for e in entries:
-        png = frames_dir / f"dwell_{e.product_id}.png"
-        if png.exists():
-            continue
-        with open(pickle_path(images_dir, e.product_id), "rb") as f:
-            still = render_dwell_canvas(pickle.load(f), e.stretch, e.zoom)
-        size = (config.COLOUR_CANVAS_PX, config.COLOUR_CANVAS_PX)
-        bgr = cv2.cvtColor(
-            cv2.resize(still, size, interpolation=cv2.INTER_AREA), cv2.COLOR_GRAY2BGR
-        )
-        dist, speed = telemetry[e.product_id]
-        text = colour.caption_text(times[e.product_id], dist, speed, "dwell still")
-        colour.caption(bgr, text + suffix)
-        cv2.imwrite(str(png), bgr)
-
     # 4. the sequence: this run's colour frames and planned CLEAR frames that rendered
     meta_by = meta.set_index("product_id")
     names = [("colour", n) for n in col.name]
@@ -332,15 +395,10 @@ def run_colour_export(
 
     for i, (name, kind, p) in enumerate(items):
         if i == at:
-            for e in entries:
+            for e in entries:  # in the sequence file's order
+                stretch = "colour" if e.colour else e.stretch
                 for h in range(e.frame_count(config.EXPORT_FRAMERATE)):
-                    emit(
-                        frames_dir / f"dwell_{e.product_id}.png",
-                        e.product_id,
-                        "dwell",
-                        e.stretch,
-                        h,
-                    )
+                    emit(frames_dir / dwell_png_name(e), e.product_id, "dwell", stretch, h)
         emit(p, name.split("_", 2)[2], kind)
     counts = {k: sum(1 for _, kind, _ in items if kind == k) for k in ("colour", "clear")}
     print(

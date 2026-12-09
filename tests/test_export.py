@@ -959,6 +959,43 @@ def test_since_does_not_splice_the_dwell_section_onto_the_front(
     assert "does not straddle the dwell window" in capsys.readouterr().out
 
 
+def test_the_grey_film_plays_stills_in_file_order_with_a_colour_stand_in(
+    exportable, images_dir, tmp_path, monkeypatch
+):
+    """Turn 45: the file's order, not capture order, and a colour still shown
+    as its reference channel (GREEN, else ORANGE) with the default stretch."""
+    from voyager_flyby import dwell
+
+    wa = config.INSTRUMENT_WA
+    late = ("LATEGREY_GEOMED", datetime(1980, 11, 14, tzinfo=UTC), "CLEAR")
+    violet = ("EARLYVIO_GEOMED", datetime(1980, 11, 13, tzinfo=UTC), "VIOLET")
+    green = ("EARLYGRN_GEOMED", datetime(1980, 11, 13, 0, 4, tzinfo=UTC), "GREEN")
+    for pid, t, f in (late, violet, green):
+        _add(exportable, images_dir, pid, t, wa, filter_name=f)
+    exportable.commit()
+    monkeypatch.setattr(
+        "voyager_flyby.triage.dwell_ids",
+        lambda: ["LATEGREY_GEOMED", "EARLYVIO_GEOMED", "EARLYGRN_GEOMED"],
+    )
+    entries = [
+        dwell.DwellEntry("LATEGREY_GEOMED", 0.2, "flat", 1.0, ""),
+        dwell.DwellEntry(
+            "", 0.2, dwell.DEFAULT_STRETCH, 1.0, "", ("EARLYVIO_GEOMED", "EARLYGRN_GEOMED")
+        ),
+    ]
+    out_dir = run_export(
+        "basic",
+        conn=exportable,
+        images_dir=images_dir,
+        output_root=tmp_path / "output",
+        run_ffmpeg=False,
+        dwell_sequence=entries,
+    )
+    held = [(r["product_id"], r["stretch"]) for r in _manifest(out_dir) if r["kind"] == "dwell"]
+    n = entries[0].frame_count(config.EXPORT_FRAMERATE)
+    assert held == [("LATEGREY_GEOMED", "flat")] * n + [("EARLYGRN_GEOMED", "equalized")] * n
+
+
 # --------------------------------------------------------------------------
 # an unnormalized frame must not vanish from the film (CR-3)
 # --------------------------------------------------------------------------

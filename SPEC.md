@@ -423,7 +423,8 @@ check behind `inv geometry-snapshot` / `inv geometry-diff` (*Invoke tasks*).
   `data/inputs/image_quality_labels.json` — the hand review's verdict, reason,
   note, measured triage class and dwell flag for all 245 reviewed frames (159
   good, 86 bad, 109 dwell candidates) — and `data/inputs/dwell_sequence.json`,
-  which selects which of those candidates reach the film and for how long. The
+  the dwell section's play list: which stills made from those candidates reach
+  the film, in what order, and for how long. The
   labels file is the **single quality input**: `qc` flags `verdict == "bad"`,
   `inv excluded` renders the rejections, and the dwell machinery reads the same
   file. Two earlier lists were deleted once it existed — `saturn_bad_images.json`
@@ -1530,9 +1531,9 @@ The analysis-by-synthesis tools of turns 25-29 (a synthetic Saturn renderer,
 a pose sweep, and a translation-recovery test of `register`'s matching core) are
 retired (`retired/turn42/`; their findings are `KI-38` to `KI-41`).
 
-The current frame list is **8,775 sources** which, with the dwell section's 150
-held frames spliced in (5 stills of 3 s at 10 fps), becomes **8,925 output
-frames — 14:53 at 10 fps**.
+The current frame list is **8,775 sources** which, with the dwell section's 300
+held frames spliced in (3 stills of 10 s at 10 fps), becomes **9,075 output
+frames — 15:08 at 10 fps**.
 
 Measured cost depends on the recipe, because rotation is a second resampling
 pass over the whole canvas. Most recently measured, `saturn_stabilized` runs at
@@ -1578,9 +1579,10 @@ frame,product_id,image_time,instrument,filter_name,kind,centering,stretch,hold_i
 ```
 
 `kind` is `video` or `dwell`; `stretch` is `pipeline` for video frames and the
-entry's named stretch for a held still; `hold_index` counts output frames within
-a hold, so each of the 30 identical PNGs of one dwell still (3 s at 10 fps)
-resolves on its own.
+entry's named stretch for a held still (`colour` for a colour still in the
+colour film); `hold_index` counts output frames within a hold, so each of the
+100 identical PNGs of one dwell still (10 s at 10 fps) resolves on its own. A
+colour still's rows name its reference channel as `product_id`.
 It exists because a frame number stops resolving the moment the database moves
 on — `is_used` changes and the mapping from index to `product_id` is void — so a
 render has to carry its own index rather than have one reconstructed later. One
@@ -1644,17 +1646,41 @@ Frame numbers are zero-padded to 5 digits, starting at `00000`.
 
 **The dwell section.** Between `DWELL_WINDOW_START` (1980-11-12 09:55:46) and
 `DWELL_WINDOW_END` (1980-11-15 08:19:47) the timelapse stops: frame selection
-(`placement.select_rows`) drops everything strictly inside the window, and the frames listed in
+(`placement.select_rows`) drops everything strictly inside the window, and the stills listed in
 `data/inputs/dwell_sequence.json` are played instead, each held for its own
 `hold_seconds` (defaulting to `config.DWELL_HOLD_SECONDS`, 3.0 s). The section
-has no fixed duration — it is that hold times however many stills are enabled.
+has no fixed duration — it is the sum of the enabled stills' holds.
 Both endpoint frames remain as video. The cuts are hard.
 
 Near closest approach the cadence collapses and the scan platform swings, so
 those frames never read as motion; holding a few of them long enough to look at
-is the point. The stills play in **capture order**, sorted by
-`image_time` before rendering rather than in the order the file happens to list
-them. A dwell still is placed by identity — source-centred, unrotated, scaled by
+is the point. The stills play in **the order the file lists them** (turn 45;
+before that they were sorted by capture time), so arranging the section is
+editing the file.
+
+**The sequence file** (`dwell.load_sequence`) is the play list and nothing more:
+one entry per still, one per line, in play order. An entry is one of two kinds:
+
+```json
+{"colour": ["C3492832_GEOMED", "C3492836_GEOMED", "C3492840_GEOMED"], "hold_seconds": 10, "note": "..."}
+{"product_id": "C3483201_GEOMED", "stretch": "asinh", "hold_seconds": 10, "note": "..."}
+```
+
+- A **grey still**, `product_id`: one frame, drawn with a named `stretch`
+  (default `equalized`) and an optional `zoom`.
+- A **colour still**, `colour`: a colour set's frames, composed by the colour
+  film as `inv dwell-runs` composes it (see *Colour film* below). It takes no
+  `stretch` or `zoom`; loading refuses either. Its **reference channel** — GREEN,
+  else ORANGE (`dwell.REFERENCE_FILTERS`), the channel the others are placed
+  on — dates and captions it. The grey film cannot composite colour, so it
+  shows the reference channel instead, with the default stretch (`KI-78`).
+  Both films therefore have the same section: same stills, order and length.
+
+`hold_seconds`, `note` and `enabled` (`false` benches an entry without deleting
+it) are optional on either kind. An entry with both or neither of `product_id`
+and `colour` fails to load, naming its position.
+
+A grey dwell still is placed by identity — source-centred, unrotated, scaled by
 its own `zoom` — and rescaled by its own named `stretch`, one of the five
 `triage` functions. `zoom` defaults to `canvas / source = 2.0`, which scales
 the 1000 px source to the 2000 px canvas exactly. **A dwell still is never
@@ -1672,18 +1698,25 @@ A still is rendered once and its PNG copied for the remainder of its hold, so
 ffmpeg still sees one gapless numbered sequence at a fixed frame rate. The same
 `repeat` mechanism is what temporal re-spacing will need later.
 
-Every `product_id` in the sequence must be flagged `dwell_candidate` in
-`image_quality_labels.json`, and every pickle must exist, both checked before
-rendering starts rather than discovered part-way through a run.
+Both exports check the sequence before rendering starts (`dwell.check`), rather
+than discovering a problem part-way through a run: every frame an entry names
+must be flagged `dwell_candidate` in `image_quality_labels.json`; a colour set
+must use colour filters only (ORANGE, GREEN, BLUE, VIOLET), none twice, with
+GREEN or ORANGE and BLUE or VIOLET; the same still may not be listed twice
+(a frame may appear both in a colour still and as a grey still of its own); and
+every pickle the grey film reads must exist. `check` also fills in each colour
+entry's reference channel.
 
 **Being a candidate is what keeps a frame in the film.** The window has already
 removed these frames from the video, so a frame that is kept but left out of the
 dwell sequence appears nowhere. All 93 frames inside the window are candidates
-for that reason; the pool is 109 in all, and the sequence currently enables 5 —
-a seeded-random sample rather than a chosen cut (`KI-20`), 15 s of held stills
-spliced in after output frame 5,419. Sixteen of the 109 were captured outside the
-window the section plays in, so enabling one makes the film jump in time
-(`KI-19`).
+for that reason; the pool is 109 in all. The sequence currently holds three
+colour stills, picked by hand from `inv dwell-runs` — run 09 (1980-11-12
+11:22–11:29, violet green orange), run 11 (11-12 18:02–18:07, violet green) and
+run 22 (11-14 00:11–00:22, blue violet orange) — in capture order, 10 s each.
+Sixteen of the 109 were captured outside the window the section plays in, so
+listing one makes the film jump in time (`KI-19`); none of the current three is
+among them.
 
 **Named recipes only.** No `--through-stage` flag; adding a new export shape means
 adding a new named recipe. `--no-annotate`, `--triage`, `--compare`, `--limit`,
@@ -1697,8 +1730,8 @@ respectively.
 
 The film's colour version: colour composites from the ORANGE, GREEN, BLUE and
 VIOLET frames nearest in time, grey CLEAR frames in the gaps where no colour was
-taken, and the dwell stills, in time order at `EXPORT_FRAMERATE` on a
-`COLOUR_CANVAS_PX` canvas (1000 px). The pixel work is `colour.py`; the run is
+taken, in time order, and the dwell stills spliced in where the timelapse stops,
+at `EXPORT_FRAMERATE` on a `COLOUR_CANVAS_PX` canvas (1000 px). The pixel work is `colour.py`; the run is
 `export_colour.run_colour_export`. Like `inv export` it is untracked, runs no
 stage, writes a fresh `output/export_colour_<stamp>/`, re-enters one with
 `--resume`, narrows the frame list with `--limit`/`--since`/`--until`, and
@@ -1782,12 +1815,35 @@ was `0.5`) widens that lifted range downward, which is also what raises the
 rings' brightness and contrast. An unclipped CLEAR frame is drawn to its own
 top.
 
-**Dwell stills.** The enabled entries of `data/inputs/dwell_sequence.json`,
-drawn as the greyscale export draws them (`export.render_dwell_canvas`, each
-with its own stretch), resized to `COLOUR_CANVAS_PX`, are spliced in before the
-first frame at or after `DWELL_WINDOW_END` (only when the sequence has frames on
-both sides of the window), each held for its `hold_seconds`. Each still is drawn from one source frame, as the greyscale
-export draws it — dwell stills are not composited in colour.
+**Dwell stills (turn 45).** The enabled entries of
+`data/inputs/dwell_sequence.json` are rendered **first**, before the colour pass,
+so that a still that cannot be made stops the run in seconds rather than after
+35 minutes (`export_colour.dwell_still`):
+
+- a **colour still** is composed from its frames by `dwell_runs.compose_still`,
+  exactly as `inv dwell-runs` composes it (aim shift, ECC alignment, reseau
+  refill, `colour.to_rgb` at `COLOUR_SATURATION`; see *Dwell runs and colour
+  stills*). The film shows exactly the channels the entry names: if the composer
+  skips the set, drops a channel for an uneven sky, or cannot align one, the run
+  stops and names the entry, and the entry is edited — the film never quietly
+  shows a different picture from the one that was picked. Every frame must have
+  `spice_geometry` pointing;
+- a **grey still** is drawn as the greyscale export draws it
+  (`export.render_dwell_canvas`, its own stretch) and resized to
+  `COLOUR_CANVAS_PX`.
+
+Either is captioned `dwell still` with its (reference) frame's time, speed and
+distance, and written to `frames/` under a name that carries everything that
+decides its pixels (`export_colour.dwell_png_name`):
+`dwell_colour_<id>_<id>[_<id>…].png`, or `dwell_<id>_<stretch>[_zoom<z>].png`
+(ids without `_GEOMED`). A resumed run therefore never reuses a still whose
+entry has changed; the hold is not in the name, since it changes only how long
+a still shows. `dwell.csv` records one row per rendered still: file, kind,
+frames, reference, stretch, the channels used, and each channel's ECC
+correction. In the sequence pass the stills are spliced in, in the file's
+order, before the first frame at or after `DWELL_WINDOW_END` (only when the
+frame list has frames on both sides of the window), each held for its
+`hold_seconds`.
 
 **Departure decimation (turn 43).** `export_colour.decimate_range`, applied in
 the sequence pass, drops every other colour/CLEAR frame (by position, not by
@@ -1799,12 +1855,12 @@ from the final sequence; passes 1–3 still compose and write every frame (so
 render time is unaffected), and the drop happens only when the sequence is
 assembled.
 
-**Output.** `frames/colour_<tag>.png`, `frames/clear_<tag>.png` and
-`frames/dwell_<product_id>.png`, where `<tag>` is `YYYYmmdd_HHMMSS_<product_id>`
+**Output.** `frames/colour_<tag>.png`, `frames/clear_<tag>.png` and the dwell
+stills' `frames/dwell_*.png`, where `<tag>` is `YYYYmmdd_HHMMSS_<product_id>`
 of the frame's time (a colour frame's is its reference channel's) and the
 sequence's sort key; `groups.csv` (one row per group: its channels' product ids,
 the fallbacks, the frames rejected, each channel's shift and response, or why it
-was skipped) and `clear_frames.csv`; `images/image_NNNNN.png` and `frames.csv`
+was skipped), `clear_frames.csv` and `dwell.csv`; `images/image_NNNNN.png` and `frames.csv`
 (the `FrameManifest`, kinds `colour`, `clear` and `dwell`), rebuilt on every run;
 `video.mp4`. Two groups can produce the same frame: when a group's reference
 channel fails the sky test and its replacement is another group's anchor, both
@@ -1837,8 +1893,12 @@ are written for a 1000 px canvas and scaled by `COLOUR_CANVAS_PX / 1000`.
 
 A review output for choosing dwell stills, not a stage: nothing reads it and it
 has no table. It depends on `ingest` and `repair_mask`, reads `spice_geometry`,
-and takes about a minute. The film is unchanged by it; the stills that play are
-still those enabled in `data/inputs/dwell_sequence.json`, in greyscale.
+and takes about a minute. Running it changes nothing in the film. A colour still
+chosen from it reaches the film by listing its frames (the `product_ids` column
+of `index.csv`) as a `colour` entry in `data/inputs/dwell_sequence.json`; the
+colour film then composes it with the same function, so the film shows the same
+picture, captioned. Frames used by an entry of the sequence, including every
+channel of a colour still, are labelled "selected" on their sheets.
 
 **Runs.** The dwell candidates (`dwell_candidate` in the labels file, 109) in
 time order, split wherever the camera changes or the gap to the previous
@@ -2474,10 +2534,10 @@ error), `KI-6` (CoG diagnostics not comparable across the dataset), `KI-11`
 valid faint ring frame the normalizer destroys), `KI-14` (the second camera cut
 trades resolution for framing over 785 frames), `KI-15` (excluding the rare
 filters thins the wide-angle cadence), `KI-16` (some C-kernel records are fresh
-but wrong, so twenty good frames render blank), `KI-19` (the dwell section plays
-stills captured outside the window it occupies), `KI-20` (the enabled stills are
-a seeded-random sample, not a curated cut), `KI-21` (the hand review covers
-245 products of 17,364; everything else is unreviewed).
+but wrong, so twenty good frames render blank), `KI-19` (the dwell section may
+play stills captured outside the window it occupies), `KI-21` (the hand review
+covers 245 products of 17,364; everything else is unreviewed), `KI-78` (the grey
+film shows a colour dwell still as one grey channel).
 
 One factual constraint worth stating here rather than as an issue: **the PDS
 archives contain no camera pointing.** `INDEX.TAB` / `CUMINDEX.TAB` carry only

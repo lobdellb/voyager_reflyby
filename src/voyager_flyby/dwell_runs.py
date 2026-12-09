@@ -32,7 +32,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from voyager_flyby import colour, config, triage
+from voyager_flyby import colour, config, dwell, triage
 from voyager_flyby.stages.repair_mask import camera_of, load_masks
 
 COLOUR_FILTERS = set(colour.FILTERS)  # ORANGE, GREEN, BLUE, VIOLET
@@ -145,7 +145,7 @@ def compose_still(
     """(BGR uint8 still, record), or (None, record with `skipped`)."""
     by = {f.filter_name: f for f in s}
     record: dict = {"dropped": "", "skipped": ""}
-    ref_name = "GREEN" if "GREEN" in by else "ORANGE"
+    ref_name = dwell.reference_filter(by)
     ref = by[ref_name]
     zoom = config.COLOUR_CANVAS_PX / SOURCE_PX
     centre = SOURCE_PX / 2
