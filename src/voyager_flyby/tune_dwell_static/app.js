@@ -186,17 +186,27 @@ function optionText(s) {
   return `${s.tuned ? "✓" : " "}${s.selected ? "●" : " "} ${s.product_id.split("_")[0]} ${s.time.slice(0, 16)} ${s.filter}`;
 }
 
+// With "show only selected" ticked, the menu, ←/→ and the count go through the
+// stills selected as saved. The still on screen stays in the menu even if it is
+// not selected, so deselecting it does not pull it out from under you.
+function visible(s) {
+  return !$("onlySelected").checked || s.selected;
+}
+
 function fillMenu() {
   const sel = $("still");
-  const at = sel.value;
   sel.innerHTML = "";
   for (const s of stills) {
+    if (!visible(s) && s.product_id !== cur?.product_id) continue;
     const o = document.createElement("option");
     o.value = s.product_id;
     o.textContent = optionText(s);
     sel.append(o);
   }
-  if (at) sel.value = at;
+  if (cur) sel.value = cur.product_id;
+  const shown = stills.filter(visible);
+  const k = shown.findIndex((s) => s.product_id === cur?.product_id);
+  $("count").textContent = `image ${k >= 0 ? k + 1 : "–"} / ${shown.length}`;
 }
 
 async function loadStill(pid) {
@@ -217,7 +227,7 @@ async function loadStill(pid) {
   } else {
     st = { untuned: true, curve: "linear", black: d.black, white: d.white, params: {} };
   }
-  $("still").value = pid;
+  fillMenu();
   $("selected").checked = data.selected;
   $("info").textContent = [data.product_id, data.time, `${data.camera} ${data.filter}`,
     `${data.exposure}s`, data.note].filter(Boolean).join("   ");
@@ -239,9 +249,11 @@ function leaveOk() {
 
 function go(delta) {
   const i = stills.findIndex((s) => s.product_id === cur.product_id);
-  const j = i + delta;
-  if (j < 0 || j >= stills.length || !leaveOk()) return;
-  loadStill(stills[j].product_id);
+  for (let j = i + delta; j >= 0 && j < stills.length; j += delta) {
+    if (!visible(stills[j])) continue;
+    if (leaveOk()) loadStill(stills[j].product_id);
+    return;
+  }
 }
 
 async function save() {
@@ -345,6 +357,14 @@ async function main() {
     schedule();
   });
   $("selected").addEventListener("change", (e) => { e.target.blur(); markDirty(); });
+  $("onlySelected").addEventListener("change", (e) => {
+    e.target.blur();
+    if (e.target.checked && !stills.some((s) => s.selected)) {
+      e.target.checked = false;
+      setStatus("no still is selected yet", true);
+    }
+    fillMenu();
+  });
   $("save").addEventListener("click", save);
   $("logCounts").addEventListener("change", (e) => { e.target.blur(); refresh(); });
   for (const id of ["imgL", "imgR", "imgRalt"]) $(id).addEventListener("mousemove", readout);

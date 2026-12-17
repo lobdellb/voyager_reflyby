@@ -1,8 +1,23 @@
 {
   "description": "The dwell section: the stills that play, in the order listed, where the timelapse stops (config.DWELL_WINDOW_START to DWELL_WINDOW_END). A colour still names its frames, \"colour\": [product ids], and is composed as `inv dwell-runs` composes it. A grey still names one frame, \"product_id\", with an optional \"zoom\"; how it looks (black point, white point, curve) comes from data/inputs/dwell_grey_tuning.json (inv tune-dwell), and an untuned one is linear between the film's 1%/99% points. Every frame must be flagged dwell_candidate in image_quality_labels.json. On either kind: hold_seconds (default config.DWELL_HOLD_SECONDS), note, and enabled (false benches an entry without deleting it).",
   "sequence": [
+    {"product_id": "C3483201_GEOMED"},
+    {"product_id": "C3492654_GEOMED"},
+    {"product_id": "C3492658_GEOMED"},
+    {"product_id": "C3492707_GEOMED"},
+    {"product_id": "C3492714_GEOMED"},
+    {"product_id": "C3492728_GEOMED"},
+    {"product_id": "C3492734_GEOMED"},
+    {"product_id": "C3492746_GEOMED"},
+    {"product_id": "C3492817_GEOMED"},
+    {"product_id": "C3492821_GEOMED"},
+    {"product_id": "C3492832_GEOMED"},
     {"colour": ["C3492832_GEOMED", "C3492836_GEOMED", "C3492840_GEOMED"], "hold_seconds": 10, "note": "run 09, 1980-11-12 11:22-11:29, violet green orange"},
     {"colour": ["C3493654_GEOMED", "C3493701_GEOMED"], "hold_seconds": 10, "note": "run 11, 1980-11-12 18:02-18:07, violet green"},
-    {"colour": ["C3497436_GEOMED", "C3497443_GEOMED", "C3497450_GEOMED"], "hold_seconds": 10, "note": "run 22, 1980-11-14 00:11-00:22, blue violet orange"}
+    {"product_id": "C3493701_GEOMED"},
+    {"product_id": "C3493827_GEOMED"},
+    {"product_id": "C3494048_GEOMED"},
+    {"colour": ["C3497436_GEOMED", "C3497443_GEOMED", "C3497450_GEOMED"], "hold_seconds": 10, "note": "run 22, 1980-11-14 00:11-00:22, blue violet orange"},
+    {"product_id": "C3497504_GEOMED"}
   ]
 }

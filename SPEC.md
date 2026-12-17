@@ -2303,6 +2303,13 @@ counts; ←/→ go to the previous/next still (asking first if there are unsaved
 changes); Ctrl+S saves. "1%/99%" puts the points back; "untuned" returns to the
 untuned look. The menu marks each still ✓ tuned and ● selected.
 
+The bar at the top shows `image <n> / <count>` (turn 47). Ticking **show only
+selected** narrows the menu, ←/→ and the count to the stills selected as saved
+(not the unsaved state of the "selected" box); the still on screen stays in the
+menu even if it is not one of them, and its count reads `–`, so deselecting it
+does not pull it out from under you. The box refuses to tick while nothing is
+selected.
+
 **Save** (`tune_dwell.save`) stores the still's look in the tuning file and its
 **selection** in `dwell_sequence.json`, re-reading both files first so a hand
 edit made while the tool is open survives. Selecting inserts a plain

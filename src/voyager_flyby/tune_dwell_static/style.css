@@ -67,6 +67,12 @@ figcaption {
   image-rendering: pixelated;
 }
 
+/* `display: block` above would otherwise override the hidden attribute, which
+   is how Space swaps the right pane between tuned and original */
+.pane img[hidden] {
+  display: none;
+}
+
 /* 1:1: both panes scroll together over the full-resolution still */
 #panes.zoom .pane {
   overflow: auto;

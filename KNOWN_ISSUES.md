@@ -98,7 +98,7 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-77 | Dwell colour stills align channels by translation only, and some sets cannot be aligned | Limitation | Open (turn 44; accepted for the three in the film, turn 45) |
 | KI-78 | The grey film shows a colour dwell still as one grey channel | Compromise | Open (deliberate, turn 45; stand-in drawn with its tuning or linear 1%/99% since turn 46) |
 | KI-79 | Two stills on the grey tuning menu are guesses at mistyped IDs | Compromise | Open (turn 46) |
-| KI-80 | The tuning page's interaction has no automated tests | Limitation | Open (turn 46) |
+| KI-80 | The tuning page's interaction has no automated tests | Limitation | Open (turn 46; one bug found in use and fixed, turn 47) |
 | KI-81 | `inv tune-dwell` rewrites `dwell_sequence.json` in its own layout | Compromise | Open (deliberate, turn 46) |
 
 ---
@@ -3541,7 +3541,7 @@ the file's `product_id` if wrong).
 
 ## KI-80 — The tuning page's interaction has no automated tests
 
-**Category:** Limitation **Status:** Open (turn 46)
+**Category:** Limitation **Status:** Open (turn 46; one bug found in use and fixed, turn 47)
 **Found:** turn 46 **Where:** `src/voyager_flyby/tune_dwell_static/app.js`
 
 Everything behind the page is tested — the curves, the tuning file, the save and
@@ -3551,8 +3551,19 @@ unsaved-changes guards, histogram drawing) is not: the project has no browser te
 harness, as with the jump tool's page. At build time it was only checked that
 `app.js` parses and that the real server serves the page, its files and the menu.
 
-**Closes when** a browser test harness exists, or never if the page stays small
-enough to check by hand.
+It cost what it predicted. On first use Bryce saw a third picture under the tuned
+one: the original, kept hidden for the Space blink, was always shown, because the
+stylesheet's `display: block` for pane images overrode the `hidden` attribute, so
+Space did nothing visible either. Turn 47 fixed it and drove the page once in
+headless Chromium (`scratch/turn47_page_check.py`, Playwright's cached browser,
+temp copies of both input files): load, blink, ←/→, the new "show only
+selected" filter and counter, deselect-and-save while filtered, and the refusal
+with nothing selected — all as intended. That check is not in the suite: it
+needs Playwright and a browser, which `pre-commit` does not have.
+
+**Closes when** a browser test harness exists (e.g. that script as an
+`integration`-marked test), or never if the page stays small enough to check
+by hand.
 
 ---
 
