@@ -36,7 +36,7 @@ DWELL_GREY_TUNING_JSON = REPO_ROOT / "data/inputs/dwell_grey_tuning.json"
 # How long a dwell still is held, unless its entry overrides it. There is no
 # budget for the section as a whole: it lasts this long times however many
 # stills are enabled.
-DWELL_HOLD_SECONDS = 3.0
+DWELL_HOLD_SECONDS = 4.0
 # The timelapse stops between these two frames and the dwell stills play instead.
 # Both endpoints are themselves rendered as video; only what lies strictly
 # between them is replaced. Chosen by eye from an export -- see turns/11/brief.md.

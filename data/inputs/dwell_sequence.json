@@ -12,12 +12,12 @@
     {"product_id": "C3492817_GEOMED"},
     {"product_id": "C3492821_GEOMED"},
     {"product_id": "C3492832_GEOMED"},
-    {"colour": ["C3492832_GEOMED", "C3492836_GEOMED", "C3492840_GEOMED"], "hold_seconds": 10, "note": "run 09, 1980-11-12 11:22-11:29, violet green orange"},
-    {"colour": ["C3493654_GEOMED", "C3493701_GEOMED"], "hold_seconds": 10, "note": "run 11, 1980-11-12 18:02-18:07, violet green"},
+    {"colour": ["C3492832_GEOMED", "C3492836_GEOMED", "C3492840_GEOMED"], "note": "run 09, 1980-11-12 11:22-11:29, violet green orange"},
+    {"colour": ["C3493654_GEOMED", "C3493701_GEOMED"], "note": "run 11, 1980-11-12 18:02-18:07, violet green"},
     {"product_id": "C3493701_GEOMED"},
     {"product_id": "C3493827_GEOMED"},
     {"product_id": "C3494048_GEOMED"},
-    {"colour": ["C3497436_GEOMED", "C3497443_GEOMED", "C3497450_GEOMED"], "hold_seconds": 10, "note": "run 22, 1980-11-14 00:11-00:22, blue violet orange"},
+    {"colour": ["C3497436_GEOMED", "C3497443_GEOMED", "C3497450_GEOMED"], "note": "run 22, 1980-11-14 00:11-00:22, blue violet orange"},
     {"product_id": "C3497504_GEOMED"}
   ]
 }

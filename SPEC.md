@@ -1539,9 +1539,9 @@ The analysis-by-synthesis tools of turns 25-29 (a synthetic Saturn renderer,
 a pose sweep, and a translation-recovery test of `register`'s matching core) are
 retired (`retired/turn42/`; their findings are `KI-38` to `KI-41`).
 
-The current frame list is **8,775 sources** which, with the dwell section's 300
-held frames spliced in (3 stills of 10 s at 10 fps), becomes **9,075 output
-frames — 15:08 at 10 fps**.
+The current frame list is **8,775 sources** which, with the dwell section's 720
+held frames spliced in (18 stills of 4 s at 10 fps), becomes **9,495 output
+frames — 15:50 at 10 fps**.
 
 Measured cost depends on the recipe, because rotation is a second resampling
 pass over the whole canvas. Most recently measured, `saturn_stabilized` runs at
@@ -1590,7 +1590,7 @@ frame,product_id,image_time,instrument,filter_name,kind,centering,stretch,hold_i
 a held grey still, its tuning's slug (`tone.slug`: `default` when untuned, else
 `<curve>-<8 hex>`, a hash of the settings) — `colour` for a colour still in the
 colour film; `hold_index` counts output frames within a hold, so each of the
-100 identical PNGs of one dwell still (10 s at 10 fps) resolves on its own. A
+40 identical PNGs of one dwell still (4 s at 10 fps) resolves on its own. A
 colour still's rows name its reference channel as `product_id`.
 It exists because a frame number stops resolving the moment the database moves
 on — `is_used` changes and the mapping from index to `product_id` is void — so a
@@ -1657,7 +1657,7 @@ Frame numbers are zero-padded to 5 digits, starting at `00000`.
 `DWELL_WINDOW_END` (1980-11-15 08:19:47) the timelapse stops: frame selection
 (`placement.select_rows`) drops everything strictly inside the window, and the stills listed in
 `data/inputs/dwell_sequence.json` are played instead, each held for its own
-`hold_seconds` (defaulting to `config.DWELL_HOLD_SECONDS`, 3.0 s). The section
+`hold_seconds` (defaulting to `config.DWELL_HOLD_SECONDS`, 4.0 s). The section
 has no fixed duration — it is the sum of the enabled stills' holds.
 Both endpoint frames remain as video. The cuts are hard.
 
@@ -1726,14 +1726,18 @@ unordered black/white point, or a frame listed twice.
 **Being a candidate is what keeps a frame in the film.** The window has already
 removed these frames from the video, so a frame that is kept but left out of the
 dwell sequence appears nowhere. All 93 frames inside the window are candidates
-for that reason; the pool is 109 in all. The sequence currently holds three
-colour stills, picked by hand from `inv dwell-runs` — run 09 (1980-11-12
-11:22–11:29, violet green orange), run 11 (11-12 18:02–18:07, violet green) and
-run 22 (11-14 00:11–00:22, blue violet orange) — in capture order, 10 s each.
+for that reason; the pool is 109 in all. The sequence currently holds 18
+stills in capture order, colour and grey interleaved, each held for the default
+4 s (72 s in all): three colour stills picked by hand from `inv dwell-runs` — run
+09 (1980-11-12 11:22–11:29, violet green orange), run 11 (11-12 18:02–18:07,
+violet green) and run 22 (11-14 00:11–00:22, blue violet orange) — and the 15 grey
+stills Bryce tuned and selected in `inv tune-dwell`, 14 with `hist_blend` and one
+`linear`. Two frames play twice, back to back: `C3492832` as a grey still just
+before the run 09 colour still that uses it, and `C3493701` just after run 11.
 Sixteen of the 109 were captured outside the window the section plays in, so
-listing one makes the film jump in time (`KI-19`); none of the current three is
-among them. Five of the 38 grey stills on the tuning menu are (their notes say
-so).
+listing one makes the film jump in time (`KI-19`). One of the current 18 is: the
+section opens with `C3483201`, from 1980-11-09; four more of the 38 grey stills
+on the tuning menu are outside it too (their notes say so).
 
 **Named recipes only.** No `--through-stage` flag; adding a new export shape means
 adding a new named recipe. `--no-annotate`, `--triage`, `--compare`, `--limit`,

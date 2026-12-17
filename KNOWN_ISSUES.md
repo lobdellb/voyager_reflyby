@@ -37,7 +37,7 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-16 | Some C-kernel records are fresh but wrong, putting Saturn thousands of px off-frame | Defect | Open — export half fixed in turn 14 |
 | KI-17 | `saturn_bad_images.json` records a verdict with no reason and no alternative to exclusion | Compromise | **Fixed in turn 11** |
 | KI-18 | GEOMED carries a fixed grid of reseau-removal patches, which smear on sharp edges | Limitation | Open (external) — correlator warning corrected in turn 17; repaired in the colour film (turn 42) except on CLEAR frames; parked (turn 43) |
-| KI-19 | The dwell section may play stills captured outside the window it occupies | Compromise | Open (deliberate; latent — no current still is outside) |
+| KI-19 | The dwell section may play stills captured outside the window it occupies | Compromise | Open (deliberate; on screen since 2026-12-17 — the section opens with a 11-09 still, accepted for now) |
 | KI-20 | The enabled dwell stills are a seeded-random sample, not a curated cut | Compromise | Fixed in turn 45 |
 | KI-21 | The hand review covers 245 of 17,364 products; the rest is unreviewed | Limitation | Open |
 | KI-22 | The uncovered canvas rendered as a flickering grey, not black | Defect | **Fixed in turn 12** |
@@ -1007,7 +1007,7 @@ clean, in another CLEAR frame) rather than a spectral one; not designed.
 
 ## KI-19 — The dwell section may play stills captured outside the window it occupies
 
-**Category:** Compromise **Status:** Open (deliberate; latent — no current still is outside) **Found:** turn 11
+**Category:** Compromise **Status:** Open (deliberate; on screen since 2026-12-17 — the section opens with a 11-09 still, accepted for now) **Found:** turn 11
 **Where:** `data/inputs/dwell_sequence.json`, `src/voyager_flyby/dwell.py`
 
 The dwell section replaces the timelapse between 1980-11-12 09:55:46 and
@@ -1035,7 +1035,7 @@ The timeline structure supports (b) and (c) unchanged; neither is foreclosed.
 Nothing is lost by deferring the decision until the section has been watched,
 which is the point of shipping it plainly first.
 
-**Currently invisible:** the three stills in the sequence (turn 45: colour
+**Latent until 2026-12-17:** the three stills in the sequence (turn 45: colour
 stills from 1980-11-12 11:22, 11-12 18:02 and 11-14 00:11) all lie inside the
 window, so the defect is latent rather than on screen. Listing any of the
 sixteen makes it visible immediately — e.g. the grey picks from 1980-11-09 and
@@ -1045,6 +1045,11 @@ Since turn 46 five of those sixteen are on the grey tuning menu
 (`data/inputs/dwell_grey_tuning.json`, captured 1980-11-09 and 11-10), each with
 a note saying so; selecting one in `inv tune-dwell` makes this visible. The tool
 inserts it in capture order, i.e. at the start of the section.
+
+**On screen since 2026-12-17.** Bryce selected one of them, `C3483201` (1980-11-09
+06:10, narrow-angle CLEAR), so the dwell section now opens with a frame from three
+days before the cut, then plays on in capture order from 11-12 10:04. Told so, he
+accepted it for now and reserved the right to change his mind (turn 48).
 
 
 ---
