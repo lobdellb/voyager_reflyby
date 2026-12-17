@@ -11,7 +11,7 @@ frames survived:
 
 1. **dwell stills** (`data/inputs/dwell_sequence.json`): a colour still
    composed from its frames (`dwell_runs.compose_still`), a grey one drawn with
-   its own stretch -> `frames/<dwell_png_name>` and a row each in `dwell.csv`.
+   its own tone (`tone.py`) -> `frames/<dwell_png_name>` and a row each in `dwell.csv`.
    First, so that a still that cannot be made stops the run in seconds, not
    after the long passes;
 2. **colour frames** -> `frames/colour_<tag>.png` and a row per group in
@@ -41,7 +41,7 @@ import cv2
 import numpy as np
 import pandas as pd
 
-from voyager_flyby import colour, config, dwell, dwell_runs, triage
+from voyager_flyby import colour, config, dwell, dwell_runs, tone, triage
 from voyager_flyby.export import (
     STALE_BANNER,
     FrameManifest,
@@ -123,7 +123,7 @@ def dwell_png_name(e: dwell.DwellEntry) -> str:
     if e.colour:
         return "dwell_colour_" + "_".join(pid.split("_")[0] for pid in e.colour) + ".png"
     zoom = "" if e.zoom == dwell.DEFAULT_ZOOM else f"_zoom{e.zoom:g}"
-    return f"dwell_{e.product_id.split('_')[0]}_{e.stretch}{zoom}.png"
+    return f"dwell_{e.product_id.split('_')[0]}_{tone.slug(e.tone)}{zoom}.png"
 
 
 def dwell_still(
@@ -132,16 +132,16 @@ def dwell_still(
     """(uncaptioned BGR still at `COLOUR_CANVAS_PX`, what it is made of).
 
     A grey still is drawn as the grey film draws it (`render_dwell_canvas`, its
-    own stretch), then resized. A colour still is composed from its frames as
+    own tone from the tuning file), then resized. A colour still is composed from its frames as
     `inv dwell-runs` composes it. The film must show exactly the channels the
     entry names, so this raises when the composer skips the set, or leaves out
     any of its channels -- the entry is edited, rather than the film quietly
     showing a different picture from the one that was picked."""
     size = (config.COLOUR_CANVAS_PX, config.COLOUR_CANVAS_PX)
     if not e.colour:
-        still = render_dwell_canvas(load(e.product_id), e.stretch, e.zoom)
+        still = render_dwell_canvas(load(e.product_id), e.tone, e.zoom)
         bgr = cv2.resize(still, size, interpolation=cv2.INTER_AREA)
-        return cv2.cvtColor(bgr, cv2.COLOR_GRAY2BGR), {"stretch": e.stretch}
+        return cv2.cvtColor(bgr, cv2.COLOR_GRAY2BGR), {"stretch": tone.slug(e.tone)}
     frames = dwell_runs.load_frames(conn, list(e.colour))
     unaimed = [f.product_id for f in frames if f.saturn_row is None or f.saturn_col is None]
     if unaimed:
@@ -396,7 +396,7 @@ def run_colour_export(
     for i, (name, kind, p) in enumerate(items):
         if i == at:
             for e in entries:  # in the sequence file's order
-                stretch = "colour" if e.colour else e.stretch
+                stretch = "colour" if e.colour else tone.slug(e.tone)
                 for h in range(e.frame_count(config.EXPORT_FRAMERATE)):
                     emit(frames_dir / dwell_png_name(e), e.product_id, "dwell", stretch, h)
         emit(p, name.split("_", 2)[2], kind)

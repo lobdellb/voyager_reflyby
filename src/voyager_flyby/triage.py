@@ -154,18 +154,6 @@ STRETCHES: tuple[tuple[str, object], ...] = (
     ("equalized", stretch_equalize),
 )
 
-# Short names, so a checked-in JSON file can pick one per dwell still. The
-# review sheet and the film then apply the identical function -- what you chose
-# from is what you get.
-STRETCH_BY_NAME = {
-    "pipeline": stretch_pipeline,
-    "wide": stretch_wide,
-    "asinh": stretch_asinh,
-    "flat": stretch_flat,
-    "equalized": stretch_equalize,
-}
-
-
 # --------------------------------------------------------------------------
 # statistics and classification
 # --------------------------------------------------------------------------

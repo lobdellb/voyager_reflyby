@@ -96,7 +96,10 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-75 | The commit hook's ruff (0.8.4) and the project's ruff (0.15) format some `assert` messages differently | Compromise | Open (turn 42) — found, not fixed |
 | KI-76 | The late-departure leg is shortened by dropping every other real frame, not by a general pacing mechanism | Compromise | Open (deliberate, turn 43) |
 | KI-77 | Dwell colour stills align channels by translation only, and some sets cannot be aligned | Limitation | Open (turn 44; accepted for the three in the film, turn 45) |
-| KI-78 | The grey film shows a colour dwell still as one grey channel | Compromise | Open (deliberate, turn 45) |
+| KI-78 | The grey film shows a colour dwell still as one grey channel | Compromise | Open (deliberate, turn 45; stand-in drawn with its tuning or linear 1%/99% since turn 46) |
+| KI-79 | Two stills on the grey tuning menu are guesses at mistyped IDs | Compromise | Open (turn 46) |
+| KI-80 | The tuning page's interaction has no automated tests | Limitation | Open (turn 46) |
+| KI-81 | `inv tune-dwell` rewrites `dwell_sequence.json` in its own layout | Compromise | Open (deliberate, turn 46) |
 
 ---
 
@@ -1037,6 +1040,11 @@ stills from 1980-11-12 11:22, 11-12 18:02 and 11-14 00:11) all lie inside the
 window, so the defect is latent rather than on screen. Listing any of the
 sixteen makes it visible immediately — e.g. the grey picks from 1980-11-09 and
 11-10 in the Nov 24 contrast trial.
+
+Since turn 46 five of those sixteen are on the grey tuning menu
+(`data/inputs/dwell_grey_tuning.json`, captured 1980-11-09 and 11-10), each with
+a note saying so; selecting one in `inv tune-dwell` makes this visible. The tool
+inserts it in capture order, i.e. at the start of the section.
 
 
 ---
@@ -3497,15 +3505,70 @@ transform per channel — or the remaining sets are dropped from consideration.
 Both films read `data/inputs/dwell_sequence.json`. A colour entry names a colour
 set, which only the colour film can composite. The grey film (`inv export`) has no
 colour work, so it shows the set's reference channel (GREEN, else ORANGE) in grey,
-with the default stretch (`equalized`), where the colour film shows the colour
-still. The two films keep the same dwell section — same stills, order and length —
+where the colour film shows the colour still. Since turn 46 it is drawn with that
+frame's tuning from `dwell_grey_tuning.json` if it has one, else linear between
+the film's 1%/99% points (before, the `equalized` stretch). The two films keep the same dwell section — same stills, order and length —
 and `inv export` keeps working, at almost no code.
 
 What is on screen in the grey film is therefore a frame nobody chose as a grey
-still, drawn with a stretch nobody chose for it; its `frames.csv` rows name the
-reference channel with `stretch = equalized` and do not say it is a stand-in.
+still, usually drawn with a look nobody chose for it; its `frames.csv` rows name
+the reference channel with its tuning's slug (`default` when untuned) and do not
+say it is a stand-in.
 Accepted because the colour film is the film; Bryce does not expect to use the grey
 one.
 
 **Closes when** the planned generic reshape decides whether the grey film is kept
 (then give it a real rule) or retired.
+
+
+---
+
+## KI-79 — Two stills on the grey tuning menu are guesses at mistyped IDs
+
+**Category:** Compromise **Status:** Open (turn 46)
+**Found:** turn 46 **Where:** `data/inputs/dwell_grey_tuning.json`
+
+The menu is the 38 grey stills Bryce picked from the Nov 24 contrast trial. Two of
+the IDs he gave, `C3493940` and `C3495926`, are not in the archive. The menu holds
+`C3493910` and `C3495626` instead — the nearest real dwell candidates by ID, one
+digit apart — each with a note saying the ID is a guess. Kept on Bryce's call
+rather than dropped.
+
+**Closes when** Bryce confirms or replaces the two (look at them in the tool; edit
+the file's `product_id` if wrong).
+
+---
+
+## KI-80 — The tuning page's interaction has no automated tests
+
+**Category:** Limitation **Status:** Open (turn 46)
+**Found:** turn 46 **Where:** `src/voyager_flyby/tune_dwell_static/app.js`
+
+Everything behind the page is tested — the curves, the tuning file, the save and
+selection logic, every route, and that the PNG the page shows is what the film
+places — but the page itself (keys, sliders, debounce, blink, synced zoom, the
+unsaved-changes guards, histogram drawing) is not: the project has no browser test
+harness, as with the jump tool's page. At build time it was only checked that
+`app.js` parses and that the real server serves the page, its files and the menu.
+
+**Closes when** a browser test harness exists, or never if the page stays small
+enough to check by hand.
+
+---
+
+## KI-81 — `inv tune-dwell` rewrites `dwell_sequence.json` in its own layout
+
+**Category:** Compromise **Status:** Open (deliberate, turn 46)
+**Found:** turn 46 design **Where:** `tune_dwell.play_list_text`, `tune_dwell.save`
+
+Saving a selection change writes the whole play list back: two-space indent, the
+description first, one entry per line, keys in the order they were read. That is
+the file's checked-in layout (a test pins the round trip byte for byte), and the
+file is re-read on every save, so hand edits survive — but only their content: a
+hand-formatted entry spread over several lines comes back on one line, and
+non-ASCII text comes back `\u`-escaped. A top-level key other than `description`
+and `sequence` could not be kept, so a save refuses such a file (400, nothing
+written). JSON has no comments, so nothing else can be lost.
+
+**Closes when** it causes trouble; the remedy would be editing the text in place
+rather than re-serialising.

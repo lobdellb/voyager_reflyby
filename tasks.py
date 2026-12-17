@@ -455,6 +455,27 @@ def annotate_jumps(c, port=None, allow_stale=False):
     app.run(port=port or config.REGISTER_ANNOTATE_PORT, debug=False)
 
 
+@task(name="tune-dwell")
+def tune_dwell(c, port=None):
+    """Launch the browser tool for tuning the grey dwell stills (turn 46).
+
+    Runs its dependency (`ingest`, seconds when nothing is pending), then serves
+    the tool at http://127.0.0.1:<port>/ (default 5058) until Ctrl-C; open a
+    browser to it yourself. Its menu is data/inputs/dwell_grey_tuning.json. Per
+    still it sets a black point, a white point and one global curve, rendered
+    by `tone.py`, the code both films draw grey stills with. Save writes the
+    still's settings to that file and its selection to
+    data/inputs/dwell_sequence.json (selected = listed there). The cache
+    database is only read.
+    """
+    from voyager_flyby import config
+    from voyager_flyby.tune_dwell_server import create_app
+
+    _run_stage("ingest")
+    app = create_app(lambda: _connect_readonly(config.DB_PATH))
+    app.run(host="127.0.0.1", port=int(port or config.TUNE_DWELL_PORT), debug=False)
+
+
 @task(name="export-overrides")
 def export_overrides(c, path=None, db=None):
     """Dump `register_override` (hand corrections) to data/inputs/register_overrides.json.

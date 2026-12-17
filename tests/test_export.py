@@ -771,9 +771,7 @@ def test_frames_csv_resolves_frames_inside_a_dwell_hold(
         config.INSTRUMENT_WA,
     )
     exportable.commit()
-    entry = dwell.DwellEntry(
-        "DWELL001_GEOMED", hold_seconds=0.3, stretch="equalized", zoom=1.0, note=""
-    )
+    entry = dwell.DwellEntry("DWELL001_GEOMED", hold_seconds=0.3, zoom=1.0, note="")
     monkeypatch.setattr("voyager_flyby.triage.dwell_ids", lambda: ["DWELL001_GEOMED"])
     out_dir = run_export(
         "basic",
@@ -788,7 +786,7 @@ def test_frames_csv_resolves_frames_inside_a_dwell_hold(
     assert len(held) == entry.frame_count(config.EXPORT_FRAMERATE) > 1
     assert {r["product_id"] for r in held} == {"DWELL001_GEOMED"}
     assert [int(r["hold_index"]) for r in held] == list(range(len(held)))
-    assert {r["stretch"] for r in held} == {"equalized"}
+    assert {r["stretch"] for r in held} == {"default"}  # untuned: linear 1%/99%
     assert len(rows) == len(list((out_dir / "images").iterdir()))
 
 
@@ -898,9 +896,7 @@ def with_dwell(exportable, images_dir, monkeypatch):
     )
     exportable.commit()
     monkeypatch.setattr("voyager_flyby.triage.dwell_ids", lambda: ["DWELL001_GEOMED"])
-    return dwell.DwellEntry(
-        "DWELL001_GEOMED", hold_seconds=0.3, stretch="equalized", zoom=1.0, note=""
-    )
+    return dwell.DwellEntry("DWELL001_GEOMED", hold_seconds=0.3, zoom=1.0, note="")
 
 
 def test_full_run_still_splices_the_dwell_section_in_the_middle(
@@ -963,8 +959,9 @@ def test_the_grey_film_plays_stills_in_file_order_with_a_colour_stand_in(
     exportable, images_dir, tmp_path, monkeypatch
 ):
     """Turn 45: the file's order, not capture order, and a colour still shown
-    as its reference channel (GREEN, else ORANGE) with the default stretch."""
-    from voyager_flyby import dwell
+    as its reference channel (GREEN, else ORANGE). Turn 46: each drawn with its
+    frame's tuning from the tuning file."""
+    from voyager_flyby import dwell, tone
 
     wa = config.INSTRUMENT_WA
     late = ("LATEGREY_GEOMED", datetime(1980, 11, 14, tzinfo=UTC), "CLEAR")
@@ -977,11 +974,17 @@ def test_the_grey_film_plays_stills_in_file_order_with_a_colour_stand_in(
         "voyager_flyby.triage.dwell_ids",
         lambda: ["LATEGREY_GEOMED", "EARLYVIO_GEOMED", "EARLYGRN_GEOMED"],
     )
+    t_grey = tone.Tone("power", 0, 900, {"g": 0.6})
+    t_ref = tone.Tone("linear", 0, 700)
+    tuning = tmp_path / "tuning.json"
+    menu = ["LATEGREY_GEOMED", "EARLYGRN_GEOMED"]
+    tone.save_tuning(
+        tuning, tone.Tuning("", menu, dict(zip(menu, (t_grey, t_ref), strict=True)), {})
+    )
+    monkeypatch.setattr(config, "DWELL_GREY_TUNING_JSON", tuning)
     entries = [
-        dwell.DwellEntry("LATEGREY_GEOMED", 0.2, "flat", 1.0, ""),
-        dwell.DwellEntry(
-            "", 0.2, dwell.DEFAULT_STRETCH, 1.0, "", ("EARLYVIO_GEOMED", "EARLYGRN_GEOMED")
-        ),
+        dwell.DwellEntry("LATEGREY_GEOMED", 0.2, 1.0, ""),
+        dwell.DwellEntry("", 0.2, 1.0, "", ("EARLYVIO_GEOMED", "EARLYGRN_GEOMED")),
     ]
     out_dir = run_export(
         "basic",
@@ -993,7 +996,11 @@ def test_the_grey_film_plays_stills_in_file_order_with_a_colour_stand_in(
     )
     held = [(r["product_id"], r["stretch"]) for r in _manifest(out_dir) if r["kind"] == "dwell"]
     n = entries[0].frame_count(config.EXPORT_FRAMERATE)
-    assert held == [("LATEGREY_GEOMED", "flat")] * n + [("EARLYGRN_GEOMED", "equalized")] * n
+    assert (
+        held
+        == [("LATEGREY_GEOMED", tone.slug(t_grey))] * n
+        + [("EARLYGRN_GEOMED", tone.slug(t_ref))] * n
+    )
 
 
 # --------------------------------------------------------------------------

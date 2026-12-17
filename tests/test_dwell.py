@@ -5,7 +5,7 @@ import json
 import numpy as np
 import pytest
 
-from voyager_flyby import config, dwell, export
+from voyager_flyby import config, dwell, export, tone
 
 
 def write_sequence(tmp_path, entries):
@@ -36,23 +36,30 @@ def test_defaults_are_applied(tmp_path):
     p = write_sequence(tmp_path, [{"product_id": "A_GEOMED"}])
     (e,) = dwell.load_sequence(p)
     assert e.hold_seconds == dwell.DEFAULT_HOLD_SECONDS
-    assert e.stretch == dwell.DEFAULT_STRETCH
+    assert e.tone == tone.Tone()  # untuned until check() reads the tuning file
+
+
+def test_a_grey_entry_takes_no_stretch(tmp_path):
+    """Turn 46: a grey still's look lives in the tuning file, not the play list."""
+    p = write_sequence(tmp_path, [{"product_id": "A_GEOMED", "stretch": "flat"}])
+    with pytest.raises(ValueError, match="dwell entry 1: a grey still takes no stretch"):
+        dwell.load_sequence(p)
 
 
 def test_hold_converts_to_a_whole_number_of_frames():
-    e = dwell.DwellEntry("A_GEOMED", 3.0, "equalized", 2.0, "")
+    e = dwell.DwellEntry("A_GEOMED", 3.0, 2.0, "")
     assert e.frame_count(30) == 90
     assert e.frame_count(24) == 72
     # a hold shorter than one frame still shows for one frame, never zero
-    assert dwell.DwellEntry("A", 0.001, "equalized", 2.0, "").frame_count(30) == 1
+    assert dwell.DwellEntry("A", 0.001, 2.0, "").frame_count(30) == 1
 
 
 def test_validate_catches_typos_duplicates_and_bad_holds():
     entries = [
-        dwell.DwellEntry("A_GEOMED", 3.0, "equalized", 2.0, ""),
-        dwell.DwellEntry("A_GEOMED", 3.0, "equalized", 2.0, ""),
-        dwell.DwellEntry("TYPO_GEOMED", 3.0, "equalized", 2.0, ""),
-        dwell.DwellEntry("B_GEOMED", 0.0, "equalized", 2.0, ""),
+        dwell.DwellEntry("A_GEOMED", 3.0, 2.0, ""),
+        dwell.DwellEntry("A_GEOMED", 3.0, 2.0, ""),
+        dwell.DwellEntry("TYPO_GEOMED", 3.0, 2.0, ""),
+        dwell.DwellEntry("B_GEOMED", 0.0, 2.0, ""),
     ]
     problems = dwell.validate(entries, {"A_GEOMED", "B_GEOMED"})
     assert any("more than once" in p for p in problems)
@@ -61,7 +68,7 @@ def test_validate_catches_typos_duplicates_and_bad_holds():
 
 
 def test_total_seconds():
-    entries = [dwell.DwellEntry(f"{c}_GEOMED", 3.0, "equalized", 2.0, "") for c in "ABCDE"]
+    entries = [dwell.DwellEntry(f"{c}_GEOMED", 3.0, 2.0, "") for c in "ABCDE"]
     assert dwell.total_seconds(entries) == 15.0
 
 
@@ -97,7 +104,7 @@ FILTERS = {
 
 
 def colour_entry(*pids, hold=3.0):
-    return dwell.DwellEntry("", hold, dwell.DEFAULT_STRETCH, dwell.DEFAULT_ZOOM, "", tuple(pids))
+    return dwell.DwellEntry("", hold, dwell.DEFAULT_ZOOM, "", tuple(pids))
 
 
 def test_a_colour_entry_loads_with_its_frames_and_no_reference_yet(tmp_path):
@@ -155,7 +162,7 @@ def test_validate_names_a_colour_frame_that_is_not_a_candidate():
 
 
 def test_duplicates_compare_whole_entries():
-    grey = dwell.DwellEntry("G_GEOMED", 3.0, "equalized", 2.0, "")
+    grey = dwell.DwellEntry("G_GEOMED", 3.0, 2.0, "")
     # a frame used by a colour still may also be a grey still of its own
     assert dwell.validate([grey, colour_entry("G_GEOMED", "B_GEOMED")], set(FILTERS), FILTERS) == []
     # the same set twice, in any order, is a duplicate
@@ -171,18 +178,40 @@ def test_duplicates_compare_whole_entries():
     ],
 )
 def test_check_sets_the_reference_channel_green_else_orange(pids, reference):
-    grey = dwell.DwellEntry("C_GEOMED", 3.0, "flat", 2.0, "")
-    (g, c), problems = dwell.check([grey, colour_entry(*pids)], set(FILTERS), FILTERS)
+    grey = dwell.DwellEntry("C_GEOMED", 3.0, 2.0, "")
+    (g, c), problems = dwell.check([grey, colour_entry(*pids)], set(FILTERS), FILTERS, tones={})
     assert problems == []
     assert g == grey
     assert c.product_id == reference
     assert c.colour == pids
-    assert c.stretch == dwell.DEFAULT_STRETCH  # what the grey film's stand-in is drawn with
+    assert c.tone == tone.Tone()  # untuned: the grey film's stand-in is linear 1%/99%
+
+
+def test_check_gives_each_still_its_frames_tuning():
+    """A grey still gets its own tone; a colour still gets its reference channel's,
+    which is what the grey film's stand-in is drawn with (KI-78)."""
+    t_grey, t_ref = tone.Tone("power", 0, 900, {"g": 0.7}), tone.Tone("linear", 5, 800)
+    grey = dwell.DwellEntry("C_GEOMED", 3.0, 2.0, "")
+    colour = colour_entry("V_GEOMED", "G_GEOMED", "O_GEOMED")
+    tones = {"C_GEOMED": t_grey, "G_GEOMED": t_ref}
+    (g, c), problems = dwell.check([grey, colour], set(FILTERS), FILTERS, tones=tones)
+    assert problems == [] and g.tone == t_grey and c.tone == t_ref
+
+
+def test_check_reads_the_tuning_file_when_not_given_tones(tmp_path, monkeypatch):
+    path = tmp_path / "tuning.json"
+    t = tone.Tone("bump", 0, 100, {"centre": 0.3, "width": 0.1, "amount": 2.0})
+    tone.save_tuning(path, tone.Tuning("", ["C_GEOMED"], {"C_GEOMED": t}, {}))
+    monkeypatch.setattr(config, "DWELL_GREY_TUNING_JSON", path)
+    (g,), problems = dwell.check(
+        [dwell.DwellEntry("C_GEOMED", 3.0, 2.0, "")], set(FILTERS), FILTERS
+    )
+    assert problems == [] and g.tone == t
 
 
 def test_check_returns_problems_and_leaves_entries_unfilled():
     entries = [colour_entry("G_GEOMED", "O_GEOMED")]
-    out, problems = dwell.check(entries, set(FILTERS), FILTERS)
+    out, problems = dwell.check(entries, set(FILTERS), FILTERS, tones={})
     assert problems and out == entries
 
 
@@ -193,7 +222,7 @@ def test_default_zoom_fills_the_canvas():
 def test_zoomed_dwell_canvas_fills_the_frame():
     image = np.zeros((config.EXPORT_SOURCE_SIZE,) * 2, dtype=np.float32)
     image[:] = np.linspace(0, 1000, config.EXPORT_SOURCE_SIZE, dtype=np.float32)[None, :]
-    canvas = export.render_dwell_canvas(image, "pipeline", zoom=dwell.DEFAULT_ZOOM)
+    canvas = export.render_dwell_canvas(image, tone.Tone(), zoom=dwell.DEFAULT_ZOOM)
     assert canvas.shape == (config.EXPORT_CANVAS_SIZE,) * 2
     # no black margin left anywhere on the canvas edge
     assert canvas[0, :].max() > 0 and canvas[-1, :].max() > 0
@@ -207,7 +236,7 @@ def test_zoomed_dwell_canvas_fills_the_frame():
 def test_dwell_canvas_is_source_centred_and_unzoomed():
     image = np.zeros((config.EXPORT_SOURCE_SIZE,) * 2, dtype=np.float32)
     image[500, 500] = 1000.0
-    canvas = export.render_dwell_canvas(image, "equalized", zoom=1.0)
+    canvas = export.render_dwell_canvas(image, tone.Tone("linear", 0, 1000), zoom=1.0)
     assert canvas.shape == (config.EXPORT_CANVAS_SIZE,) * 2
     half = (config.EXPORT_CANVAS_SIZE - config.EXPORT_SOURCE_SIZE) // 2
     # the source's centre lands on the canvas centre, at 1:1
@@ -216,19 +245,15 @@ def test_dwell_canvas_is_source_centred_and_unzoomed():
     assert canvas[:half, :].max() == 0
 
 
-def test_unknown_stretch_is_rejected_by_name():
-    image = np.zeros((config.EXPORT_SOURCE_SIZE,) * 2, dtype=np.float32)
-    with pytest.raises(ValueError, match="unknown dwell stretch"):
-        export.render_dwell_canvas(image, "sepia")
-
-
-def test_every_stretch_named_in_the_checked_in_sequence_exists():
-    """Guards the checked-in file against a typo that would fail mid-render."""
-    from voyager_flyby import triage
-
-    doc = json.loads(config.DWELL_SEQUENCE_JSON.read_text())
-    for entry in doc["sequence"]:
-        assert entry.get("stretch", dwell.DEFAULT_STRETCH) in triage.STRETCH_BY_NAME
+def test_dwell_canvas_is_the_tone_render_placed():
+    """The film's grey still is `tone.render`'s picture, zoomed and pasted: the
+    same pixels `inv tune-dwell` shows enter the film's placement."""
+    rng = np.random.default_rng(1)
+    image = rng.integers(-5, 900, (config.EXPORT_SOURCE_SIZE,) * 2).astype(np.float32)
+    t = tone.Tone("s_curve", 10, 800, {"centre": 0.4, "strength": 6.0})
+    for zoom in (1.0, dwell.DEFAULT_ZOOM):
+        want = export.place_dwell(tone.render(image, t), zoom)
+        assert np.array_equal(export.render_dwell_canvas(image, t, zoom), want)
 
 
 def test_checked_in_sequence_is_valid():
@@ -317,28 +342,30 @@ def test_a_colour_still_needs_pointing_for_every_frame(composer):
         dwell_still(colour_entry("G_GEOMED", "B_GEOMED"), None, None, {})
 
 
-def test_a_grey_still_is_drawn_with_its_stretch_at_the_colour_canvas(monkeypatch):
+def test_a_grey_still_is_drawn_with_its_tone_at_the_colour_canvas(monkeypatch):
     from voyager_flyby.export_colour import dwell_still
 
     monkeypatch.setattr(config, "COLOUR_CANVAS_PX", 500)
     image = np.zeros((config.EXPORT_SOURCE_SIZE,) * 2, dtype=np.float32)
     image[:, 500:] = 1000.0
-    entry = dwell.DwellEntry("A_GEOMED", 3.0, "pipeline", dwell.DEFAULT_ZOOM, "")
+    entry = dwell.DwellEntry("A_GEOMED", 3.0, dwell.DEFAULT_ZOOM, "")  # untuned: 1%/99%
     bgr, record = dwell_still(entry, None, lambda pid: image, {})
-    assert bgr.shape == (500, 500, 3) and record == {"stretch": "pipeline"}
+    assert bgr.shape == (500, 500, 3) and record == {"stretch": "default"}
     assert bgr[:, :240].max() == 0 and bgr[:, 260:].min() == 255
 
 
 def test_still_file_names_carry_what_decides_the_pixels():
     from voyager_flyby.export_colour import dwell_png_name
 
-    grey = dwell.DwellEntry("C1_GEOMED", 3.0, "flat", dwell.DEFAULT_ZOOM, "")
-    assert dwell_png_name(grey) == "dwell_C1_flat.png"
-    assert dwell_png_name(dwell.DwellEntry("C1_GEOMED", 3.0, "flat", 1.5, "")) == (
-        "dwell_C1_flat_zoom1.5.png"
+    grey = dwell.DwellEntry("C1_GEOMED", 3.0, dwell.DEFAULT_ZOOM, "")
+    assert dwell_png_name(grey) == "dwell_C1_default.png"
+    assert dwell_png_name(dwell.DwellEntry("C1_GEOMED", 3.0, 1.5, "")) == (
+        "dwell_C1_default_zoom1.5.png"
     )
+    # re-tuning a still renames it, so a resumed run never reuses the old picture
+    t = tone.Tone("power", 0, 500, {"g": 0.8})
+    tuned = dwell.DwellEntry("C1_GEOMED", 3.0, dwell.DEFAULT_ZOOM, "", tone=t)
+    assert dwell_png_name(tuned) == f"dwell_C1_{tone.slug(t)}.png" != dwell_png_name(grey)
     # the hold changes how long a still shows, not its picture
-    assert dwell_png_name(dwell.DwellEntry("C1_GEOMED", 9.0, "flat", 2.0, "")) == (
-        "dwell_C1_flat.png"
-    )
+    assert dwell_png_name(dwell.DwellEntry("C1_GEOMED", 9.0, 2.0, "")) == "dwell_C1_default.png"
     assert dwell_png_name(colour_entry("V1_GEOMED", "G1_GEOMED")) == "dwell_colour_V1_G1.png"

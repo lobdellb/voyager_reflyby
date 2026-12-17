@@ -37,7 +37,7 @@ from typing import NamedTuple
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from voyager_flyby import config, dwell, scale_schedule, triage
+from voyager_flyby import config, dwell, scale_schedule, tone, triage
 from voyager_flyby.placement import (
     FrameSequence,
     Transform,
@@ -396,27 +396,25 @@ def _annotate(
 # --------------------------------------------------------------------------
 
 
-def render_dwell_canvas(image: np.ndarray, stretch: str, zoom: float = 1.0) -> np.ndarray:
-    """A dwell still on the export canvas: source-centred, unzoomed, unrotated.
+def render_dwell_canvas(image: np.ndarray, t: tone.Tone, zoom: float = 1.0) -> np.ndarray:
+    """A dwell still on the export canvas: source-centred, unrotated, toned by `t`.
 
     Identity placement is deliberate. These frames are at closest approach where
     Saturn overfills the field, so the scale schedule's zoom is meaningless and
     the SPICE centre is often off-frame -- the same reasoning that made
     `passthrough_images.json` exist, which this replaced outright (KI-13).
 
-    The stretch is named per still rather than taken from `histogram_norm`,
-    because most of these frames have no `histogram_norm` row (they were
-    excluded) and because the close-in ones render black under p1/p99. That is
-    the hand-tuning the dwell section is allowed, and it is confined to it.
+    The tone (`tone.Tone`: black point, white point, curve) is the still's own,
+    from the tuning file, rather than `histogram_norm`'s: most of these frames have
+    no `histogram_norm` row (they were excluded). That is the hand-tuning the dwell
+    section is allowed, and it is confined to it. `inv tune-dwell` renders with the
+    same `tone.render`, so the tool's picture is the one that enters `place_dwell`.
     """
-    from voyager_flyby import triage
+    return place_dwell(tone.render(image, t), zoom)
 
-    fn = triage.STRETCH_BY_NAME.get(stretch)
-    if fn is None:
-        raise ValueError(
-            f"unknown dwell stretch {stretch!r}; choices are: {', '.join(triage.STRETCH_BY_NAME)}"
-        )
-    v = fn(image)
+
+def place_dwell(v: np.ndarray, zoom: float = 1.0) -> np.ndarray:
+    """A toned uint8 still, zoomed and pasted at the centre of the export canvas."""
     if zoom != 1.0:
         size = max(1, int(round(v.shape[0] * zoom)))
         v = np.asarray(
@@ -768,13 +766,14 @@ def _render_dwell_section(
     for entry in entries:
         with open(pickle_path(images_dir, entry.product_id), "rb") as f:
             image = pickle.load(f)
-        canvas_arr = render_dwell_canvas(image, entry.stretch, entry.zoom)
+        canvas_arr = render_dwell_canvas(image, entry.tone, entry.zoom)
+        tone_name = tone.slug(entry.tone)
         img = Image.fromarray(canvas_arr, mode="L")
         if annotate or triage:
             img = img.convert("RGB")
             lines = [
                 f"frame {index + 1:05d}  DWELL",
-                f"hold  {entry.hold_seconds:g}s  [{entry.stretch}]",
+                f"hold  {entry.hold_seconds:g}s  [{tone_name}]",
                 f"pid   {entry.product_id}",
             ]
             colors = [config.ANNOTATE_COLOR] * len(lines)
@@ -800,7 +799,7 @@ def _render_dwell_section(
                     filter_name=row["filter_name"] if row else "",
                     kind="dwell",
                     centering="identity",
-                    stretch=entry.stretch,
+                    stretch=tone_name,
                     hold_index=k,
                 )
         index += count
@@ -975,9 +974,9 @@ def run_export(
                 "SELECT product_id, image_time, instrument_name, filter_name FROM image_metadata"
             )
         }
-    # A colour still comes back as its reference channel with the default
-    # stretch: this film is grey, so it shows that one frame in the still's place
-    # (KI-78), and plays the section in the sequence file's order.
+    # A colour still comes back as its reference channel, toned as that frame
+    # would be as a grey still: this film is grey, so it shows that one frame in
+    # the still's place (KI-78), and plays the section in the sequence file's order.
     dwell_entries, problems = dwell.check(
         dwell_entries,
         set(triage.dwell_ids()),

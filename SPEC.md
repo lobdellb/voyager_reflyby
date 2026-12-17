@@ -424,7 +424,9 @@ check behind `inv geometry-snapshot` / `inv geometry-diff` (*Invoke tasks*).
   note, measured triage class and dwell flag for all 245 reviewed frames (159
   good, 86 bad, 109 dwell candidates) — and `data/inputs/dwell_sequence.json`,
   the dwell section's play list: which stills made from those candidates reach
-  the film, in what order, and for how long. The
+  the film, in what order, and for how long. Beside it,
+  `data/inputs/dwell_grey_tuning.json` (turn 46) is the menu of grey stills
+  `inv tune-dwell` offers and how each one looks (*Grey dwell still tuning*). The
   labels file is the **single quality input**: `qc` flags `verdict == "bad"`,
   `inv excluded` renders the rejections, and the dwell machinery reads the same
   file. Two earlier lists were deleted once it existed — `saturn_bad_images.json`
@@ -546,6 +548,12 @@ src/voyager_flyby/
 ├── triage.py           # bad-image review sheets (stretches, stats, classes)
 ├── dwell.py            # the dwell sequence: which stills, held how long
 ├── dwell_runs.py       # turn 44: dwell candidates by run, and colour stills
+├── tone.py             # turn 46: a grey dwell still's points and curve, and
+│                       #   the tuning file
+├── tune_dwell.py       # turn 46: the tuning tool's logic -- save, selection
+│                       #   in the play list (Flask-free)
+├── tune_dwell_server.py  # the tuning tool's Flask app
+├── tune_dwell_static/  # its page: index.html, app.js, style.css
 └── io/
     ├── pvl.py
     └── vicar.py
@@ -1578,9 +1586,10 @@ output/export_compare_{yyyyMMdd_hhmmss}/       # --compare
 frame,product_id,image_time,instrument,filter_name,kind,centering,stretch,hold_index
 ```
 
-`kind` is `video` or `dwell`; `stretch` is `pipeline` for video frames and the
-entry's named stretch for a held still (`colour` for a colour still in the
-colour film); `hold_index` counts output frames within a hold, so each of the
+`kind` is `video` or `dwell`; `stretch` is `pipeline` for video frames and, for
+a held grey still, its tuning's slug (`tone.slug`: `default` when untuned, else
+`<curve>-<8 hex>`, a hash of the settings) — `colour` for a colour still in the
+colour film; `hold_index` counts output frames within a hold, so each of the
 100 identical PNGs of one dwell still (10 s at 10 fps) resolves on its own. A
 colour still's rows name its reference channel as `product_id`.
 It exists because a frame number stops resolving the moment the database moves
@@ -1663,17 +1672,21 @@ one entry per still, one per line, in play order. An entry is one of two kinds:
 
 ```json
 {"colour": ["C3492832_GEOMED", "C3492836_GEOMED", "C3492840_GEOMED"], "hold_seconds": 10, "note": "..."}
-{"product_id": "C3483201_GEOMED", "stretch": "asinh", "hold_seconds": 10, "note": "..."}
+{"product_id": "C3492756_GEOMED", "hold_seconds": 10, "note": "..."}
 ```
 
-- A **grey still**, `product_id`: one frame, drawn with a named `stretch`
-  (default `equalized`) and an optional `zoom`.
+- A **grey still**, `product_id`: one frame, with an optional `zoom`. How it
+  looks is not in the play list: it is that frame's entry in
+  `data/inputs/dwell_grey_tuning.json`, set with `inv tune-dwell` (*Grey dwell
+  still tuning*). A frame with no tuning is drawn linear between the film's own
+  1%/99% points. A `stretch` key is refused on loading, naming the tuning file.
 - A **colour still**, `colour`: a colour set's frames, composed by the colour
   film as `inv dwell-runs` composes it (see *Colour film* below). It takes no
   `stretch` or `zoom`; loading refuses either. Its **reference channel** — GREEN,
   else ORANGE (`dwell.REFERENCE_FILTERS`), the channel the others are placed
   on — dates and captions it. The grey film cannot composite colour, so it
-  shows the reference channel instead, with the default stretch (`KI-78`).
+  shows the reference channel instead, drawn with that frame's tuning if it has
+  one, else linear 1%/99% (`KI-78`).
   Both films therefore have the same section: same stills, order and length.
 
 `hold_seconds`, `note` and `enabled` (`false` benches an entry without deleting
@@ -1681,8 +1694,8 @@ it) are optional on either kind. An entry with both or neither of `product_id`
 and `colour` fails to load, naming its position.
 
 A grey dwell still is placed by identity — source-centred, unrotated, scaled by
-its own `zoom` — and rescaled by its own named `stretch`, one of the five
-`triage` functions. `zoom` defaults to `canvas / source = 2.0`, which scales
+its own `zoom` — and drawn by `tone.render` with its tuning: a black point, a
+white point and one global curve. `zoom` defaults to `canvas / source = 2.0`, which scales
 the 1000 px source to the 2000 px canvas exactly. **A dwell still is never
 rotated and its scale ignores the schedule** on either side of the cut: it is a
 picture being looked at, not a moment in a flyby, so it simply fills the screen.
@@ -1691,7 +1704,7 @@ It reads neither `histogram_norm` nor `spice_geometry` — only the pickle — s
 still is renderable whatever `qc` decided about it. All 109 current candidates
 happen to be `verdict: good` and therefore have rows in both tables, but the
 dwell path does not depend on that and would render an excluded frame just as
-well. That per-still stretch is the hand-tuning the dwell section is allowed, and
+well. That per-still tuning is the hand-tuning the dwell section is allowed, and
 it is confined to it.
 
 A still is rendered once and its PNG copied for the remainder of its hold, so
@@ -1705,7 +1718,10 @@ must use colour filters only (ORANGE, GREEN, BLUE, VIOLET), none twice, with
 GREEN or ORANGE and BLUE or VIOLET; the same still may not be listed twice
 (a frame may appear both in a colour still and as a grey still of its own); and
 every pickle the grey film reads must exist. `check` also fills in each colour
-entry's reference channel.
+entry's reference channel, and gives every grey still (and every colour entry's
+grey stand-in) its tuning from `dwell_grey_tuning.json` — loading that file
+refuses an unknown curve, a parameter outside its range, a fractional or
+unordered black/white point, or a frame listed twice.
 
 **Being a candidate is what keeps a frame in the film.** The window has already
 removed these frames from the video, so a frame that is kept but left out of the
@@ -1716,7 +1732,8 @@ colour stills, picked by hand from `inv dwell-runs` — run 09 (1980-11-12
 run 22 (11-14 00:11–00:22, blue violet orange) — in capture order, 10 s each.
 Sixteen of the 109 were captured outside the window the section plays in, so
 listing one makes the film jump in time (`KI-19`); none of the current three is
-among them.
+among them. Five of the 38 grey stills on the tuning menu are (their notes say
+so).
 
 **Named recipes only.** No `--through-stage` flag; adding a new export shape means
 adding a new named recipe. `--no-annotate`, `--triage`, `--compare`, `--limit`,
@@ -1829,15 +1846,15 @@ so that a still that cannot be made stops the run in seconds rather than after
   shows a different picture from the one that was picked. Every frame must have
   `spice_geometry` pointing;
 - a **grey still** is drawn as the greyscale export draws it
-  (`export.render_dwell_canvas`, its own stretch) and resized to
+  (`export.render_dwell_canvas`, its own tuning) and resized to
   `COLOUR_CANVAS_PX`.
 
 Either is captioned `dwell still` with its (reference) frame's time, speed and
 distance, and written to `frames/` under a name that carries everything that
 decides its pixels (`export_colour.dwell_png_name`):
-`dwell_colour_<id>_<id>[_<id>…].png`, or `dwell_<id>_<stretch>[_zoom<z>].png`
-(ids without `_GEOMED`). A resumed run therefore never reuses a still whose
-entry has changed; the hold is not in the name, since it changes only how long
+`dwell_colour_<id>_<id>[_<id>…].png`, or `dwell_<id>_<slug>[_zoom<z>].png`
+where `<slug>` is the tuning's `tone.slug` (ids without `_GEOMED`). A resumed
+run therefore never reuses a still whose entry or tuning has changed; the hold is not in the name, since it changes only how long
 a still shows. `dwell.csv` records one row per rendered still: file, kind,
 frames, reference, stretch, the channels used, and each channel's ECC
 correction. In the sequence pass the stills are spliced in, in the file's
@@ -2222,6 +2239,96 @@ Flask; `annotate.py` itself stays Flask-free so `pytest` can exercise the
 logic without a web layer).
 
 
+### Grey dwell still tuning (`inv tune-dwell`, turn 46)
+
+A grey dwell still is looked at for seconds, so it is worth setting its look by
+hand. `inv tune-dwell [--port N]` serves a local page at `http://127.0.0.1:5058/`
+(`TUNE_DWELL_PORT`) for doing that, one still at a time, from a fixed menu. It
+runs `ingest` first (it reads only the pickles and `image_metadata`) and opens
+the database read-only.
+
+**The look** (`tone.py`) is a black point, a white point and one **global**
+curve. Every pixel goes through the same curve, so what was brighter in the
+frame stays brighter everywhere on screen. There are no local edits and no
+reseau refill (the archive's own reseau repair is kept as it is):
+
+```
+x = clip((DN − black) / (white − black), 0, 1)      y = curve(x)      out = rint(255·y)
+```
+
+Every curve rises from (0, 0) to (1, 1), so its slope averages 1: a curve's slope
+is where its contrast goes, and spending contrast on one part of the range takes
+it from the rest. Each curve is exactly linear at its neutral values:
+
+| curve | parameters (neutral, range) | shape |
+|---|---|---|
+| `linear` | — | `y = x` |
+| `power` | `g` (1, 0.2–5) | `y = x^g`; `g < 1` lifts the shadows |
+| `s_curve` | `centre` (0.5, 0–1), `strength` (0, 0–20) | a logistic of `strength·(x − centre)`, rescaled to run 0→1; steepest at `centre` |
+| `bump` | `centre` (0.5, 0–1), `width` (0.12, 0.02–0.5), `amount` (0, −0.9–10) | slope `1 + amount·exp(−(x−centre)²/2width²)`, integrated (erf) and rescaled: extra contrast at `centre` (or less, for a negative amount), never a flat or falling stretch |
+| `hist_blend` | `amount` (0, 0–1) | `(1 − amount)·x + amount·F(x)`, `F` the counted pixels' cumulative fraction strictly between the points (mid-rank, anchored at 0 and 1): global histogram equalisation, blended back toward linear |
+
+**Counted pixels.** The histograms and `F` use the frame minus the 20 px border
+the 1%/99% points also ignore, without missing data (at or below the −40 DN
+pedestal floor) or saturation (`TONE_SATURATED_DN`, 32767), neither of which is
+scene brightness. Rendering clips missing data to black and saturation to
+white. Equal DN always map to one output level.
+
+**Points** are whole DN; untuned, a still uses the film's own 1%/99%
+(`stretch.percentile_thresholds`, which may be fractional) with the `linear`
+curve — the same picture the page shows as the original.
+
+**The tuning file**, `data/inputs/dwell_grey_tuning.json`
+(`DWELL_GREY_TUNING_JSON`), is checked in and
+holds the look and nothing else. Its `stills` list is the **menu** — the 38 grey
+stills picked by hand from the dwell candidates, in capture order — one line
+each: `product_id`, an optional `note`, and, once tuned, `curve`, `black`,
+`white` and `params`. An untuned still has only its id (and note). It holds no
+selection: whether a still plays is the play list's business alone. Loading
+refuses an unknown curve or key, a missing or out-of-range parameter, a
+fractional or unordered point, or a still listed twice. `tone.slug` names a
+look in file names and `frames.csv`: `default` when untuned, else
+`<curve>-<first 8 hex of the settings' SHA-1>`, independent of key order.
+
+**The page** shows the still twice, side by side: on the left the original
+(linear 1%/99%, fixed), on the right the tuned version, which starts equal to
+it. Under them are the controls (curve, its parameters as sliders with their values,
+black and white), a hover readout of row, column and DN, and two histograms:
+*before*, in DN, with the black and white points and the curve drawn over it,
+and *after*, the 256 output levels. Keys: A/Z and S/X move the black and white
+point by one output grey level, `(white − black) / 255` DN rounded to a whole DN
+and at least 1 (Shift ×10); Space blinks the right pane between tuned and
+original; 1 toggles 1:1 pixels with the panes scrolled together; L toggles log
+counts; ←/→ go to the previous/next still (asking first if there are unsaved
+changes); Ctrl+S saves. "1%/99%" puts the points back; "untuned" returns to the
+untuned look. The menu marks each still ✓ tuned and ● selected.
+
+**Save** (`tune_dwell.save`) stores the still's look in the tuning file and its
+**selection** in `dwell_sequence.json`, re-reading both files first so a hand
+edit made while the tool is open survives. Selecting inserts a plain
+`{"product_id": ...}` entry before the first entry captured later (a colour
+still dated by its reference channel), or re-enables the still's benched entry
+if it has one; deselecting removes the still's grey entries. Colour stills and
+every other entry are left as they are. The new play list is checked as the
+exports check it (`dwell.validate`, every frame a candidate) before either file
+is written; a problem is a 400 and nothing changes on disk. Both files are
+written whole and swapped in by rename. The play list is written back in its
+one-entry-per-line layout, which reproduces the checked-in file byte for byte; a
+play list with a top-level key other than `description` and `sequence` is
+refused rather than written back without it (`KI-81`).
+
+**The server does all the pixel work** through `tone.py`, so the page cannot
+drift from the films: `/api/still/<id>/render.png` (the tuned still, PNG, at
+source size), `/stats` (`tone.histograms`), `/dn.bin` (the raw frame as
+little-endian float32, for the hover readout), all taking the look as query
+parameters (`curve`, `black`, `white`, `p_<param>`; none means untuned), and
+`POST /api/still/<id>/save` with `{"tone": {...} | null, "selected": bool}`. A
+still not on the menu is a 404. Each still's frame and sorted counted pixels
+are cached in memory, so a change re-renders in well under 0.1 s. The page
+(`tune_dwell_static/`) only draws; `tune_dwell.py` holds the save logic
+Flask-free.
+
+
 ### Dropout-band review
 
 **`inv band-review [--out DIR]`** measures every `is_used` frame for telemetry
@@ -2315,6 +2422,17 @@ record.
   Two of those tests exist because they caught the metric being wrong: an
   earlier `rowstep` divided by a spread the defect itself inflated, so a worse
   band scored lower.
+- **Grey dwell still tuning.** `tests/test_tone.py`: untuned is linear between
+  the film's 1%/99%; every curve is linear at its neutral values and rises 0→1
+  across its whole parameter grid; the bump's steepest point is its centre;
+  `hist_blend` at 1 flattens a smooth histogram and maps equal DN to one level;
+  missing data and saturation change neither the blend nor the histograms; each
+  refusal; slugs; the tuning file's round trip and the checked-in menu.
+  `tests/test_tune_dwell.py`: chronological insertion among grey and colour
+  stills, re-enabling a benched entry, deselection, the checked-in play list's
+  byte-for-byte round trip, and saves refused with nothing written.
+  `tests/test_tune_dwell_server.py` drives every route, and checks the path: the
+  PNG the page shows, put through the film's placement, is the film's canvas.
 - **Phase correlation** (`register.py`, kept for the annotation tool's
   auto-register). `tests/test_register.py`, synthetic frames. The tests that
   carry the weight reproduce measured failures rather than assert the happy
@@ -2440,6 +2558,9 @@ database without running a stage: `status`, `geometry-snapshot`,
   [--db PATH]` — dump `register_override` to / restore it from
   `data/inputs/register_overrides.json` (format 2; import also accepts format 1)
   (`KI-44`).
+- `inv tune-dwell [--port N]` — serve the grey dwell still tuning page at
+  `http://127.0.0.1:5058/`: set each menu still's black/white points and curve,
+  and select it for the dwell section (§ Grey dwell still tuning). Runs `ingest`.
 - `inv dwell-options [--out DIR]` — render every dwell-flagged frame, selected or not.
 - `inv dwell-runs [--out DIR]` — the dwell-flagged frames grouped by run of
   consecutive shots, with a colour still for every colour set (see *Dwell runs
@@ -2484,8 +2605,13 @@ for the terms they were reversed on.
 - Per-frame *retouching* **in the automatic path**. A frame is either excluded by
   the hand review or placed by the schedule; nothing about how it is rendered is
   adjusted by hand. The single exception is the dwell section, where a still is
-  looked at for seconds and carries its own named `stretch` and `zoom` — and that
+  looked at for seconds and carries its own tuning (black/white points and a
+  global curve, `dwell_grey_tuning.json`) and `zoom` — and that
   permission stops at the cut.
+- Local contrast and reseau refill in grey dwell stills (turn 46). CLAHE,
+  high-pass detail gain, background flattening and local tone mapping were
+  tried on the picks (Nov 24) and dropped: one global curve is more faithful and more convincing, and the
+  archive's own reseau repair is kept as it is, since refilling it made blobs.
 - Cross-stage or intra-stage parallelism.
 - Ad-hoc export flags (`--through-stage` etc.); each named recipe is a fixed
   pipeline.
@@ -2828,7 +2954,8 @@ and are called out here so the reversal is a decision rather than an erosion:
 - **Per-frame retouching** (item 1, shipped). Hand-tuning is permitted **only
   inside the dwell segment**, where a still is looked at for seconds and earns
   individual attention in a way a 1/30 s frame does not. Overrides live in
-  `data/inputs/dwell_sequence.json` — a named `stretch` and a `zoom` per entry —
+  `data/inputs/dwell_sequence.json` (a `zoom` per entry) and
+  `data/inputs/dwell_grey_tuning.json` (each grey still's points and curve) —
   never applied ad hoc at render time. The automatic path stays untouched by
   hand.
 - **Image-based registration** (item 4, shipped). Measurement off the pixels is

@@ -17,10 +17,14 @@ puts it in the film. The stills play in the order the file lists them (turn 45).
 
 An entry is one of two kinds (turn 45):
 
-- a **grey still**, `"product_id"`: one frame, drawn with a named `stretch`;
+- a **grey still**, `"product_id"`: one frame. How it looks is not the play list's
+  business: its black point, white point and curve come from
+  `data/inputs/dwell_grey_tuning.json` (`tone.py`, `inv tune-dwell`, turn 46),
+  and an untuned still is linear between the film's 1%/99% points;
 - a **colour still**, `"colour": [product ids]`: a colour set, composed by the
   colour film as `inv dwell-runs` composes it (`dwell_runs.compose_still`). The
-  grey film shows its reference channel instead, with the default stretch.
+  grey film shows its reference channel instead, drawn as that frame would be
+  drawn as a grey still.
 """
 
 from __future__ import annotations
@@ -28,17 +32,13 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, replace
 
-from voyager_flyby import config
+from voyager_flyby import config, tone
 
 COLOUR_FILTERS = ("ORANGE", "GREEN", "BLUE", "VIOLET")
 # A colour still is placed on, and dated by, its first-available reference channel;
 # `dwell_runs.compose_still` and both exports use this one rule.
 REFERENCE_FILTERS = ("GREEN", "ORANGE")
 
-# Fallback when an entry does not name one. The close-in stills are invisible
-# under the pipeline's p1/p99 stretch -- that is why they were flagged bad in
-# the first place -- so the default here is deliberately not the pipeline's.
-DEFAULT_STRETCH = "equalized"
 # The default per-still hold lives in config, like every other tunable; an entry's
 # own `hold_seconds` overrides it. The dwell section has no fixed duration -- it is
 # the sum of its stills' holds, so adding one lengthens the film rather than
@@ -63,10 +63,12 @@ class DwellEntry:
 
     product_id: str
     hold_seconds: float
-    stretch: str
     zoom: float
     note: str
     colour: tuple[str, ...] = ()
+    # How the still is drawn in grey (for a colour still, the grey film's stand-in).
+    # Set by `check` from the tuning file; `Tone()` until then.
+    tone: tone.Tone = tone.Tone()
 
     @property
     def frames(self) -> tuple[str, ...]:
@@ -93,7 +95,12 @@ def load_sequence(path=None) -> list[DwellEntry]:
     path = path or config.DWELL_SEQUENCE_JSON
     if not path.exists():
         return []
-    doc = json.loads(path.read_text())
+    return parse_sequence(json.loads(path.read_text()))
+
+
+def parse_sequence(doc: dict) -> list[DwellEntry]:
+    """The enabled entries of a sequence document, in order; raises on a malformed
+    one. `inv tune-dwell` parses a play list it is about to write with this."""
     return [_entry(i, e) for i, e in enumerate(doc["sequence"], 1) if e.get("enabled", True)]
 
 
@@ -105,10 +112,15 @@ def _entry(i: int, e: dict) -> DwellEntry:
     if "colour" in e and ({"stretch", "zoom"} & e.keys()):
         # The colour film composes these itself; a stretch or zoom here would be ignored.
         raise ValueError(f"dwell entry {i}: a colour still takes no stretch or zoom")
+    if "stretch" in e:
+        # Turn 46: a grey still's look lives in the tuning file, not the play list.
+        raise ValueError(
+            f"dwell entry {i}: a grey still takes no stretch; its look comes from "
+            "data/inputs/dwell_grey_tuning.json (inv tune-dwell)"
+        )
     return DwellEntry(
         product_id=e.get("product_id", ""),
         hold_seconds=float(e.get("hold_seconds", DEFAULT_HOLD_SECONDS)),
-        stretch=e.get("stretch", DEFAULT_STRETCH),
         zoom=float(e.get("zoom", DEFAULT_ZOOM)),
         note=e.get("note", ""),
         colour=tuple(e.get("colour", ())),
@@ -170,19 +182,28 @@ def _colour_problems(e: DwellEntry, filters: dict[str, str]) -> list[str]:
 
 
 def check(
-    entries: list[DwellEntry], available: set[str], filters: dict[str, str]
+    entries: list[DwellEntry],
+    available: set[str],
+    filters: dict[str, str],
+    tones: dict[str, tone.Tone] | None = None,
 ) -> tuple[list[DwellEntry], list[str]]:
     """(entries ready to render, problems). Validates, then sets each colour
     entry's `product_id` to its reference channel -- the frame that dates and
-    captions it, and that the grey film shows in its place. When there are
-    problems the entries come back unchanged and must not be rendered."""
+    captions it, and that the grey film shows in its place -- and gives every
+    entry its frame's tone from the tuning file (`Tone()` if untuned).
+
+    `tones=None` loads the tuning file here, so no export can forget it; a bad
+    tuning file raises before anything is rendered. When there are problems the
+    entries come back unchanged and must not be rendered."""
     problems = validate(entries, available, filters)
     if problems:
         return entries, problems
+    if tones is None:
+        tones = tone.load_tuning().tones
     ready = []
     for e in entries:
         if e.colour:
             ref = reference_filter([filters[pid] for pid in e.colour])
             e = replace(e, product_id=next(p for p in e.colour if filters[p] == ref))
-        ready.append(e)
+        ready.append(replace(e, tone=tones.get(e.product_id, tone.Tone())))
     return ready, []

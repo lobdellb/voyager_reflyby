@@ -29,6 +29,10 @@ IMAGE_QUALITY_LABELS_JSON = REPO_ROOT / "data/inputs/image_quality_labels.json"
 MARKED_BAD_JSON = REPO_ROOT / "data/inputs/marked_bad.json"
 # Which dwell-flagged frames actually appear in the video, and for how long.
 DWELL_SEQUENCE_JSON = REPO_ROOT / "data/inputs/dwell_sequence.json"
+# How each grey dwell still looks: the menu of hand-picked grey stills, and per
+# still a black point, a white point and one global curve (`tone.py`, turn 46).
+# Written by `inv tune-dwell`; read by both exports at render time.
+DWELL_GREY_TUNING_JSON = REPO_ROOT / "data/inputs/dwell_grey_tuning.json"
 # How long a dwell still is held, unless its entry overrides it. There is no
 # budget for the section as a whole: it lasts this long times however many
 # stills are enabled.
@@ -447,6 +451,12 @@ REGISTER_ANNOTATE_DEFAULT_LOWER_PCT = 0.0
 REGISTER_ANNOTATE_DEFAULT_UPPER_PCT = 10.0
 
 REGISTER_ANNOTATE_PORT = 5057
+
+# The grey dwell still tuning tool (`inv tune-dwell`, turn 46).
+TUNE_DWELL_PORT = 5058
+# The archive writes this where the vidicon saturated. Such pixels are not scene
+# brightness, so the tuning histograms and the histogram-blend curve leave them out.
+TONE_SATURATED_DN = 32767.0
 
 # --------------------------------------------------------------------------
 # ORB alignment (turn 40): orb_features -> orb_blemishes -> orb_matches ->
