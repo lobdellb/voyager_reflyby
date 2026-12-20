@@ -3,7 +3,7 @@ data/cache/
 data/external/
 output/
 /scratch/
-
+vm_outputs/
 # Byte-compiled / optimized / DLL files
 
 
