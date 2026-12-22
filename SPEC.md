@@ -99,8 +99,9 @@ Guiding principles:
 - Every stage's output lives in a **table named after the stage** so a reader can
   trace data → source without inspection.
 - **No cross-stage parallelism.** Simplicity > throughput.
-- Each stage gets a **diagnostic Marimo notebook** launchable via its own
-  `invoke` task.
+- The first seven stages (`ingest` through `spice`) each have a **diagnostic
+  Marimo notebook** launchable via its own `invoke` task (*Diagnostic
+  notebooks*). The later stages have none.
 - **Stale inputs are loud.** A stage records what it consumed (its config
   values, and for the geometry layers the upstream values on every row), dirties
   itself when that changes, and the export refuses to render on a mismatch
@@ -334,9 +335,9 @@ in `placement.LAYER_ORDER = ("base", "rotation", "position", "override")`:
    too: a pin whose `rotation_delta_deg` is at least `PIN_ROTATION_TOL_DEG`
    (0.01°) from 0 **sets** the rotation, `rot = rot0 + rotation_delta_deg`,
    replacing the rotation layer; a pin without one keeps the rotation layer's
-   value (`placement.pin_sets_rotation`). Seven pins set a rotation by hand inside
-   the one episode the correction measures, and adding the two would count it
-   twice. Both apply once, last, about the centre: an absolute zoom would freeze
+   value (`placement.pin_sets_rotation`). Adding the two would count the same
+   rotation twice wherever a pin and the correction both fix it. No current pin
+   sets a rotation. Both apply once, last, about the centre: an absolute zoom would freeze
    the frame's size so that a later schedule change made it pop against its
    neighbours. A NULL base rotation counts as 0 when a rotation applies and
    passes through untouched otherwise. `placement.effective_rotation(rot0, fix,
@@ -353,10 +354,10 @@ Worked example (frame 4223, `C3455607_GEOMED`):
 | rotation delta −2.5° | rot 17.3269° |
 | scale factor 1.00802 | zoom 4.48152 |
 
-(This pin was authored before turn 40, when the position layer was the retired
-`register` stage's; the values are the ones it was authored against. The
-position layer has changed since, and the pin, and so the frame's final centre,
-did not move.)
+(The values are those of a pin authored before turn 40, when the position layer
+was the retired `register` stage's. That pin is no longer in `register_override`,
+but the arithmetic is the one `compose` performs, and `tests/test_placement.py`
+checks it to 1e-9.)
 
 **`placement.compose(base, position_delta, pin, upto="override",
 rotation_delta=None)`** is the one formula — pure, no DB. `upto` names the last
@@ -544,6 +545,7 @@ src/voyager_flyby/
 │                       #   (numpy/scipy/OpenCV, no DB)
 ├── register.py         # phase correlation at output scale (numpy + PIL);
 │                       #   kept for the annotation tool's auto-register
+├── REGISTER_METHODS.md # notes on register.py's methods and dependencies
 ├── export.py           # untracked export recipes and rendering
 ├── colour.py           # turn 42: the colour film's pixel work -- groups,
 │                       #   channels, refill, tone, CLEAR fill
@@ -552,7 +554,13 @@ src/voyager_flyby/
 ├── annotate.py         # annotation tool logic: register_override (pins),
 │                       #   migration, backup (Flask-free)
 ├── annotate_server.py  # the tool's Flask app
+├── annotate_static/    # its page: index.html, app.js, style.css
+├── geometry.py         # pure geometric helpers (the projected limb ellipse),
+│                       #   shared by the notebooks and the annotation tool
 ├── triage.py           # bad-image review sheets (stretches, stats, classes)
+├── bands.py            # dropout-band detection and `inv band-review`
+├── filter_compare.py   # the six-pane filter comparison video
+│                       #   (`inv filter-compare`)
 ├── dwell.py            # the dwell sequence: which stills, held how long
 ├── dwell_runs.py       # turn 44: dwell candidates by run, and colour stills
 ├── tone.py             # turn 46: a grey dwell still's points and curve, and
@@ -566,7 +574,9 @@ src/voyager_flyby/
     └── vicar.py
 ```
 
-`src/analysis/` holds the Marimo diagnostic notebooks (one per stage).
+`src/analysis/` holds the Marimo diagnostic notebooks, one each for seven of
+the stages (*Diagnostic notebooks*), and `notebook_helpers.py`, the plumbing
+they share.
 
 `studies/` (outside `src/`) holds one-off investigations kept as a record: the
 turn 41 flicker study, the colour coverage chart and the colour-spot
@@ -580,6 +590,9 @@ original paths): the frame-to-frame `register` stage and the `register_jump`
 ranking, `jump_triage`, the turn 37-39 keypoint trials (`orb_trial`,
 `frame_checks`), the turn 25-29 synthetic-Saturn experiments, the centring
 notebook, and the turn 41 colour prototype the colour film was ported from.
+At its top level are four write-ups of approaches from an earlier build that
+this one does not use: analysis by synthesis, coarse centring, spring
+stabilization and temporal registration.
 
 
 ## Stages
@@ -663,7 +676,7 @@ sets:
 Two rules about the labels are load-bearing:
 
 - **A product absent from the file is not flagged.** Absence means "nobody has
-  looked", not "it is bad". The file covers 245 products of 17,364; the other
+  looked", not "it is bad". The file covers 264 products of 17,364; the other
   rule would empty the film (`KI-21`).
 - **`verdict` describes the source, not renderability.** The 20 `KI-16` frames
   have pristine sources and broken pointing: they are labelled `good`, they stay
@@ -730,7 +743,7 @@ a new field never requires a re-fetch.
 
 `pipeline_state` row per processed `product_id`.
 
-**Coverage.** OPUS geometry is populated for only 8,127 of 14,468 `is_used`
+**Coverage.** OPUS geometry is populated for only 8,096 of 14,434 `is_used`
 images (56%). It is entirely absent for December 1980 — the whole departure leg.
 The mission/instrument metadata sections are present for 100%; the ring and
 Saturn-surface geometry sections are the ones that are missing. See *Known
@@ -998,7 +1011,8 @@ and a threshold chosen now would be wrong later — the same reasoning that keep
 **Pointing freshness.** `SPICE_CK_TOLERANCE_SEC = 800` is deliberately wide, so
 essentially every image gets geometry; `pointing_dt_s` records the signed offset
 to the record actually used (negative = the record precedes the image). About
-96.6% of images have a record at their own shutter close; the rest borrow one
+97% of images have a record at their own shutter close (`inv status` reports
+the current split); the rest borrow one
 from a neighbouring observation, which is roughly 6× less accurate but still
 usable (`KI-7`). Filter on `ABS(pointing_dt_s)` rather than re-running with a
 tighter tolerance.
@@ -1055,8 +1069,8 @@ Three anchors, all derived from the single dial `SCALE_Z_NA_CUT = 0.66`:
 exactly when Saturn grows faster than `σ` coarsens. Interpolating on time lets
 Saturn shrink while the spacecraft is closing.
 
-Measured over the 14,468 scheduled rows and the 9,168 of them the current
-export renders: `σ` continuous at every boundary to machine precision — evaluated
+Measured in August 2026 over the 14,468 rows then scheduled and the 9,168 of
+them the export then rendered: `σ` continuous at every boundary to machine precision — evaluated
 on both branches at the same `θ`, Δσ = 0.00e+00 at both cuts and 4.34e-19 at
 closest approach — and displayed diameter monotonic on 5,419/5,419 approach steps
 and 3,765/3,765 departure steps, spanning 143 → 3,903 px. The scheduled peak of
@@ -1065,8 +1079,8 @@ fall inside the dwell window and are cut from the video; what plays there is a
 held still, placed by identity (`KI-13`).
 
 The second cutover is `CAMERA_SWITCH_END = 1980-12-01 21:00`, where Saturn is
-0.273° across against the narrow-angle field of 0.4496°. It lands at output frame
-7,774 — video 12:57 at 10 fps.
+0.273° across against the narrow-angle field of 0.4496°. In the greyscale film
+it lands at output frame 7,633 — video 12:43 at 10 fps.
 
 **Costs, stated so they are choices.** The approach is compressed — `θ` grows
 6.9× but displayed size only 4.6×. The wide-angle period is soft, bottoming at
@@ -1175,8 +1189,9 @@ rings. Measured over the 36 `saturn`-centred frames whose disc misses the frame,
 the broken ones sit at **9.3–66.2** radii and the sound ones at **1.2–2.9** — a
 3.2× gap, with 5 in the middle of it.
 
-Gate 1 is what makes this cheap and safe. It is arithmetic on stored columns, it
-excludes all but 65 of 14,468 frames before a pixel is read, and it confines the
+Gate 1 is what makes this cheap and safe. It is arithmetic on stored columns, so
+it rules frames out before a pixel is read (all but 65 of 14,468 when measured
+in August 2026), and it confines the
 test to the case it can prove: where the prediction says the disc *is* in frame,
 a disagreement is a matter of degree (`KI-5`) and the stage declines to have an
 opinion. A predicted centre thousands of pixels off-frame is **normal** near
@@ -1226,6 +1241,25 @@ camera selection will not use — `σ` has no camera term, so `z` is well
 defined for either camera at any instant, and the counterfactual makes "what if
 we switched on a different date" answerable from a query. No derived flags are
 stored; export selection stays a query.
+
+| column | meaning |
+|---|---|
+| `regime` | `A`–`D`, by time (the table above) |
+| `theta_deg` | Saturn's apparent equatorial diameter, `θ` (degrees) |
+| `output_scale_deg_px` | the scheduled output scale, `σ` (degrees per canvas px) |
+| `zoom` | `z = plate_scale / σ` |
+| `displayed_diameter_px` | `θ / σ` |
+| `scaled_saturn_col`, `scaled_saturn_row` | Saturn's predicted position × `zoom` |
+| `centering` | `saturn`, `source` or `contradicted` |
+| `rotation_deg` | the scheduled rotation (*De-rotation*, with the carry-forward) |
+| `center_row`, `center_col` | the source point that lands at the canvas centre |
+| `paste_row`, `paste_col` | the canvas position source pixel (0, 0) lands on after scaling |
+| `crop_window_px` | the longer side of the source window that needs resampling |
+| `pointing_bright_fraction`, `pointing_offset_radii` | the contradiction check's measurements; NULL unless gate 1 fired |
+
+A frame with no Saturn prediction gets a fallback row instead: regime `A`,
+`zoom` 1, `centering = 'source'`, rotation 0, centred on the frame, and NULL
+scale columns.
 
 The pure maths lives in `voyager_flyby.scale_schedule` (numpy only, no DB,
 Pillow or SPICE), so it unit-tests without fixtures.
@@ -1280,16 +1314,18 @@ A view position is not stored: `v = (source − c0) · zoom` (`orb.view_position
 **`orb_blemishes`** (whole film). Per camera, the number of frames with a keypoint
 in each 4-source-px bin; a bin is a blemish when it is in at least 1% of frames and
 at least 3× its 15-bin neighbourhood's median (relative, because Saturn sits in
-much the same place all mission). `orb_blemish_map` holds `counts` (int32) and
-`flagged` (uint8) per camera; `orb_blemishes` holds per frame `kept` (one packed
-bit per keypoint, `numpy.packbits`), `n_kept`, `n_removed` and `kept_digest`
-(the features digest and the kept bits).
+much the same place all mission). `orb_blemish_map` holds, per camera,
+`n_frames`, `n_bins` (the grid is `n_bins` × `n_bins`), `counts` (int32) and
+`flagged` (uint8); `orb_blemishes` holds per frame its `camera`, `kept` (one
+packed bit per keypoint, `numpy.packbits`), `n_kept`, `n_removed` and
+`kept_digest` (the features digest and the kept bits).
 
 **`orb_matches`** (per film frame, a frame owning the pairs that start at it;
 expensive, ~80 min). Every frame against the frames `ORB_MATCH_OFFSETS` (1-8, 10,
 13, 16) later in the film list, over surviving keypoints: Hamming brute force,
-Lowe's ratio 0.8, the `ORB_MAX_MATCHES` (800) closest. Each pair row stores the
-matches as `ia`, `ib` (uint16 keypoint indices into `orb_features`) and `dist`
+Lowe's ratio 0.8, the `ORB_MAX_MATCHES` (800) closest. Each pair row is keyed
+by `product_id` (frame a) and `product_id_b` (the frame `offset` later), and
+stores `n_matches`, the matches as `ia`, `ib` (uint16 keypoint indices into `orb_features`) and `dist`
 (uint16), the stamps `kept_digest_a/b`, and a RANSAC rotation + scale + shift fit
 (`fit_inliers`, `fit_rot_deg` as θ in `v_b = s R(θ) v_a + t`, `fit_scale`,
 `fit_spread_px`), which assumes no rotation. The workers never touch the
@@ -1309,11 +1345,27 @@ its corrected rotation, and the long axis of its bright pixels is measured from
 second moments (frames touching the pane edge or less elongated than 1.5 are not
 used); the episode is applied only if the scatter of that axis inside it, about
 the median corrected axis of the episode and 40 frames either side, falls by at
-least `ROTFIX_AXIS_MIN_CUT` (25%). Hand pin rotations are not used. Tables:
-`rotation_fix` (one row per film frame: raw, smoothed and detection values,
-`episode_first_index`, `applied_delta_deg` — the rotation layer — and
-`pin_delta_deg` for comparison) and `rotation_fix_episodes` (bounds, peak, the
-axis scatter before and after, `accepted`).
+least `ROTFIX_AXIS_MIN_CUT` (25%). Hand pin rotations are not used.
+
+`rotation_fix`, one row per film frame:
+
+| column | meaning |
+|---|---|
+| `frame_index` | position in the film's frame list |
+| `raw_delta_deg` | the weak-pull solve, unsmoothed |
+| `n_measurements` | believed fits that survived the robust weights |
+| `supported` | whether the frame has any |
+| `detect_delta_deg` | the strong-pull solve, smoothed per filter |
+| `smoothed_delta_deg` | the weak-pull solve, smoothed per filter |
+| `episode_first_index` | the detected episode the frame is in, if any |
+| `applied_delta_deg` | the rotation layer: added to the scheduled rotation in the film (0 outside accepted episodes) |
+| `pin_delta_deg` | a hand pin's rotation delta, for comparison only |
+
+`rotation_fix_episodes`, one row per detected episode: `first_index`,
+`last_index`, `first_product_id`, `last_product_id`, `n_frames`,
+`peak_delta_deg`, `axis_frames` (the frames usable for the ring-axis gate),
+`axis_before_deg` and `axis_after_deg` (the long-axis scatter at the scheduled
+and the corrected rotation) and `accepted`.
 
 **`orb_links`** (whole film). For the pairs `ALIGN_LINK_OFFSETS` (1, 2, 3, 5, 8)
 apart, each match becomes a candidate shift `R_b v_b − R_a v_a` at each frame's
@@ -1323,16 +1375,30 @@ about its mean; the largest group well away from it is the runner-up. A row whos
 kept digests, rotations and zooms are unchanged is carried over, so a pin that
 changes one frame's rotation re-votes only that frame's pairs.
 
+| column | meaning |
+|---|---|
+| `product_id`, `product_id_b`, `offset` | the pair: frame a, and frame b `offset` film frames later (the key) |
+| `n_matches`, `n_inliers`, `n_runner_up` | matches voted; the winning group; the runner-up group |
+| `d_row`, `d_col` | the shift `y_b − y_a`, rotated canvas px (NULL with no winner) |
+| `tol_px` | the vote's tolerance for this pair |
+| `kept_digest_a`, `kept_digest_b`, `rot_a_deg`, `rot_b_deg`, `zoom_a`, `zoom_b` | what the vote used, so an unchanged pair is carried over |
+
 **`orb_solve`** (whole film, under two seconds). A link is usable with ≥8 inliers
 and at least 1.5× its runner-up; its weight is `min(inliers, 50)/50`. The solve
 (`align.solve`) has one unknown per frame in rotated canvas px: links, pins at
 weight 10⁴ (each pin's centre as a `y` at its frame's effective rotation), a pull
 of 10⁻³ toward the CoG target, a ridge of 10⁻⁸, Cauchy reweighting tightening from
-200 to 6 px. The row stores `y`, the position layer `canvas_drow/dcol` (`R⁻¹ y`)
-and `drow/dcol` (source px), and **the pinning review** (`align.review`):
+200 to 6 px. The row stores the solution and **the pinning review**
+(`align.review`):
 
 | column | meaning |
 |---|---|
+| `frame_index` | position in the film's frame list |
+| `y_row`, `y_col` | the solved position, rotated canvas px |
+| `canvas_drow`, `canvas_dcol` | the position layer, `R⁻¹ y`: canvas px at base zoom, unrotated |
+| `drow`, `dcol` | the same in source px |
+| `rotation_deg` | the effective rotation the frame was solved, and is rendered, at |
+| `pinned` | whether a hand pin anchors the frame |
 | `n_links`, `good_links` | usable links touching the frame; of those, final robust weight > 0.5 |
 | `component`, `component_size`, `component_pinned` | the group joined by good links |
 | `pin_link_px` | a pinned frame: the median final residual of its usable links |
@@ -1440,8 +1506,8 @@ recipes meaningful.
 `saturn_centered` **clips at the canvas edges**. Large shifts near closest
 approach push the source partly or wholly off-canvas (~3.9% of frames); the
 overlap is pasted and the rest discarded. Under the scaled and stabilized
-recipes clipping is the normal case rather than the exception — the current
-stabilized render reports 2,817 of 9,186 (31%) — because a magnified source is
+recipes clipping is the normal case rather than the exception — an August 2026
+stabilized render reported 2,817 of 9,186 (31%) — because a magnified source is
 larger than the canvas by construction; that is the zoom working, not a fault.
 A source entirely off-canvas yields a black frame rather than an error, so frame
 numbering stays gapless for ffmpeg — nothing is ever silently dropped. A frame
@@ -1546,19 +1612,19 @@ The analysis-by-synthesis tools of turns 25-29 (a synthetic Saturn renderer,
 a pose sweep, and a translation-recovery test of `register`'s matching core) are
 retired (`retired/turn42/`; their findings are `KI-38` to `KI-41`).
 
-The current frame list is **8,775 sources** which, with the dwell section's 720
-held frames spliced in (18 stills of 4 s at 10 fps), becomes **9,495 output
-frames — 15:50 at 10 fps**.
+The current frame list is **8,774 sources** which, with the dwell section's 720
+held frames spliced in (18 stills of 4 s at 10 fps), becomes **9,494 output
+frames — 15:49 at 10 fps**.
 
 Measured cost depends on the recipe, because rotation is a second resampling
-pass over the whole canvas. Most recently measured, `saturn_stabilized` runs at
-**3.9 source/s — 39 min for the 9,636 PNGs** plus the encode, giving 4.90 GB of
+pass over the whole canvas. Last measured in August 2026, `saturn_stabilized` ran at
+**3.9 source/s — 39 min for the 9,636 PNGs** of that render plus the encode, giving 4.90 GB of
 frames and a 395 MB video. (An earlier run of the same recipe measured 1.2
 source/s and ~2 hours; the figure is evidently machine- and cache-dependent, so
 treat it as an order of magnitude rather than a constant.) The run prints a rate
 and ETA every 200 frames and a summary of elapsed time, fallbacks, clipped
-frames and output size; the current stabilized render reports 0 fallbacks —
-every frame has geometry — and 2,817 frames clipped at the canvas edge.
+frames and output size; that August render reported 0 fallbacks —
+every frame had geometry — and 2,817 frames clipped at the canvas edge.
 
 ffmpeg is resolved from `PATH`, falling back to a pip-provided static build
 (`imageio_ffmpeg`) when present. If neither exists the render still completes
@@ -1630,8 +1696,8 @@ Frame numbers are zero-padded to 5 digits, starting at `00000`.
    `filter_name` is **kept** — unknown must not mean excluded.
 4. Order by `(image_time ASC, product_id ASC)`.
 5. Every surviving `filter_name` passes through untouched and they are
-   interleaved in time, so expect visible brightness/colour flicker: 1,742 BLUE,
-   1,672 GREEN, 1,655 VIOLET, 1,588 CLEAR, 1,290 ORANGE, 1,239 UV.
+   interleaved in time, so expect visible brightness/colour flicker: 1,641 BLUE,
+   1,607 VIOLET, 1,587 GREEN, 1,548 CLEAR, 1,253 ORANGE, 1,138 UV.
 6. For each surviving row (index `i` starting at 0):
     - Load pickle → `image` (float32, 1000×1000). Loaded **once**, then reused by
       every recipe in the run.
@@ -1837,10 +1903,9 @@ night side come out as bright as next to them. A frame whose sky spread exceeds
 most CLEAR frames, leaving a plateau (at least 3% of Saturn within 3% of its
 99.7th percentile, the clip level c); there the range from `CLEAR_FILL_KNEE` ×
 c to c is lifted smoothly (smoothstep) so the plateau lands at `CLEAR_FILL_TOP`
-(`0.8` since turn 43, a light grey rather than near-white; `0.9` through turn
-42) rather than full white. Lowering `CLEAR_FILL_KNEE` (`0.35` since turn 43,
-was `0.5`) widens that lifted range downward, which is also what raises the
-rings' brightness and contrast. An unclipped CLEAR frame is drawn to its own
+(`0.8`, a light grey rather than near-white) rather than full white. A lower
+`CLEAR_FILL_KNEE` (`0.35`) widens that lifted range downward, which is also what
+raises the rings' brightness and contrast. An unclipped CLEAR frame is drawn to its own
 top.
 
 **Dwell stills (turn 45).** The enabled entries of
@@ -1908,11 +1973,10 @@ is proportional: drawn as one string, a field changing width would shift
 everything after it. So no part of the caption moves from frame to frame. The
 thousands separator is drawn as a stroke descending below the baseline rather
 than as the font's comma, which at this size is a dot indistinguishable from a
-decimal point. Before turn 43 the full
-film was 1,736 colour frames, 338 CLEAR frames and 150 dwell frames; the
-departure decimation now removes about 300 more (half of the ~600-frame
-window). The colour pass itself (every frame composed and written) still
-takes about 35 minutes regardless.
+decimal point. The 2026-12-19 render was 2,494 output frames — 1,524 colour,
+250 CLEAR and 720 dwell (18 stills of 4 s) — or 4:09 at 10 fps, after the
+departure decimation. The colour pass itself (every frame composed and
+written, decimated or not) takes about 35 minutes.
 
 Pixel-sized constants in `colour.py` (kernel sizes, the shift limit, the caption)
 are written for a 1000 px canvas and scaled by `COLOUR_CANVAS_PX / 1000`.
@@ -1976,8 +2040,9 @@ run, and colour stills after the frames.
 
 ## Diagnostic notebooks
 
-Each stage has a Marimo notebook under `src/analysis/notebook_<stage>.py`,
-launched via `inv notebook-<stage>`.
+Seven stages have a Marimo notebook under `src/analysis/notebook_<stage>.py`,
+launched via `inv notebook-<stage>`; `notebook_helpers.py` holds what they share.
+`saturn_centered_scaled`, the six ORB stages and `repair_mask` have none.
 
 - **`notebook-ingest`** — image count by `target_name`, by `filter_name`, by
   `instrument_name`; images per day; thumbnail grid of 16 random images;
@@ -2011,7 +2076,7 @@ as one review sheet each, into
 union of four things: every product already in `image_quality_labels.json` (so a
 verdict can be re-examined when the thing that caused it changes),
 `triage.KNOWN_BAD_POINTING` (`KI-16`), `triage.EXTRA_CANDIDATES`, and every
-`is_used` frame inside the dwell window — 245 products in all. The window is
+`is_used` frame inside the dwell window — 264 products in all. The window is
 included explicitly rather than left to the fact that its frames are already
 labelled, so that moving the endpoints moves the sheets with them. Untracked, not
 a stage, and it writes nothing back to the database or the labels file: the
@@ -2099,9 +2164,9 @@ re-solve is not caught (`KI-69`).
   the same red+green sum the export's overlay images use).
 - **right — predicted limb**: the same candidate `current.png`, with a blue
   outline of the predicted oblate limb (`geometry.limb_ellipse_points`, the
-  same function `notebook-spice`'s overlay uses — moved out of
-  `analysis.notebook_helpers` in this turn so there is one implementation,
-  not two) drawn on top, placed exactly as `export.place_on_canvas` would
+  same function `notebook-spice`'s overlay uses, kept in `geometry.py` rather
+  than `analysis.notebook_helpers` so there is one implementation, not two)
+  drawn on top, placed exactly as `export.place_on_canvas` would
   place real pixels (`export.rotate_relative`, extracted from
   `place_on_canvas`'s own rotation math for this reason, proven to agree
   with it by `test_rotate_relative_agrees_with_a_real_placement`).
@@ -2245,9 +2310,9 @@ with that file's own `context`, by the same steps the migration takes.
 
 The frontend is a single static page (`annotate_static/index.html` +
 `app.js`, vanilla JS, no build step, no framework) talking to a local Flask
-app (`annotate_server.py` — the only module in this project that imports
-Flask; `annotate.py` itself stays Flask-free so `pytest` can exercise the
-logic without a web layer).
+app (`annotate_server.py`; it and `tune_dwell_server.py` are the only modules
+in this project that import Flask, so `annotate.py` stays Flask-free and
+`pytest` can exercise the logic without a web layer).
 
 
 ### Grey dwell still tuning (`inv tune-dwell`, turn 46)
@@ -2381,20 +2446,25 @@ record.
 
 `pytest` under `uv`. The full suite runs on every commit via `pre-commit`.
 
-- **Parsers.** Unit tests for `io/pvl.py` and `io/vicar.py` against tiny fixture
-  files under `tests/fixtures/`. Fixtures are byte-exact captured artifacts —
+- **Parsers.** `tests/test_pvl.py` and `tests/test_vicar.py` unit-test
+  `io/pvl.py` and `io/vicar.py` against tiny fixture files under
+  `tests/fixtures/`. Fixtures are byte-exact captured artifacts —
   `real_vicar_header.bin` must be exactly 2000 bytes to match its own
   `LBLSIZE=2000`, and the Horizons response is fixed-width. `tests/fixtures/` is
   therefore excluded from the `end-of-file-fixer` and `trailing-whitespace`
   pre-commit hooks, which rewrite files in place.
-- **Ingest.** Smoke test with `tests/fixtures/mini_volume.tar.gz` containing 2–3
-  GEOMED products plus one non-ISS product; assert the non-ISS row is dropped,
-  GEOMED rows are populated, and pickles land with shape `(1000, 1000)` and
-  dtype `float32`.
-- **QC.** Unit tests with synthetic `image_metadata` rows: hand-flag list
-  membership, target-name filter, `is_used` truth table.
-- **Normalize / stretch.** Unit tests against synthetic images with known
-  p01/p99. `tests/test_stretch.py` covers the missing-data floor on each
+- **Ingest.** `tests/test_ingest.py`: smoke test with
+  `tests/fixtures/mini_volume.tar.gz` containing 2–3 GEOMED products plus one
+  non-ISS product; assert the non-ISS row is dropped, GEOMED rows are populated,
+  and pickles land with shape `(1000, 1000)` and dtype `float32`. Also that a
+  second run skips the archive and a missing pickle overrides "done".
+- **QC.** `tests/test_qc.py`, synthetic `image_metadata` rows: only a `bad`
+  verdict flags, an unreviewed product is kept, the `is_used` truth table; a
+  frame in `marked_bad.json` is flagged, unmarking it brings it back, and no
+  marks file flags nothing extra; the checked-in labels file loads and is the
+  one QC and the triage tools read.
+- **Normalize / stretch.** `tests/test_normalize.py`: unit tests against
+  synthetic images with known p01/p99. `tests/test_stretch.py` covers the missing-data floor on each
   artifact shape it exists for — a full-width dropout band, a centred read
   window at the measured `3:5` geometry, many thin line losses — plus both
   fallbacks and the one-sidedness property. Separately,
@@ -2403,14 +2473,19 @@ record.
   absent region exactly black. That split is deliberate: `KI-10` and `KI-22`
   both shipped because the stored values were verified and the rendered artifact
   was not.
-- **CoG.** Unit tests against synthetic images with analytically-known centroids
-  (single delta, uniform box, off-center Gaussian).
-- **OPUS / Horizons parse-and-load.** Unit tests against committed raw-response
-  fixtures. Fetch is exercised only by a `@pytest.mark.integration` test that
+- **CoG.** `tests/test_cog.py`: unit tests against synthetic images with
+  analytically-known centroids (single delta, uniform box, off-center Gaussian).
+- **OPUS / Horizons parse-and-load.** `tests/test_opus.py` and
+  `tests/test_horizons.py`: unit tests against committed raw-response fixtures. Fetch is exercised only by a `@pytest.mark.integration` test that
   hits the network; excluded from the pre-commit default.
-- **Pipeline / resumability.** Unit tests using an in-memory SQLite DB: run a
-  stage twice, assert the second run does no work; mark dirty (with and without
-  `--cascade`), assert the third run redoes exactly the affected rows.
+- **Pipeline / resumability.** `tests/test_pipeline.py`, using an in-memory
+  SQLite DB: run a stage twice, assert the second run does no work; mark dirty
+  (with and without `--cascade`), assert the third run redoes exactly the
+  affected rows; the real stage registry has the stages, order and
+  dependencies of the stage table above (written out in the test, not read
+  from this file).
+  `tests/test_db.py`: timestamps round-trip as UTC-aware (a naive one is
+  refused), the `pipeline_state` helpers, and the Horizons interpolation helper.
 - **Stale inputs.** `tests/test_freshness.py`: bootstrap records a baseline and
   dirties nothing; a config change dirties with cascade, names the key, and
   records the new fingerprint so a second call dirties nothing more; a `VERSION`
@@ -2434,8 +2509,8 @@ record.
   back), the save path, `override_review`,
   and the format-2 and format-1 backup round trips; `tests/test_annotate_server.py`
   covers the edit state inverting the save and the save's 404 outside the film.
-- **Triage.** The stretches, the statistics and the classifier are pure numpy
-  and unit-test against synthetic frames with known answers — a subject below 1%
+- **Triage.** `tests/test_triage.py`. The stretches, the statistics and the
+  classifier are pure numpy and unit-test against synthetic frames with known answers — a subject below 1%
   of the frame, a full-width band versus a limb, a gradient, a constant frame.
   Two of those tests exist because they caught the metric being wrong: an
   earlier `rowstep` divided by a spread the defect itself inflated, so a worse
@@ -2489,10 +2564,60 @@ record.
   move the robust baseline.
 - **SPICE.** Split by what it needs. The pure geometry maths lives in
   `voyager_flyby.spice_geom`, imports only numpy, and is unit-tested with
-  hand-written C-matrices — no kernels, so it runs in `pre-commit`. Everything
-  needing the ~40 MB kernel set or the populated cache DB is
-  `@pytest.mark.integration` and excluded from the default run, matching the
-  OPUS/Horizons convention. Kernels are far too large to commit as fixtures.
+  hand-written C-matrices in `tests/test_spice_geom.py` — no kernels, so it runs
+  in `pre-commit`. Everything needing the ~40 MB kernel set or the populated
+  cache DB (`tests/test_spice_stage.py`) is `@pytest.mark.integration` and
+  excluded from the default run, matching the OPUS/Horizons convention. Kernels
+  are far too large to commit as fixtures. `tests/test_geometry.py` covers the
+  limb ellipse: its axes at pole angles 0° and 90°, its centre, and a circle's
+  invariance under rotation.
+- **Scale schedule.** `tests/test_scale_schedule.py` covers the pure maths: the
+  plate-scale ratio, the `σ` anchors derived from the one dial, the plate-scale
+  lookup. `tests/test_saturn_centered_scaled.py` runs the stage on fixtures:
+  every used image has a row, all four regimes are populated, `σ` is continuous
+  at every boundary and `zoom` matches the dial at the cutovers, displayed
+  diameter is monotonic on approach and departure, the selected camera matches
+  the regime, counterfactual rows exist for the other camera, the stored paste
+  offset puts Saturn on the canvas centre, and the render honours the stored
+  centring mode. `tests/test_saturn_centered_scaled_stage.py` covers the
+  rotation carry-forward: on by default, off zeroes the degraded window, on
+  holds the last trusted rotation, and it seeds from the database when
+  resuming.
+- **ORB alignment.** `tests/test_orb_align.py`, synthetic frames: blob round
+  trips; border padding, dropouts and blur in the preparation; view pixels map
+  back to source pixels and rotated coordinates match the real renderer; the
+  shift recovers a known shift with the sign placement needs; the similarity
+  fit recovers a rotation the schedule missed; unrelated images make no usable
+  link; the blemish map flags a recurring spot but not a broad hump; the robust
+  solve recovers the truth and isolates a bad link; a pin holds and carries
+  along the links; the review kinds; the rotation solve finds a planted
+  episode, and the ring-axis gate accepts only a steadying correction. Then
+  the six stages end to end: they recover known shifts with one pin, redo
+  matches only for frames whose keypoints changed, carry links over unless
+  something they used changed, share one pin-rotation rule with the film, and
+  recompute nothing on a second run. `tests/orb_fresh.py` (a helper, not a
+  test) runs the six stages on a test database, for any test that renders.
+- **Dwell section.** `tests/test_dwell.py`: the play list loads in file order
+  with its defaults, disabled entries are left out, holds convert to whole
+  frames, `validate` catches typos, duplicates, bad holds and the colour rules,
+  the reference channel is green else orange, the checked-in sequence is valid,
+  and the stills are drawn as the film draws them (a colour still is what the
+  composer made, a grey still is drawn with its tone at the colour canvas, and
+  one that cannot be made as listed stops the render). `tests/test_dwell_runs.py`:
+  runs split on a long gap and on a camera change, a colour set breaks on a
+  repeated filter, a moved aim or too long a span, a frame without pointing
+  never joins one, and a still aligns channels whose pointing is off and leaves
+  out one it cannot align.
+- **Dropout bands.** `tests/test_bands.py`: a dropout band is found, including
+  beside a frame-filling planet and at the top of the footprint; a clean frame,
+  a frame-wide negative pedestal, GEOMED padding and Saturn's limb are not
+  bands; two bands are reported separately; depth is measured against a
+  calibrated sky, not the frame.
+- **Filter comparison.** `tests/test_filter_compare.py`: the nearest frame per
+  filter (closer of two, ties toward the earlier, clamped at the ends, no
+  staleness cutoff), placement with and without scale-stage geometry, a pane
+  matches `saturn_stabilized` pixel for pixel, and a missing frame is labelled
+  rather than hidden.
 
 
 ## Invoke tasks (`tasks.py`)
@@ -2611,7 +2736,7 @@ for the terms they were reversed on.
   fit was meant to help most — median fit residual around 22 px on those
   frames, against a limb that should be sharp to ~1 px. The implementation
   (`stages/limb_fit.py` and friends) never merged to this branch; it lives on
-  `build2_claude_dumb_limb_idea` (and `origin/build2_claude`) only.
+  the `build2_claude_dumb_limb_idea` branch only.
   `KNOWN_ISSUES.md` (`KI-7`, `KI-36`) still narrates it as a pending
   direction for pointing/rotation recovery in degraded windows — read that
   as historical, not a live plan. The direction judged more promising
@@ -2620,9 +2745,11 @@ for the terms they were reversed on.
 - Per-filter renders. One video per filter was built, judged not much use, and
   removed (turn 10).
 - A derived `cog_confidence` scalar (raw diagnostics only).
-- Per-frame *retouching* **in the automatic path**. A frame is either excluded by
-  the hand review or placed by the schedule; nothing about how it is rendered is
-  adjusted by hand. The single exception is the dwell section, where a still is
+- Per-frame *retouching* **in the automatic path**. A frame's pixels are never
+  adjusted by hand: it is either excluded by hand (the hand review or a
+  `marked_bad.json` mark) or rendered by the pipeline. Its placement can be
+  corrected by hand, with a pin (*Geometry model*), but that moves the frame;
+  it does not retouch it. The single exception is the dwell section, where a still is
   looked at for seconds and carries its own tuning (black/white points and a
   global curve, `dwell_grey_tuning.json`) and `zoom` — and that
   permission stops at the cut.
@@ -2680,7 +2807,7 @@ trades resolution for framing over 785 frames), `KI-15` (excluding the rare
 filters thins the wide-angle cadence), `KI-16` (some C-kernel records are fresh
 but wrong, so twenty good frames render blank), `KI-19` (the dwell section may
 play stills captured outside the window it occupies), `KI-21` (the hand review
-covers 245 products of 17,364; everything else is unreviewed), `KI-78` (the grey
+covers 264 products of 17,364; everything else is unreviewed), `KI-78` (the grey
 film shows a colour dwell still as one grey channel).
 
 One factual constraint worth stating here rather than as an issue: **the PDS
@@ -2692,9 +2819,10 @@ from NAIF SPICE kernels.
 ## Future work
 
 In the order they will be done. Each item states the intent first, then why it
-sits where it does. **Residual jitter is the worst defect in the current video**,
-which is what puts registration ahead of the brightness work rather than after
-it.
+sits where it does. Registration (item 4) came ahead of the brightness work
+because frame-to-frame jitter was then the worst defect in the video. It has
+shipped, and by the 2026-12-19 render the alignment was judged good enough:
+slow drift of Saturn across the frame is accepted, sudden jumps are not.
 
 **Item numbers are stable and are never reused.** The list starts at 3 because
 items 1 (the dwell section) and 2 (identifying the frames that look like nothing)
@@ -2746,7 +2874,7 @@ and "incomplete" are both telemetry line loss. What remains is not
 identification but treatment, and it belongs to items 5 and 6.
 
 **One finding did not come from the spacecraft at all:** `KI-30`, where the
-archive's own `_CALIB` product renders 18 frames at half scale while the `_RAW`
+archive's own `_CALIB` product renders 19 frames at half scale while the `_RAW`
 image is correct. Those frames are now excluded. It is the only defect in either
 catalogue that is neither 1980 downlink physics nor something this pipeline
 does.
@@ -2870,26 +2998,24 @@ the per-filter difference as a side effect, which changes how much work item 5
 turns out to be.
 
 The current normalizer is the two-number linear stretch described under
-*Low-fi histogram normalizer* — per-image `p01`/`p99` over an ROI, with no
-coupling between neighbouring frames. Replacing it means the stage stops being
+*Low-fi histogram normalizer* — per-image black and white points (`p01` with
+its missing-data floor, and `p99` with its subject mask), with no coupling
+between neighbouring frames. Replacing it means the stage stops being
 per-image-independent, which is a genuine change of shape, not a retune.
 `KI-12` is a worked example of the failure: `C3494104` is a valid faint ring
 frame the current normalizer destroys.
 
-**Three concrete instances are already diagnosed and waiting for this item**,
-from watching the turn-13 render (`turns/15/artifact_catalog.md`). Deferred here
-deliberately rather than patched:
+**Three concrete instances were diagnosed** from watching the turn-13 render
+(`turns/15/artifact_catalog.md`). The first has since been fixed; the other two
+wait for this item:
 
-- **The camera cuts overexpose Saturn** (§8). At `CAMERA_SWITCH_START` the
+- **The camera cuts overexposed Saturn** (§8). At `CAMERA_SWITCH_START` the
   plate scale changes 7.5×, so Saturn drops from 45% of the source frame to
-  **0.8%**, `p99` lands on empty sky, and the whole disc clips to pure white
-  until Voyager closes enough for it to grow back. This is `KI-12` at its worst
-  and it is the largest known brightness defect. The same thing happens in
-  reverse at `CAMERA_SWITCH_END` (§9.1), where `p99` = 37 DN makes the rings
-  blaze white on the wide-angle side and go dark on the narrow-angle side.
-  **The fix is to choose the upper percentile from the subject's predicted
-  angular size**, which `spice_geometry` already stores per frame — the
-  information is present and simply not consulted.
+  **0.8%**, `p99` landed on empty sky, and the whole disc clipped to pure white.
+  Normalize now takes the upper threshold inside a mask of the predicted
+  subject (`NORMALIZE_SUBJECT_*`, step 5 of *Low-fi histogram normalizer*),
+  which fixes this case. `KI-12` stays open for `C3494104`, the faint ring
+  frame it is named for.
 - **Exposure is invisible to the pipeline** (§9.2). `exposure_duration` sits in
   `image_metadata`, used by nothing, while frames 90 minutes apart differ by
   **64×** in exposure (0.24 s BLUE to 15.36 s CLEAR). A per-frame linear rescale
@@ -2903,10 +3029,9 @@ should not be re-solved here.** Turn 13 added the missing-data floor to `p01`,
 which stops a dropout band or an unread vidicon region from setting the black
 point and relevelling the frame — the largest measured instance of this item's
 own diagnosis, and worth 40–243/255 of spurious sky brightness on 16.5% of
-frames. What is left for item 5 is the rest: the **upper** threshold landing on
-background when the subject is tiny (`KI-12`), the haze and washout cases, and
-the frame-to-frame coupling, which the floor does nothing about because it is
-still per-image.
+frames. The white point's subject mask (normalize step 5) handles the other
+end. What is left for item 5 is the rest: the haze and washout cases, and the
+frame-to-frame coupling, which neither fix touches because both are per-image.
 
 ### 6. Reconcile the spectral filters
 
@@ -2960,9 +3085,11 @@ The inputs are already stored: `spice_geometry` carries `distance_km` and
 I might put some of telemetry on screen, eg., the speed, date, and distance to
 Saturn.
 
-**Why last.** Cheap, independent, and pure polish — `--annotate` is already a
-working overlay path and `spice_geometry` already holds the values. It also
-doubles as a diagnostic while item 6 is being tuned.
+**Largely done in the colour film**, whose every frame is captioned with the
+date, the spacecraft's speed and its distance from Saturn (*Colour film*). The
+greyscale export's caption (on by default, `--no-annotate` to drop it) is a
+diagnostic one — frame number, time and `product_id` — and carries no
+telemetry. What remains is presentation, if anything.
 
 ### Scope reversals these items imply
 
@@ -2971,11 +3098,13 @@ and are called out here so the reversal is a decision rather than an erosion:
 
 - **Per-frame retouching** (item 1, shipped). Hand-tuning is permitted **only
   inside the dwell segment**, where a still is looked at for seconds and earns
-  individual attention in a way a 1/30 s frame does not. Overrides live in
+  individual attention in a way a 1/10 s frame does not. Overrides live in
   `data/inputs/dwell_sequence.json` (a `zoom` per entry) and
   `data/inputs/dwell_grey_tuning.json` (each grey still's points and curve) —
-  never applied ad hoc at render time. The automatic path stays untouched by
-  hand.
+  never applied ad hoc at render time. Outside the dwell section no frame's
+  pixels are adjusted by hand. Its placement can be: a hand pin
+  (`register_override`, backed up to `data/inputs/register_overrides.json`)
+  anchors a frame in the ORB solve (*Geometry model*).
 - **Image-based registration** (item 4, shipped). Measurement off the pixels is
   permitted for frame-to-frame alignment. The original terms said *"SPICE
   geometry stays the absolute reference — registration corrects the
