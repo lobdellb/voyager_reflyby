@@ -17,14 +17,14 @@ The Analysis by Synthesis stage optimized a parameterized 3D physical model of S
 
 ## Files, Classes, and Methods
 The feature lived in:
-* **[synthesis.py](file:///home/lobdellb/repos/voyager_flyby4/src/voyager_flyby/synthesis.py)**: Contains the entire forward rendering, shading, loss calculations, and Powell optimization loops.
-* **[pipeline.py](file:///home/lobdellb/repos/voyager_flyby4/src/voyager_flyby/pipeline.py)**:
+* **`src/voyager_flyby/synthesis.py`**: Contains the entire forward rendering, shading, loss calculations, and Powell optimization loops.
+* **`src/voyager_flyby/pipeline.py`**:
   * `analyze_by_synthesis()`: Main function running 2-pass 2D fitting.
   * `analyze_by_3d_synthesis()`: Main function running decoupled 3D fitting.
   * `export_synthesis_images()`: Renders fitted planet and ring overlays on raw frames.
-* **[stages.py](file:///home/lobdellb/repos/voyager_flyby4/src/voyager_flyby/stages.py)**:
+* **`src/voyager_flyby/stages.py`**:
   * `validate_synthesis(db_path)` and `validate_synthesis3d(db_path)`
-* **[test_synthesis.py](file:///home/lobdellb/repos/voyager_flyby4/tests/test_synthesis.py)**: Unit tests for the rendering and fitting routines.
+* **`tests/test_synthesis.py`**: Unit tests for the rendering and fitting routines.
 * Debugging scripts: `debug_loss_landscape.py`, `legacy_radius_model.py`, `print_loss.py`, `print_loss2.py`, `print_loss3.py`, `test_pc.py`, `test_phase_corr.py`, `test_smoothness.py`, `test_synthesis.py`, `test_synthesis2.py`, `test_terminator_phase_corr.py`.
 
 ---

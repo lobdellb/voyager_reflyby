@@ -417,21 +417,28 @@ check behind `inv geometry-snapshot` / `inv geometry-diff` (*Invoke tasks*).
   as `datetime.datetime`.
 - Pickled numpy arrays: `data/cache/images/{product_id}.pkl` (pickle protocol 5,
   `numpy.ndarray[float32]` of shape `(1000, 1000)`).
-- Hand-curated inputs, checked in. There are three (the third,
-  `register_overrides.json`, is the annotation tool's backup, described under
-  "Jump-correction annotation tool"); the first two are:
-  `data/inputs/image_quality_labels.json` — the hand review's verdict, reason,
-  note, measured triage class and dwell flag for all 245 reviewed frames (159
-  good, 86 bad, 109 dwell candidates) — and `data/inputs/dwell_sequence.json`,
-  the dwell section's play list: which stills made from those candidates reach
-  the film, in what order, and for how long. Beside it,
-  `data/inputs/dwell_grey_tuning.json` (turn 46) is the menu of grey stills
-  `inv tune-dwell` offers and how each one looks (*Grey dwell still tuning*). The
-  labels file is the **single quality input**: `qc` flags `verdict == "bad"`,
-  `inv excluded` renders the rejections, and the dwell machinery reads the same
-  file. Two earlier lists were deleted once it existed — `saturn_bad_images.json`
-  (a bare list of ids with no reason, `KI-17`) and `passthrough_images.json`
-  (`KI-13`).
+- Hand-curated inputs, checked in under `data/inputs/`. These five files hold
+  every hand-made decision in the film; everything else derives from the
+  archives, the external fetches and `config.py`:
+  - `image_quality_labels.json` — the hand review's verdict, reason, note,
+    measured triage class and dwell flag for 264 frames (159 good, 105 bad, 109
+    dwell candidates). `inv excluded` renders its rejections and the dwell
+    machinery reads its dwell flags.
+  - `marked_bad.json` — frames marked bad with the annotation tool's "mark bad"
+    button (*Jump-correction annotation tool*). `qc` flags a product bad when
+    either this file or the labels file says so; there is no other quality
+    input. Neither file's contents are fingerprinted (`KI-47`).
+  - `register_overrides.json` — the backup of `register_override`, the hand pins
+    (*Jump-correction annotation tool*, `KI-44`). The pins are read from the
+    database, not this file, so a fresh database needs `inv import-overrides`.
+  - `dwell_sequence.json` — the dwell section's play list: which stills made
+    from the dwell candidates reach the film, in what order, and for how long.
+  - `dwell_grey_tuning.json` (turn 46) — the menu of grey stills
+    `inv tune-dwell` offers and how each one looks (*Grey dwell still tuning*).
+
+  Two earlier lists were deleted once the labels file existed —
+  `saturn_bad_images.json` (a bare list of ids with no reason, `KI-17`) and
+  `passthrough_images.json` (`KI-13`).
 - Raw external responses: `data/external/opus/{product_id}.json`,
   `data/external/horizons/state.txt`.
 - NAIF SPICE kernels: `data/external/spice/*.{bc,bsp,tsc,ti,tls,tpc}` (~40 MB),

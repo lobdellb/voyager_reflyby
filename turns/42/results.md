@@ -171,10 +171,9 @@ frame `19801118_204211_C3512011`.
     ruff, ruff-format, and the full suite.
 - **The system disk is tight.** `/` is 98 GB with about 4 GB free, and it filled once during the
   build, which failed a hook run and one export log.
-  - pytest keeps its last three runs in `/tmp/pytest-of-lobdellb`, about 2 GB each because the
+  - pytest keeps its last three runs in the system temp directory, about 2 GB each because the
     suite writes real exports. I removed the two older ones.
-  - Other large `/tmp` folders (`palmer-work`, `saturn-render`, `encke-*`) are not this project's
-    and were left alone.
+  - Other large temp folders are not this project's and were left alone.
   - `output/` and `data/` are on the host share (38 GB free).
 
 ## Records

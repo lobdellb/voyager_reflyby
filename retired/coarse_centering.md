@@ -14,11 +14,11 @@ The Coarse Centering stage aimed to find the location and size of Saturn in each
 
 ## Files, Classes, and Methods
 The feature lived in:
-* **[pipeline.py](file:///home/lobdellb/repos/voyager_flyby4/src/voyager_flyby/pipeline.py)**:
+* **`src/voyager_flyby/pipeline.py`**:
   * `analyze_target_images_centering()`: Executes Hough Circle detection over all unprocessed target frames and stores coordinates in the database.
   * `compute_image_center_of_gravity()`: Computes intensity moment metrics (`cog_x`, `cog_y`, `cog_std`) on pickled numpy arrays and updates `image_analysis`.
   * `export_cog_centered_images()`: Helper to export images centered purely on COG coordinates for diagnostic checks.
-* **[stages.py](file:///home/lobdellb/repos/voyager_flyby4/src/voyager_flyby/stages.py)**:
+* **`src/voyager_flyby/stages.py`**:
   * `validate_centering(db_path)`: Validator checking that `cog_x` is populated in the database.
 
 ---

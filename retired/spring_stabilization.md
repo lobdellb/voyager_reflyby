@@ -17,10 +17,10 @@ The Spring Stabilization stage smoothed out camera pointing adjustments by treat
 
 ## Files, Classes, and Methods
 The feature lived in:
-* **[pipeline.py](file:///home/lobdellb/repos/voyager_flyby4/src/voyager_flyby/pipeline.py)**:
+* **`src/voyager_flyby/pipeline.py`**:
   * `compute_spring_stabilization(recompute)`: Computes the spring-stabilized center coordinates for all target frames and writes them to the DB.
   * `export_spring_stabilized_images()`: Exports padded frames centered on the computed `spring_center_x/y` coordinates.
-* **[stages.py](file:///home/lobdellb/repos/voyager_flyby4/src/voyager_flyby/stages.py)**:
+* **`src/voyager_flyby/stages.py`**:
   * `validate_spring_stabilization(db_path)`: Validator checking that `spring_center_x` is populated in the database.
 
 ---

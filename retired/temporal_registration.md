@@ -22,7 +22,7 @@ The Temporal Registration stage estimated the relative camera shift between cons
 
 ## Files, Classes, and Methods
 The feature lived in:
-* **[temporal_registration.py](file:///home/lobdellb/repos/voyager_flyby4/src/voyager_flyby/temporal_registration.py)**: Contains all the mapping and correlation computation helper functions.
+* **`src/voyager_flyby/temporal_registration.py`**: Contains all the mapping and correlation computation helper functions.
   * `safe_crop_and_pad(img, ymin, ymax, xmin, xmax, pad_val)`
   * `build_zscore_intensity(img, eps)`
   * `build_gradient_magnitude(img, eps)`
@@ -31,13 +31,13 @@ The feature lived in:
   * `build_softmax_objectness(img, tau)`
   * `estimate_best_offset_for_pair(ref_img, mov_img, cx_ref, cy_ref, cx_mov, cy_mov, objective_name, config)`
   * `estimate_all_offsets_for_pair(ref_img, mov_img, cx_ref, cy_ref, cx_mov, cy_mov, objectives_to_run, config)`
-* **[pipeline.py](file:///home/lobdellb/repos/voyager_flyby4/src/voyager_flyby/pipeline.py)**:
+* **`src/voyager_flyby/pipeline.py`**:
   * `estimate_temporal_registration()`: Runs template correlation over all ordered frame pairs sequentially and writes them to the DB.
   * `export_temporal_stabilized_images(objective_name)`: Exports images stabilized frame-to-frame by accumulating the relative offsets of a given objective.
-* **[stages.py](file:///home/lobdellb/repos/voyager_flyby4/src/voyager_flyby/stages.py)**:
+* **`src/voyager_flyby/stages.py`**:
   * `validate_temporal_registration(db_path)`: Validator checking that `temporal_offsets` table has rows.
-* **[test_temporal_registration.py](file:///home/lobdellb/repos/voyager_flyby4/tests/test_temporal_registration.py)**: Unit tests for template matching.
-* **[test_temporal_export.py](file:///home/lobdellb/repos/voyager_flyby4/tests/test_temporal_export.py)**: Unit tests for alignment accumulation export.
+* **`tests/test_temporal_registration.py`**: Unit tests for template matching.
+* **`tests/test_temporal_export.py`**: Unit tests for alignment accumulation export.
 
 ---
 

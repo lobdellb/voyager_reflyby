@@ -1,4 +1,7 @@
 # Project layout (see CLAUDE.md): data/inputs is checked in, caches are not
+# The PDS archive volumes (~33 GB): download them yourself (see README.md).
+# A directory or a symlink to one, so no trailing slash.
+/source_files
 data/cache/
 data/external/
 output/
@@ -8,6 +11,9 @@ vm_outputs/
 
 
 *.png
+# Figures that checked-in docs show or cite are the exception
+!/turns/46/curve_shapes.png
+!/turns/50/seam_example_888_896.png
 *.mp4
 __pycache__/
 *.py[codz]
