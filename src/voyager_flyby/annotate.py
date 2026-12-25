@@ -1,21 +1,21 @@
 """Core logic for the browser-based jump-correction annotation tool (turn 31).
 
 Flask-free on purpose: `annotate_server.py` is the only thing that imports
-Flask, so this module (and everything it touches -- `register`,
+Flask, so this module (and everything it touches -- `register`'s correlator,
 `export`, `placement`, `geometry`) can be exercised by plain `pytest` without
 a web layer, and a future headless re-run could import it directly.
 
 **`register_override` stores a pin** (turn 35, brief §2.3): what a human
 approves in the tool is "this source pixel sits at the canvas centre", so the
 translation is an **absolute** centre in source px (`pin_center_row/col`),
-which the composer uses whatever base and `register` say beneath it -- a
-`register` re-run cannot move a frame the user has placed. Rotation and scale
-stay **deltas on the base** (`rotation_delta_deg`, `scale_factor`), because
-they come from the schedule. Each row also stamps the geometry it was authored
-against (`authored_base_*` from `saturn_centered_scaled`, `authored_register_*`
-from `register`), so a rotation or scale delta whose base later changes is
-listed for review (`FrameSequence.override_review`) rather than silently
-re-applied.
+which the composer uses whatever the base and the ORB position say beneath it
+-- a re-solve cannot move a frame the user has placed. Rotation and scale stay
+**deltas on the base** (`rotation_delta_deg`, `scale_factor`), because they
+come from the schedule. Each row also stamps the geometry it was authored
+against (`authored_base_*` from `saturn_centered_scaled`, the rotation fix and
+ORB position since turn 40; `authored_register_*` on pins saved before turn
+42), so a rotation or scale delta whose base later changes is listed for
+review (`FrameSequence.override_review`) rather than silently re-applied.
 
 **The tool itself still works in deltas** on top of the frame composed
 `upto="position"` (`frame_context`): since turn 40 the film's base, rotation fix
@@ -34,9 +34,9 @@ stored pin back into a delta against the same geometry
 review (`orb_solve.review_kind`), in film order.
 
 Before turn 35 the table stored deltas (`canvas_drow/dcol`) on top of base +
-`register`; `migrate_overrides_to_pins` (`inv migrate-overrides`) is the
-one-off, verified conversion, and every reader refuses the old shape with a
-message naming it rather than mis-reading it.
+`register`. The one-off conversion to pins has been run, and its code was
+removed on 2026-12-25 (`HISTORY.md`); `db.assert_schema` refuses a table in any
+other shape.
 
 Dropping `register_override` would destroy hours of hand-correction, so it is
 deliberately absent from `tasks.py`'s `DERIVED`/`reset-derived` list -- it is
@@ -144,37 +144,12 @@ COLUMN_NAMES = (
 
 COLUMNS = ", ".join(COLUMN_NAMES)
 
-# The pre-turn-35 delta form, kept so the migration (and its tests) can
-# recognise and build it. Nothing reads a table in this shape any more.
-LEGACY_SCHEMA = """
-CREATE TABLE IF NOT EXISTS register_override (
-  product_id         TEXT PRIMARY KEY,
-  canvas_drow         REAL,
-  canvas_dcol         REAL,
-  rotation_delta_deg  REAL,
-  scale_factor        REAL,
-  auto_refined        INTEGER,
-  e_at_flag           REAL,
-  delta_e_at_flag     REAL,
-  attribution_at_flag TEXT,
-  updated_at          TEXT
-)
-"""
-
-LEGACY_COLUMNS = (
-    "product_id, canvas_drow, canvas_dcol, rotation_delta_deg, scale_factor, "
-    "auto_refined, e_at_flag, delta_e_at_flag, attribution_at_flag, updated_at"
-)
-
 
 def ensure_schema(conn: sqlite3.Connection) -> None:
     """Create `register_override` if it is not already there, then check its
     shape -- same order as every stage's own schema check, so a *stale*
     schema from before a column change is caught, not silently kept by
-    `CREATE TABLE IF NOT EXISTS`. A table still in the pre-turn-35 delta form
-    is refused with a message naming `inv migrate-overrides`."""
-    if placement.override_shape(conn) == "legacy":
-        raise placement.LegacyOverrideTable(placement.LEGACY_MESSAGE)
+    `CREATE TABLE IF NOT EXISTS`."""
     conn.execute(SCHEMA)
     db.ensure_columns(conn, "register_override", dict.fromkeys(ALIGN_STAMP_COLUMNS, "REAL"))
     db.ensure_columns(conn, "register_override", PRIOR_STAMP_TYPES)
@@ -196,10 +171,11 @@ def _has_table(conn: sqlite3.Connection, name: str) -> bool:
 
 
 def authored_stamps(conn: sqlite3.Connection, product_id: str) -> dict:
-    """The frame's current base geometry, `register` offset, rotation correction
-    and ORB position, as the `authored_*` stamp columns: what an override saved
-    (or migrated) now is authored against. Raw stored values, NULLs included --
-    a stamp records, it does not interpret."""
+    """The frame's current base geometry, rotation correction and ORB position,
+    as the `authored_*` stamp columns: what an override saved now is authored
+    against. Raw stored values, NULLs included -- a stamp records, it does not
+    interpret. (`authored_register_*` stay NULL: `register` was retired in turn
+    42.)"""
     out = dict.fromkeys(ALL_STAMP_COLUMNS)
     if _has_table(conn, "saturn_centered_scaled"):
         s = conn.execute(
@@ -566,20 +542,19 @@ def auto_register(
 ) -> register.PairShift:
     """Sub-pixel-refine a manual placement against the prior frame's content.
 
-    Crops working patches exactly as `register.measure_chain_step` does, but
-    around the human's manual placement rather than the chain's own
-    prediction, and searches only `REGISTER_ANNOTATE_SEARCH_RADIUS_PX` about
-    it (`register.constrained_shift`) rather than the whole surface -- the
-    human has already picked roughly where Saturn is.
+    Crops working patches (`register.working_patch`) around the human's manual
+    placement and searches only `REGISTER_ANNOTATE_SEARCH_RADIUS_PX` about it
+    (`register.constrained_shift`) -- the human has already picked roughly
+    where Saturn is.
 
     The prior frame is taken at its *effective* placement: as the film places
     it, pin included (`frame_context(...)["prior_final"]`).
 
     Returns a `PairShift` whose `drow`/`dcol` are the **total** refined
-    canvas offset (manual placement composed with the measured residual,
-    same sign convention as `register`'s own chain: `new = manual - residual`
-    -- `select_shift` returns the negative of the second patch's content
-    shift), ready to become the tool's new edit state directly.
+    canvas offset (manual placement composed with the measured residual:
+    `new = manual - residual`, because `constrained_shift` returns the negative
+    of the second patch's content shift), ready to become the tool's new edit
+    state directly.
     """
     ctx = frame_context(conn, product_id)
     if ctx is None or ctx["prior"] is None:
@@ -615,208 +590,6 @@ def auto_register(
 
 
 # --------------------------------------------------------------------------
-# one-off migration: delta form -> pins (turn 35 phase 3)
-# --------------------------------------------------------------------------
-
-# Pins and composed geometry must survive the migration to this (brief Q2's
-# 1e-6 with three orders of margin; in practice the difference is 0).
-MIGRATION_TOL = 1e-9
-
-
-class MigrationCheckFailed(RuntimeError):
-    """The migrated table does not reproduce the pre-migration geometry."""
-
-
-def _migrated_row(old: dict, pin: Pin, stamps: dict) -> tuple:
-    """One legacy row as a pin-form row, in `COLUMN_NAMES` order. The
-    authoring time (`updated_at`) is carried over, not reset."""
-    return (
-        old["product_id"],
-        pin.center_row,
-        pin.center_col,
-        pin.rotation_delta_deg,
-        pin.scale_factor,
-        old["auto_refined"],
-        old["e_at_flag"],
-        old["delta_e_at_flag"],
-        old["attribution_at_flag"],
-        *(stamps[c] for c in STAMP_COLUMNS),
-        old["updated_at"],
-        *(stamps.get(c) for c in ALIGN_STAMP_COLUMNS),
-        *(None for _ in PRIOR_STAMP_COLUMNS),
-    )
-
-
-def _transform_change(a: Transform | None, b: Transform | None) -> float:
-    if a is None and b is None:
-        return 0.0
-    if a is None or b is None:
-        return math.inf
-    worst = 0.0
-    for x, y in zip(a, b, strict=True):
-        if x is None and y is None:
-            continue
-        if x is None or y is None:
-            return math.inf
-        worst = max(worst, abs(x - y))
-    return worst
-
-
-def _compare_sequences(before: FrameSequence, after: FrameSequence, what: str) -> float:
-    """Max change over every film frame's composed final transform; raises
-    `MigrationCheckFailed` beyond `MIGRATION_TOL`."""
-    if list(before) != list(after):
-        raise MigrationCheckFailed(f"{what}: the film's frame list changed")
-    worst, bad = 0.0, []
-    for pid in before:
-        d = _transform_change(before.transform(pid), after.transform(pid))
-        worst = max(worst, d)
-        if d > MIGRATION_TOL:
-            bad.append((pid, d))
-    if bad:
-        raise MigrationCheckFailed(
-            f"{what}: {len(bad)} frame(s) moved beyond {MIGRATION_TOL:g}, e.g. {bad[:5]}"
-        )
-    return worst
-
-
-def migrate_overrides_to_pins(conn: sqlite3.Connection) -> dict:
-    """Convert `register_override` from the pre-turn-35 delta form to pins, in
-    one transaction, verified before anything is dropped (plan §4.2).
-
-    Idempotent: a table already in pin form (or absent) is reported and left
-    alone. Otherwise, under `BEGIN IMMEDIATE`:
-
-    1. Build the pre-migration `FrameSequence` with the legacy adapters
-       (`placement.load_legacy_register`, `load_legacy_delta_pins`), which
-       reproduce the film those overrides were authored against. Each pin is that frame's composed
-       final centre (base + `register` + `canvas_d / base.zoom`); the stamps
-       are its current base and `register` values (`authored_stamps`).
-    2. Write `register_override_new` and verify, **before the DROP**: same row
-       count; every pin's centre equals the pre-migration composed centre and
-       its rotation/scale deltas the old ones, to `MIGRATION_TOL`; and every
-       film frame's composed final transform is unchanged.
-    3. `DROP` the old table, `RENAME` the new one, check the exact schema, and
-       re-verify the whole film through the real pin reader (`load_pins`).
-    4. Commit. Any failure anywhere rolls back, leaving the old table as it was.
-
-    An override on a frame with no base geometry cannot be pinned (there is
-    no centre to add its delta to); its presence refuses the whole migration
-    rather than dropping hand work.
-
-    Returns `{"status": "migrated"|"already"|"absent", "rows": n, ...}`.
-    """
-    shape = placement.override_shape(conn)
-    if shape is None:
-        return {"status": "absent", "rows": 0}
-    if shape == "pin":
-        n = conn.execute("SELECT COUNT(*) FROM register_override").fetchone()[0]
-        return {"status": "already", "rows": n}
-    if conn.in_transaction:
-        raise RuntimeError("migrate_overrides_to_pins needs a connection with no open transaction")
-    conn.execute("BEGIN IMMEDIATE")
-    try:
-        report = _migrate_in_transaction(conn)
-        conn.commit()
-    except BaseException:
-        conn.rollback()
-        raise
-    return report
-
-
-def _migrate_in_transaction(conn: sqlite3.Connection) -> dict:
-    old = [dict(r) for r in conn.execute("SELECT * FROM register_override ORDER BY product_id")]
-    base = placement.load_base(conn)
-    reg = placement.load_legacy_register(conn, base)
-    no_base = [r["product_id"] for r in old if r["product_id"] not in base]
-    if no_base:
-        raise RuntimeError(
-            f"{len(no_base)} override(s) are on frames with no base geometry, e.g. "
-            f"{no_base[:5]}; a delta there has no centre to become a pin. Nothing was changed."
-        )
-    legacy = placement.load_legacy_delta_pins(conn, base, reg)
-    before = FrameSequence(placement.select_rows(conn), base, reg, legacy)
-    expected = {
-        r["product_id"]: (
-            before.transform(r["product_id"])
-            if r["product_id"] in before
-            else placement.compose(
-                base[r["product_id"]], reg.get(r["product_id"]), legacy[r["product_id"]]
-            )
-        )
-        for r in old
-    }
-
-    conn.execute("DROP TABLE IF EXISTS register_override_new")
-    conn.execute(_SCHEMA_TEMPLATE.format(if_not_exists="", table="register_override_new"))
-    # A delta-form table sat on `register`, so its stamps include `register`'s
-    # source-px offsets (`authored_stamps` no longer reads that table, turn 42).
-    raw = (
-        {
-            r["product_id"]: {
-                "authored_register_drow": r["drow"],
-                "authored_register_dcol": r["dcol"],
-            }
-            for r in conn.execute("SELECT product_id, drow, dcol FROM register")
-        }
-        if _has_table(conn, "register")
-        else {}
-    )
-    conn.executemany(
-        f"INSERT INTO register_override_new ({COLUMNS}) "
-        f"VALUES ({', '.join('?' for _ in COLUMN_NAMES)})",
-        [
-            _migrated_row(
-                r,
-                legacy[r["product_id"]],
-                authored_stamps(conn, r["product_id"]) | raw.get(r["product_id"], {}),
-            )
-            for r in old
-        ],
-    )
-
-    # verify before anything is dropped
-    new_rows = placement.load_override_rows(conn, "register_override_new")
-    if len(new_rows) != len(old):
-        raise MigrationCheckFailed(f"row count {len(old)} -> {len(new_rows)}")
-    worst_pin = 0.0
-    for r in old:
-        pid = r["product_id"]
-        pin, want, was = placement.pin_from_row(new_rows[pid]), expected[pid], legacy[pid]
-        d = max(
-            abs(pin.center_row - want.center_row),
-            abs(pin.center_col - want.center_col),
-            abs(pin.rotation_delta_deg - was.rotation_delta_deg),
-            abs(pin.scale_factor - was.scale_factor),
-        )
-        worst_pin = max(worst_pin, d)
-        if not d <= MIGRATION_TOL:
-            raise MigrationCheckFailed(
-                f"{pid}: migrated pin {tuple(pin)} != pre-migration {tuple(want)} "
-                f"(deltas {was.rotation_delta_deg}, {was.scale_factor}); |d| {d:.3g}"
-            )
-    after = FrameSequence(before.rows, base, reg, placement.pins_from_rows(new_rows, base))
-    worst_film = _compare_sequences(before, after, "before the swap")
-
-    conn.execute("DROP TABLE register_override")
-    conn.execute("ALTER TABLE register_override_new RENAME TO register_override")
-    db.assert_schema(conn, "register_override", COLUMNS)
-    # The renamed table through the real pin reader. `register` stays on the
-    # legacy reading: this checks the overrides, and a KI-45 row would differ
-    # under its `canvas_*` columns on a frame the migration never touched.
-    reloaded = FrameSequence(before.rows, base, reg, placement.load_pins(conn, base))
-    worst_reload = _compare_sequences(before, reloaded, "after the swap")
-    return {
-        "status": "migrated",
-        "rows": len(old),
-        "film_frames_checked": len(before),
-        "overrides_in_film": sum(1 for r in old if r["product_id"] in before),
-        "max_pin_change": worst_pin,
-        "max_film_change": max(worst_film, worst_reload),
-    }
-
-
-# --------------------------------------------------------------------------
 # checked-in backup (KI-44): data/inputs/register_overrides.json
 # --------------------------------------------------------------------------
 
@@ -841,8 +614,7 @@ OVERRIDES_UNITS = {
     ),
     "context.*": (
         "read-only snapshot of the frame's geometry when this file was written; "
-        "NOT read back on import of a format-2 file. (Format-1 files stored a "
-        "delta, and their context is what import converts it to a pin with.)"
+        "NOT read back on import."
     ),
 }
 
@@ -906,11 +678,7 @@ def export_overrides(conn: sqlite3.Connection, path: Path) -> int:
                 "EXPORT_CANVAS_SIZE",
                 "EXPORT_SOURCE_SIZE",
                 "EXPORT_FRAMERATE",
-                "REGISTER_DRAG_HALFLIFE_S",
                 "REGISTER_WHITENING_GAMMA",
-                "REGISTER_MAX_OFFSET_PX",
-                "REGISTER_ANCHOR_PRIOR_SIGMA",
-                "REGISTER_ANCHOR_PRIOR_WEIGHT",
                 "REGISTER_ANNOTATE_SEARCH_RADIUS_PX",
                 "TILT_INBOUND_TARGET_PA_DEG",
                 "TILT_OUTBOUND_TARGET_PA_DEG",
@@ -929,55 +697,10 @@ def export_overrides(conn: sqlite3.Connection, path: Path) -> int:
     return len(entries)
 
 
-def _row_from_v1(entry: dict) -> tuple:
-    """A format-1 (delta-form) entry as a pin-form row, converted with the
-    file's own `context` -- the base and `register` values the delta sat on
-    when the file was written -- by the same steps the migration takes
-    (`register` adapter: `drow * base.zoom`; `compose` to `upto="position"`;
-    `pin_from_delta`). Stamps come from the same `context`."""
-    pid, ctx = entry["product_id"], entry.get("context") or {}
-    need = ("base_zoom", "base_center_row", "base_center_col")
-    if any(ctx.get(k) is None for k in need):
-        raise ValueError(
-            f"{pid}: a format-1 entry needs context {need} to become a pin; it has "
-            f"{ {k: ctx.get(k) for k in need} }"
-        )
-    base = Transform(
-        ctx["base_zoom"],
-        ctx.get("base_rotation_deg"),
-        ctx["base_center_row"],
-        ctx["base_center_col"],
-    )
-    drow, dcol = ctx.get("register_drow"), ctx.get("register_dcol")
-    delta = (
-        None
-        if drow is None and dcol is None
-        else ((drow or 0.0) * base.zoom, (dcol or 0.0) * base.zoom)
-    )
-    at = placement.compose(base, delta, None, upto="position")
-    pin = placement.pin_from_delta(
-        at,
-        entry["canvas_drow"],
-        entry["canvas_dcol"],
-        entry["rotation_delta_deg"],
-        entry["scale_factor"],
-    )
-    stamps = {
-        "authored_base_zoom": ctx["base_zoom"],
-        "authored_base_rotation_deg": ctx.get("base_rotation_deg"),
-        "authored_base_center_row": ctx["base_center_row"],
-        "authored_base_center_col": ctx["base_center_col"],
-        "authored_register_drow": drow,
-        "authored_register_dcol": dcol,
-    }
-    return _migrated_row(entry, pin, stamps)
-
-
 def import_overrides(conn: sqlite3.Connection, path: Path) -> int:
     """Upsert every override in a file written by `export_overrides`, all or
-    nothing. Format 2 is read directly (its `context` is ignored); format 1
-    (the pre-turn-35 delta form) is converted to pins with that file's own
-    `context` (`_row_from_v1`). Returns the row count."""
+    nothing. Format 2 only; its `context` is ignored. (Format 1, the pre-turn-35
+    delta form, is no longer read: `HISTORY.md`.) Returns the row count."""
     import json
 
     doc = json.loads(Path(path).read_text())
@@ -988,8 +711,6 @@ def import_overrides(conn: sqlite3.Connection, path: Path) -> int:
             tuple(e[c] if c not in OPTIONAL_COLUMNS else e.get(c) for c in COLUMN_NAMES)
             for e in doc["overrides"]
         ]
-    elif fmt == 1:
-        rows = [_row_from_v1(e) for e in doc["overrides"]]
     else:
         raise ValueError(f"{path}: unknown format {fmt!r}")
     ensure_schema(conn)

@@ -15,10 +15,12 @@ repos:
         exclude: ^tests/fixtures/
       - id: trailing-whitespace
         exclude: ^tests/fixtures/
+  # Keep rev equal to the ruff pin in pyproject.toml: two versions format some
+  # code differently, and then the hook and `inv lint` undo each other (KI-75).
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.8.4
+    rev: v0.15.21
     hooks:
-      - id: ruff
+      - id: ruff-check
         args: [--fix]
       - id: ruff-format
   - repo: local

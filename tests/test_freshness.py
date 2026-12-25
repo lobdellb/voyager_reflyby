@@ -64,7 +64,7 @@ def fake():
     inputs = ["P1", "P2", "P3"]
     stages = {
         "a": FakeStage("a", (), inputs, log, keys={"SCALE_Z_NA_CUT"}),
-        "b": FakeStage("b", ("a",), inputs, log, keys={"REGISTER_DRAG_HALFLIFE_S"}),
+        "b": FakeStage("b", ("a",), inputs, log, keys={"REGISTER_DROPOUT_SIGMA"}),
         "c": FakeStage("c", ("b",), inputs, log),
     }
     return stages, log
@@ -99,16 +99,16 @@ def test_a_config_change_dirties_with_cascade_and_names_the_key(conn, fake, caps
     pipeline.run_with_deps(conn, "c", stages=stages)
     log.clear()
     capsys.readouterr()
-    old = config.REGISTER_DRAG_HALFLIFE_S
-    monkeypatch.setattr(config, "REGISTER_DRAG_HALFLIFE_S", old * 2)
+    old = config.REGISTER_DROPOUT_SIGMA
+    monkeypatch.setattr(config, "REGISTER_DROPOUT_SIGMA", old * 2)
     pipeline.run_with_deps(conn, "c", stages=stages)
     out = capsys.readouterr().out
     assert (
-        f"b: dirtied because REGISTER_DRAG_HALFLIFE_S changed {old!r} → {old * 2!r} (cascade: c)"
+        f"b: dirtied because REGISTER_DROPOUT_SIGMA changed {old!r} → {old * 2!r} (cascade: c)"
         in out
     )
     assert sorted(log) == sorted([(s, p) for s in ("b", "c") for p in ("P1", "P2", "P3")])
-    assert db.recorded_config(conn, "b")["REGISTER_DRAG_HALFLIFE_S"] == repr(old * 2)
+    assert db.recorded_config(conn, "b")["REGISTER_DROPOUT_SIGMA"] == repr(old * 2)
 
 
 def test_the_new_fingerprint_is_recorded_at_dirty_time(conn, fake, capsys, monkeypatch):
@@ -508,9 +508,9 @@ def test_a_saved_pin_makes_the_export_refuse_until_orb_solve_reruns(film, tmp_pa
     )
     problems = input_problems(conn, FrameSequence.load(conn), ["saturn_stabilized"])
     assert any("orb_solve: its inputs have changed since it ran" in p for p in problems)
-    assert not any(
-        p.startswith("orb_links") for p in problems
-    ), "a translation pin re-votes nothing"
+    assert not any(p.startswith("orb_links") for p in problems), (
+        "a translation pin re-votes nothing"
+    )
     run_alignment(conn, images)  # `inv orb-solve`: the ORB stages, only orb_solve pending
     assert input_problems(conn, FrameSequence.load(conn), ["saturn_stabilized"]) == []
     # the pin pulls its linked neighbours with it

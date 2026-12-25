@@ -6,16 +6,13 @@ from datetime import UTC, datetime
 
 import numpy as np
 import pytest
-from test_annotate import LEGACY_REGISTER_SCHEMA  # the table the migration reads
 from test_export import _add  # the export tests' frame builder, reused
 
 from voyager_flyby import annotate, config, export
-from voyager_flyby.annotate import LEGACY_SCHEMA as LEGACY_OVERRIDE_SCHEMA
 from voyager_flyby.export import effective_geometry
 from voyager_flyby.placement import (
     LAYER_ORDER,
     FrameSequence,
-    LegacyOverrideTable,
     Pin,
     Transform,
     compose,
@@ -160,7 +157,7 @@ def test_effective_rotation_is_composes_rule():
 
 def test_the_film_reads_the_rotation_fix_and_orb_solve(layered):
     """Frames are placed by rotation_fix and orb_solve, never by the retired
-    `register` table (still present here, as the migration's input)."""
+    `register` table (still present here, as `_legacy_select_frames`' input)."""
     layered.execute(
         "CREATE TABLE rotation_fix (product_id TEXT PRIMARY KEY, applied_delta_deg REAL)"
     )
@@ -382,26 +379,32 @@ FRAMES = [
     ("DEPART01_GEOMED", _t(1980, 12, 5, 1), NA, None, True, 31.0, (-7.0, -8.0)),  # NULL filter
 ]
 
-# Delta-form (pre-turn-35) overrides, written to the legacy table and migrated
-# to pins by the fixture -- so every test below also runs on migrated data.
+# Overrides as deltas on the frame composed `upto="position"`, the way the tool
+# edits; the fixture stores each as the pin it makes.
 # product_id -> (canvas_drow, canvas_dcol, rotation_delta_deg, scale_factor)
 OVERRIDES = {
     "APPROACH_GEOMED": (10.0, -20.0, -2.5, 1.008),
     "APPNOREG_GEOMED": (5.0, 5.0, None, None),
     "DEPART00_GEOMED": (None, 30.0, 0.0, 1.0),
 }
-# A pin on a frame with no base: stored directly after the migration (which
-# refuses to pin a delta with no centre under it), never applied.
+# A pin on a frame with no base: stored directly (a delta there has no centre
+# to become a pin), never applied.
 NO_BASE_PIN = ("APPNOSCL_GEOMED", 99.0, 99.0, 9.0, 2.0)
 
 ZOOM = {"A": 0.75, "B": 2.5}
 
 
-# The columns of `orb_solve` that placement reads. (The legacy `register` table
-# is kept alongside it for the delta-to-pin migration the fixture runs.)
+# The columns of `orb_solve` that placement reads.
 ORB_SOLVE_SCHEMA = (
     "CREATE TABLE orb_solve (product_id TEXT PRIMARY KEY, drow REAL, dcol REAL, "
     "canvas_drow REAL, canvas_dcol REAL)"
+)
+# The retired `register` stage's table, which nothing in the pipeline reads. It
+# is here because `_legacy_select_frames` (the pre-turn-35 reference) folds it,
+# with the same offsets as `orb_solve`.
+REGISTER_SCHEMA = (
+    "CREATE TABLE register (product_id TEXT PRIMARY KEY, drow REAL, dcol REAL, "
+    "canvas_drow REAL, canvas_dcol REAL, status TEXT, chain_id INTEGER)"
 )
 
 
@@ -413,8 +416,7 @@ def layered(conn, images_dir):
         NORM_SCHEMA,
         SPICE_SCHEMA,
         SCALED_SCHEMA,
-        LEGACY_REGISTER_SCHEMA,
-        LEGACY_OVERRIDE_SCHEMA,
+        REGISTER_SCHEMA,
         ORB_SOLVE_SCHEMA,
     ):
         conn.execute(schema)
@@ -460,14 +462,27 @@ def layered(conn, images_dir):
                     None if dcol is None else dcol * z,
                 ),
             )
-    for pid, (cdr, cdc, rot, scale) in OVERRIDES.items():
-        conn.execute(
-            "INSERT INTO register_override (product_id, canvas_drow, canvas_dcol, "
-            "rotation_delta_deg, scale_factor, updated_at) VALUES (?, ?, ?, ?, ?, '')",
-            (pid, cdr, cdc, rot, scale),
-        )
     conn.commit()
-    assert annotate.migrate_overrides_to_pins(conn)["status"] == "migrated"
+    base = load_base(conn)
+    for pid, (cdr, cdc, rot, scale) in OVERRIDES.items():
+        position = conn.execute(
+            "SELECT canvas_drow, canvas_dcol FROM orb_solve WHERE product_id = ?", (pid,)
+        ).fetchone()
+        at = compose(base[pid], None if position is None else tuple(position), None, "position")
+        pin = pin_from_delta(at, cdr, cdc, rot, scale)
+        annotate.save_override(
+            conn,
+            pid,
+            pin_center_row=pin.center_row,
+            pin_center_col=pin.center_col,
+            rotation_delta_deg=pin.rotation_delta_deg,
+            scale_factor=pin.scale_factor,
+            auto_refined=False,
+            e_at_flag=None,
+            delta_e_at_flag=None,
+            attribution_at_flag=None,
+            stamps=annotate.authored_stamps(conn, pid),
+        )
     pid, row, col, rot, scale = NO_BASE_PIN
     conn.execute(
         "INSERT INTO register_override (product_id, pin_center_row, pin_center_col, "
@@ -565,8 +580,8 @@ def test_override_rows_compose_like_run_export_did(layered):
 
 
 def test_load_pins_is_a_direct_read_of_the_pin_columns(layered):
-    """After the migration the reader needs neither base centre nor a
-    position layer: the stored pin is the centre. Rewriting the position and
+    """The reader needs neither base centre nor a position layer: the stored
+    pin is the centre. Rewriting the position and
     the base centre does not change a single pin."""
     rows = {r["product_id"]: r for r in layered.execute("SELECT * FROM register_override")}
     before = load_pins(layered, load_base(layered))
@@ -577,18 +592,6 @@ def test_load_pins_is_a_direct_read_of_the_pin_columns(layered):
     layered.execute("UPDATE saturn_centered_scaled SET center_row = center_row - 50.0")
     layered.commit()
     assert load_pins(layered, load_base(layered)) == before
-
-
-def test_the_legacy_table_is_refused_not_misread(conn, images_dir):
-    conn.execute(METADATA_SCHEMA)
-    conn.execute(NORM_SCHEMA)
-    conn.execute(LEGACY_OVERRIDE_SCHEMA)
-    _add(conn, images_dir, "ONLY0000_GEOMED", _t(1980, 10, 1), NA)
-    conn.commit()
-    with pytest.raises(LegacyOverrideTable, match="inv migrate-overrides"):
-        load_pins(conn, {})
-    with pytest.raises(LegacyOverrideTable, match="inv migrate-overrides"):
-        FrameSequence.load(conn)
 
 
 def test_pin_from_row_reads_null_deltas_as_no_change():
@@ -611,8 +614,8 @@ def test_delta_from_pin_inverts_pin_from_delta():
         assert dcol == pytest.approx(override["canvas_dcol"] or 0.0, abs=1e-9)
 
 
-def test_override_review_on_the_migrated_fixture(layered):
-    """Freshly migrated overrides are stamped with today's base, so none needs
+def test_override_review_on_the_fixture(layered):
+    """Freshly saved overrides are stamped with today's base, so none needs
     review -- except the pin on a film frame with no base, which cannot be
     applied at all and must not vanish silently."""
     seq = FrameSequence.load(layered)

@@ -14,6 +14,10 @@ the built system. Carried forward across turns; **not** frozen per-turn.
   that lists features we chose not to build; this lists things that are wrong,
   compromised, or constrained in what we *did* build.
 
+- Paths under `retired/` (for example `retired/turn42/`) name code that was
+  deleted on 2026-12-25; it is in git tag `retired-code-20261225` at those
+  paths, and `HISTORY.md` says what it was.
+
 **Categories:** `Defect` (it's wrong) · `Compromise` (knowingly simplified) ·
 `Limitation` (imposed from outside; we can design around it but not fix it)
 
@@ -62,7 +66,7 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-41 | `register.select_shift`'s `ok`/`agreement` gate isn't a reliable confidence signal on low-texture synthetic frames: 8.2% of `ok=True` results in the full turn 29 run have >20px recovery error, some as bad as 486px, concentrated at large `distance_frac` and large offsets where the frame is mostly flat ring edge/limb with little texture | Limitation | **Retired (turn 42)** — found by the retired synthetic-Saturn experiments |
 | KI-42 | `register_jump`'s correlator/anchor `attribution` is a heuristic ratio split, not an exact decomposition of the drag recurrence, and does not separately account for the offset clamp | Compromise | **Retired (turn 42)** — `register_jump` was retired |
 | KI-43 | the annotation tool's rotation/scale corrections (`register_override.rotation_delta_deg`/`scale_factor`) are independent per frame, not propagated down the chain the way translation is; whether bad-rotation/scale frames cluster into runs the way bad-position frames do (`KI-32`) is unknown | Limitation | Open (by design, turn 31) — since turn 40 a pin's translation carries to every linked frame through `orb_solve`; rotation and scale still do not |
-| KI-44 | `register_override` lives only in the gitignored cache DB; hours of hand-correction work has no checked-in backup yet | Compromise | Mitigated (turn 34): `data/inputs/register_overrides.json` via `inv export-overrides`; manual step. Format 2 (pins + authored-against stamps) since turn 35; format 1 still imports |
+| KI-44 | `register_override` lives only in the gitignored cache DB; hours of hand-correction work has no checked-in backup yet | Compromise | Mitigated (turn 34): `data/inputs/register_overrides.json` via `inv export-overrides`; manual step. Format 2 (pins + authored-against stamps) since turn 35; format 1 refused since 2026-12-25 |
 | KI-45 | `register` (and so `register_jump`) was computed at the pre-turn-21 zoom on 4,983 frames: turn 21 moved `CAMERA_SWITCH_START` (= the `cut1` scale anchor), and turn 23 recomputed the schedule without rebuilding `register`, which sat outside `pipeline_state` | Defect | **Fixed in turn 36** (`register` and `register_jump` re-run; the adapter reads `canvas_*`). Prevention shipped in turn 35 (stamps, fingerprints, the gate, export refusal) |
 | KI-46 | A config edit dirties a stage and all its dependents stage-wide: any `saturn_centered_scaled` key (even rotation-only `TILT_*`) or `normalize` key forces a full ~46-min `register` re-run although its stamps would not change | Compromise | Open (turn 35) — accepted over-dirtying |
 | KI-47 | Fingerprints cover config values only, never data-file contents: `qc`'s is `__VERSION__` alone, so editing `image_quality_labels.json` still needs `inv mark-dirty qc`; likewise any file a stage reads | Limitation | Open (turn 35) — by design; no content hashing |
@@ -72,10 +76,10 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-51 | Stale stamps are re-dirtied and re-printed on every stage-task call until the stage re-runs, and the dirt is written even when the gate then refuses | Compromise | Open (turn 35) — idempotent but noisy; nothing is stale today (turn 36) |
 | KI-52 | `export.select_frames` survives as a compatibility wrapper for parked code | Compromise | **Fixed in turn 42** — the wrapper was removed with its parked callers |
 | KI-53 | `annotate-jumps` has no `--db`; `register-jump-triage` and `attribution-eval` have no `--allow-stale`, so they are blocked whenever `register` is stale (not the case today) | Compromise | Open — `annotate-jumps` still has no `--db`; the two triage tasks were retired in turn 42 |
-| KI-54 | `scratch/geometry_snapshot.py` is obsolete since the override migration; `inv geometry-snapshot` replaces it | Compromise | Open (turn 35) — gitignored scratch, delete at will |
+| KI-54 | `scratch/geometry_snapshot.py` is obsolete since the override migration; `inv geometry-snapshot` replaces it | Compromise | **Fixed (2026-12-25)** — the script is deleted |
 | KI-55 | Consumed-input stamps exist only on the geometry layers (`register`, `register_jump`, overrides); a non-cascading recompute of `spice`, `normalize`, `cog` or the base is not detected downstream | Limitation | Open (turn 35) — by scope |
 | KI-56 | Turn 35 brief Q4's read-only view unioning the layers, and a standard column set across layer tables, were never built; the plan dropped them without saying so | Compromise | Open (turn 36) — recorded, not scheduled |
-| KI-57 | `filter_compare.candidate_frames` folds `register.drow/dcol` in its own SQL rather than using the composer, so its frames ignore hand overrides | Compromise | Open (turn 36) — diagnostic tool only |
+| KI-57 | `filter_compare.candidate_frames` places frames by its own SQL rather than the composer, so its frames ignore the rotation fix, the ORB position and hand pins | Compromise | Open (turn 36) — diagnostic tool only; base placement only since 2026-12-25 |
 | KI-58 | The film's frame-to-frame alignment is measurably off where ORB links disagree with it | Limitation | Open (turn 37) — cause not established |
 | KI-59 | Hand pins are imprecise relative to each other and are biased toward `register` | Limitation | Open (turn 37) |
 | KI-60 | The ORB trial solves translation only and loses most links in frames 5000–6000 | Compromise | **Retired (turn 42)** — the trial was retired; its denoised ORB run became the turn 40 stages |
@@ -93,7 +97,7 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-72 | The colour film's white point is set per group, so its brightness can breathe | Compromise | Open (turn 42) |
 | KI-73 | The colour path trusts `EDIT_MODE_ID`, so `KI-28`'s mislabelled frames keep their fill columns | Limitation | Open (turn 42) — unchecked in the colour film |
 | KI-74 | Moving the camera switch dates would likely flag most pins as stale | Compromise | Open (turn 42) — unverified; not fixed |
-| KI-75 | The commit hook's ruff (0.8.4) and the project's ruff (0.15) format some `assert` messages differently | Compromise | Open (turn 42) — found, not fixed |
+| KI-75 | The commit hook's ruff (0.8.4) and the project's ruff (0.15) format some `assert` messages differently | Compromise | **Fixed (2026-12-22)** — both pinned to 0.15.21 |
 | KI-76 | The late-departure leg is shortened by dropping every other real frame, not by a general pacing mechanism | Compromise | Open (deliberate, turn 43) |
 | KI-77 | Dwell colour stills align channels by translation only, and some sets cannot be aligned | Limitation | Open (turn 44; accepted for the three in the film, turn 45) |
 | KI-78 | The grey film shows a colour dwell still as one grey channel | Compromise | Open (deliberate, turn 45; stand-in drawn with its tuning or linear 1%/99% since turn 46) |
@@ -2615,7 +2619,7 @@ rotation/scale fix forward too.
 
 ## KI-44 — `register_override` has no checked-in backup
 
-**Category:** Compromise **Status:** Mitigated (turn 34): `data/inputs/register_overrides.json`, written by `inv export-overrides` and restored by `inv import-overrides`. Re-run the export and commit after each annotation session; it is a manual step, not automatic. Since turn 35 the file is **format 2**: each override's absolute pin (`pin_center_row/col`), its rotation/scale deltas and its authored-against stamps (`authored_base_*`, `authored_register_*`), plus a read-only `context` block that import ignores. `inv import-overrides` still accepts **format 1** (the old delta form), converting each delta to a pin with that file's own `context`.
+**Category:** Compromise **Status:** Mitigated (turn 34): `data/inputs/register_overrides.json`, written by `inv export-overrides` and restored by `inv import-overrides`. Re-run the export and commit after each annotation session; it is a manual step, not automatic. Since turn 35 the file is **format 2**: each override's absolute pin (`pin_center_row/col`), its rotation/scale deltas and its authored-against stamps (`authored_base_*`, `authored_register_*`), plus a read-only `context` block that import ignores. Format 1 (the old delta form) was accepted and converted until 2026-12-25; it is now refused (the checked-in file has been format 2 since turn 35).
 **Found:** turn 31 build **Where:** `src/voyager_flyby/annotate.py`, `data/cache/voyager_cache.sqlite`
 
 Every hand correction the annotation tool saves lands in
@@ -2840,6 +2844,12 @@ cost compounds with `KI-46`.
 per-function reachability), or the over-dirtying measurably costs a re-run that
 mattered.
 
+**Update (2026-12-25).** Both examples are retired stages, and
+`REGISTER_CANDIDATE_PEAKS` no longer exists. The rule is unchanged: the ORB stages'
+key sets include the `TILT_*` and `DWELL_WINDOW_*` keys by the same route
+(`placement` → `scale_schedule`). Whether each stage actually reads them has not
+been checked.
+
 
 ---
 
@@ -2953,7 +2963,7 @@ Both are small task-layer additions.
 
 ## KI-54 — `scratch/geometry_snapshot.py` is obsolete
 
-**Category:** Compromise **Status:** Open (turn 35) — gitignored scratch, delete at will
+**Category:** Compromise **Status:** **Fixed (2026-12-25)** — the script is no longer in `scratch/`; `placement.snapshot`'s docstring no longer cites it
 **Found:** turn 35 build **Where:** `scratch/geometry_snapshot.py`
 
 The script wrote the pre-refactor golden snapshot
@@ -3009,9 +3019,9 @@ joins by hand. `placement.snapshot` and `FrameSequence` cover this from Python.
 
 ---
 
-## KI-57 — `filter_compare` folds `register` in its own SQL
+## KI-57 — `filter_compare` places frames by its own SQL
 
-**Category:** Compromise **Status:** Open (turn 36) — diagnostic tool only
+**Category:** Compromise **Status:** Open (turn 36) — diagnostic tool only; base placement only since 2026-12-25
 **Found:** turn 36 review **Where:** `filter_compare.candidate_frames`
 
 Turn 35 made `placement.compose` the one formula for film geometry, but
@@ -3020,8 +3030,12 @@ SQL. It deliberately selects frames the film would not, so it can't simply use
 `FrameSequence`'s frame list. As a result its frames ignore hand overrides and
 would not follow a change to the composer. The comparison video is not part of the
 film, and `inv export` is unaffected. Since turn 42 the `register` table it
-folds in is no longer updated (the stage is retired), so its offsets are frozen
-at the last `register` run.
+folded in was no longer updated (the stage is retired), so its offsets were
+frozen at the last `register` run.
+
+**2026-12-25:** the `register` join was removed, so each frame now sits at its
+`saturn_centered_scaled` base: the SPICE prediction, so each pane carries SPICE's
+own pointing error (`KI-5`) uncorrected. Not re-rendered since the change.
 
 **Closes when** it composes through `placement.compose` over its own frame list.
 
@@ -3421,7 +3435,8 @@ switch; nothing was changed. The re-run itself is `KI-46`.
 
 ## KI-75 — The commit hook's ruff (0.8.4) and the project's ruff (0.15) format some `assert` messages differently
 
-**Category:** Compromise **Status:** Open (turn 42) — found, not fixed
+**Category:** Compromise **Status:** **Fixed (2026-12-22)** — the hook's `rev` and the
+`dev` group's `ruff` are both pinned to 0.15.21, and the two files reformatted
 **Found:** turn 42 **Where:** `.pre-commit-config.yaml` (`ruff-pre-commit` `rev: v0.8.4`), the venv's `ruff`
 
 A long `assert x, "message"` is wrapped as `assert (x), "message"` by 0.8.4 and as
@@ -3432,6 +3447,13 @@ ruff) reports "would reformat" for files the hook has just formatted. After turn
 the code; noisy in `inv lint`.
 
 **Closes when** the hook's `rev` and the venv's ruff are the same version.
+
+**Fix (2026-12-22):** `rev: v0.15.21` in `.pre-commit-config.yaml` and
+`ruff==0.15.21` (exact) in `pyproject.toml`'s `dev` group, each with a comment
+naming the other; the hook id `ruff` became `ruff-check`, its current name.
+`tests/test_freshness.py` and `tests/test_register.py` were reformatted, and the
+hook's ruff and `inv lint` both pass on every file. Upgrading ruff means
+changing both pins together.
 
 ---
 

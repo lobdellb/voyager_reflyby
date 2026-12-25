@@ -19,15 +19,6 @@ from voyager_flyby.stages.spice import SCHEMA_GEOMETRY
 
 CAMERA = config.INSTRUMENT_WA  # 1980-11-12 falls in the WA camera window
 
-# The retired `register` stage's table, as far as the one-off delta-to-pin
-# migration (`annotate.migrate_overrides_to_pins`) still reads it.
-LEGACY_REGISTER_SCHEMA = """
-CREATE TABLE IF NOT EXISTS register (
-  product_id TEXT PRIMARY KEY, drow REAL, dcol REAL, canvas_drow REAL, canvas_dcol REAL,
-  status TEXT, chain_id INTEGER
-)
-"""
-
 # --------------------------------------------------------------------------
 # effective_geometry(): pure dict arithmetic, no DB
 # --------------------------------------------------------------------------
@@ -248,22 +239,6 @@ def test_ensure_schema_rejects_a_stale_table(conn):
         annotate.ensure_schema(conn)
 
 
-def test_every_reader_refuses_the_legacy_delta_table(conn, images_dir):
-    """Never mis-read a delta as a pin: the old shape is refused, by name."""
-    _schema(conn)
-    _frame(conn, images_dir, "F0", 0, status="seeded")
-    conn.execute(annotate.LEGACY_SCHEMA)
-    conn.commit()
-    for call in (
-        lambda: annotate.ensure_schema(conn),
-        lambda: annotate.get_override(conn, "F0"),
-        lambda: placement.FrameSequence.load(conn),
-        lambda: annotate.frame_context(conn, "F0"),
-    ):
-        with pytest.raises(placement.LegacyOverrideTable, match="inv migrate-overrides"):
-            call()
-
-
 # --------------------------------------------------------------------------
 # a full fixture: review_group / frame_context / auto_register
 # --------------------------------------------------------------------------
@@ -281,8 +256,6 @@ def _frame(
     rotation_deg=0.0,
     saturn_col=500.0,
     saturn_row=500.0,
-    status="chained",
-    chain_id=1,
     image_value=50.0,
     bright_at=None,
     rotation_fix=0.0,
@@ -305,11 +278,6 @@ def _frame(
         "saturn_eq_radius_px, saturn_polar_radius_px, pole_pos_angle_deg) "
         "VALUES (?, 1, ?, ?, 50.0, 40.0, 0.0)",
         (pid, saturn_col, saturn_row),
-    )
-    conn.execute(
-        "INSERT INTO register (product_id, drow, dcol, canvas_drow, canvas_dcol, status, "
-        "chain_id) VALUES (?, 0.0, 0.0, 0.0, 0.0, ?, ?)",
-        (pid, status, chain_id),
     )
     # the film's layers since turn 40: a rotation fix and an ORB position (zero here)
     conn.execute(
@@ -370,13 +338,12 @@ def _schema(conn):
     conn.executescript(NORM_SCHEMA)
     conn.executescript(SCALED_SCHEMA)
     conn.executescript(SCHEMA_GEOMETRY)
-    conn.executescript(LEGACY_REGISTER_SCHEMA)
     conn.executescript(COG_SCHEMA)
 
 
 def test_review_group_lists_reviewed_frames_in_film_order_by_kind(conn, images_dir):
     _schema(conn)
-    _frame(conn, images_dir, "F0", 0, status="seeded")
+    _frame(conn, images_dir, "F0", 0)
     _frame(conn, images_dir, "F1", 1, good_links=0, review_kind="no_links")
     _frame(conn, images_dir, "F2", 2, good_links=2, review_kind="few_links")
     _frame(conn, images_dir, "F3", 3, good_links=0, review_kind="no_links")
@@ -398,7 +365,7 @@ def test_review_group_lists_reviewed_frames_in_film_order_by_kind(conn, images_d
 
 def test_review_group_marks_has_override(conn, images_dir):
     _schema(conn)
-    _frame(conn, images_dir, "F0", 0, status="seeded")
+    _frame(conn, images_dir, "F0", 0)
     _frame(conn, images_dir, "F1", 1, review_kind="few_links")
     conn.commit()
     _save_delta(conn, "F1", 1.0, 0.0)
@@ -409,7 +376,7 @@ def test_review_group_counts_only_pins_saved_since_orb_solve_ran(conn, images_di
     """A pin the solve already saw does not make its frame done: every pin_conflict
     frame has one. A pin saved after the solve does."""
     _schema(conn)
-    _frame(conn, images_dir, "F0", 0, status="seeded")
+    _frame(conn, images_dir, "F0", 0)
     _frame(conn, images_dir, "F1", 1, review_kind="pin_conflict")
     _frame(conn, images_dir, "F2", 2, review_kind="few_links")
     conn.commit()
@@ -428,7 +395,7 @@ def test_review_group_is_empty_before_orb_solve_has_run(conn):
 
 def test_frame_context_returns_prior_and_frame_number(conn, images_dir):
     _schema(conn)
-    _frame(conn, images_dir, "F0", 0, status="seeded")
+    _frame(conn, images_dir, "F0", 0)
     _frame(conn, images_dir, "F1", 1)
     conn.commit()
     ctx = annotate.frame_context(conn, "F1")
@@ -442,11 +409,9 @@ def test_frame_context_rows_are_composed_upto_position_not_override(conn, images
     a saved override must not already be baked into `current`/`prior`, or the
     tool would apply it twice. `prior_final` is where the film puts the prior."""
     _schema(conn)
-    _frame(conn, images_dir, "F0", 0, status="seeded", zoom=2.0, rotation_fix=-1.5)
+    _frame(conn, images_dir, "F0", 0, zoom=2.0, rotation_fix=-1.5)
     _frame(conn, images_dir, "F1", 1, zoom=2.0, rotation_fix=-1.5)
     _position(conn, 7.0, -3.0, 2.0)
-    # register disagrees, and is not what the tool shows any more
-    conn.execute("UPDATE register SET drow = 70.0, canvas_drow = 140.0")
     conn.commit()
     for pid in ("F0", "F1"):
         _save_delta(conn, pid, 40.0, 40.0, rot=2.0, scale=1.1)
@@ -465,7 +430,7 @@ def test_frame_context_rows_are_composed_upto_position_not_override(conn, images
 
 def test_frame_context_prior_is_none_for_the_first_frame(conn, images_dir):
     _schema(conn)
-    _frame(conn, images_dir, "F0", 0, status="seeded")
+    _frame(conn, images_dir, "F0", 0)
     conn.commit()
     ctx = annotate.frame_context(conn, "F0")
     assert ctx["frame_number"] == 0
@@ -474,7 +439,7 @@ def test_frame_context_prior_is_none_for_the_first_frame(conn, images_dir):
 
 def test_frame_context_none_for_an_unknown_product(conn, images_dir):
     _schema(conn)
-    _frame(conn, images_dir, "F0", 0, status="seeded")
+    _frame(conn, images_dir, "F0", 0)
     conn.commit()
     assert annotate.frame_context(conn, "NOPE") is None
 
@@ -486,7 +451,7 @@ def test_auto_register_recovers_a_manual_placement_near_the_true_shift(conn, ima
     that true shift, refined within the configured radius, should land on
     it."""
     _schema(conn)
-    _frame(conn, images_dir, "F0", 0, status="seeded", bright_at=(500, 500))
+    _frame(conn, images_dir, "F0", 0, bright_at=(500, 500))
     _frame(conn, images_dir, "F1", 1, bright_at=(506, 496))
     conn.commit()
 
@@ -499,7 +464,7 @@ def test_auto_register_recovers_a_manual_placement_near_the_true_shift(conn, ima
 
 def test_auto_register_raises_without_a_prior_frame(conn, images_dir):
     _schema(conn)
-    _frame(conn, images_dir, "F0", 0, status="seeded")
+    _frame(conn, images_dir, "F0", 0)
     conn.commit()
     with pytest.raises(ValueError):
         annotate.auto_register(
@@ -514,7 +479,7 @@ def test_auto_register_uses_the_prior_frames_stored_pin(conn, images_dir):
     (26, -4). Reading the prior un-pinned would aim 20 px off, outside the
     8 px search radius, and could not land there."""
     _schema(conn)
-    _frame(conn, images_dir, "F0", 0, status="seeded", bright_at=(520, 500))
+    _frame(conn, images_dir, "F0", 0, bright_at=(520, 500))
     _frame(conn, images_dir, "F1", 1, bright_at=(526, 496))
     conn.commit()
     _save_delta(conn, "F0", 20.0, 0.0)  # zoom 1: pin at (520, 500)
@@ -534,7 +499,7 @@ def test_auto_register_uses_the_prior_frames_stored_pin(conn, images_dir):
 
 def test_save_from_delta_stores_the_pin_against_the_displayed_geometry(conn, images_dir):
     _schema(conn)
-    _frame(conn, images_dir, "F0", 0, status="seeded")
+    _frame(conn, images_dir, "F0", 0)
     _frame(
         conn,
         images_dir,
@@ -544,10 +509,6 @@ def test_save_from_delta_stores_the_pin_against_the_displayed_geometry(conn, ima
         rotation_deg=-4.0,
         center_row=480.0,
         center_col=520.0,
-    )
-    conn.execute(
-        "UPDATE register SET drow = 7.5, dcol = -3.25, canvas_drow = 18.75, "
-        "canvas_dcol = -8.125 WHERE product_id = 'F1'"
     )
     _position(conn, 7.5, -3.25, 2.5, "WHERE product_id = 'F1'")
     conn.commit()
@@ -589,7 +550,7 @@ def test_save_from_delta_stores_the_pin_against_the_displayed_geometry(conn, ima
 
 def test_save_from_delta_refuses_a_frame_outside_the_film(conn, images_dir):
     _schema(conn)
-    _frame(conn, images_dir, "F0", 0, status="seeded")
+    _frame(conn, images_dir, "F0", 0)
     conn.commit()
     with pytest.raises(ValueError, match="not in the export frame list"):
         _save_delta(conn, "NOPE", 1.0, 1.0)
@@ -599,7 +560,7 @@ def test_a_pin_holds_when_the_position_layer_changes(conn, images_dir):
     """Brief §2.3: a re-solve cannot move a frame the user placed -- and does move
     one the user did not."""
     _schema(conn)
-    _frame(conn, images_dir, "F0", 0, status="seeded", zoom=2.0)
+    _frame(conn, images_dir, "F0", 0, zoom=2.0)
     _frame(conn, images_dir, "F1", 1, zoom=2.0)
     _frame(conn, images_dir, "F2", 2, zoom=2.0)
     _position(conn, 7.0, -3.0, 2.0)
@@ -625,7 +586,7 @@ def test_a_save_on_a_corrected_frame_keeps_the_rotation_it_was_shown_at(conn, im
     the base. A save with no rotation edit keeps exactly what was shown, and one
     with an edit adds it to what was shown -- not to the uncorrected schedule."""
     _schema(conn)
-    _frame(conn, images_dir, "F0", 0, status="seeded", rotation_deg=10.0, rotation_fix=-2.7)
+    _frame(conn, images_dir, "F0", 0, rotation_deg=10.0, rotation_fix=-2.7)
     _frame(conn, images_dir, "F1", 1, rotation_deg=10.0, rotation_fix=-2.7)
     conn.commit()
     shown = annotate.frame_context(conn, "F1")["current"]["rotation_deg"]
@@ -642,7 +603,7 @@ def test_a_save_on_a_corrected_frame_keeps_the_rotation_it_was_shown_at(conn, im
 
 def test_override_review_flags_a_rotation_delta_on_a_changed_base_only(conn, images_dir):
     _schema(conn)
-    _frame(conn, images_dir, "F0", 0, status="seeded", zoom=2.0, rotation_deg=5.0)
+    _frame(conn, images_dir, "F0", 0, zoom=2.0, rotation_deg=5.0)
     _frame(conn, images_dir, "F1", 1, zoom=2.0, rotation_deg=5.0)
     _frame(conn, images_dir, "F2", 2, zoom=2.0, rotation_deg=5.0)
     conn.commit()
@@ -669,7 +630,7 @@ def test_override_review_flags_a_rotation_delta_on_a_changed_base_only(conn, ima
 
 def test_override_review_lists_a_pinned_film_frame_with_no_base(conn, images_dir):
     _schema(conn)
-    _frame(conn, images_dir, "F0", 0, status="seeded")
+    _frame(conn, images_dir, "F0", 0)
     _frame(conn, images_dir, "F1", 1)
     conn.commit()
     _save_delta(conn, "F1", 10.0, 0.0)
@@ -681,207 +642,7 @@ def test_override_review_lists_a_pinned_film_frame_with_no_base(conn, images_dir
 
 
 # --------------------------------------------------------------------------
-# the one-off migration: delta form -> pins
-# --------------------------------------------------------------------------
-
-# product_id -> legacy (canvas_drow, canvas_dcol, rotation_delta_deg, scale_factor)
-LEGACY_OVERRIDES = {
-    "F1": (12.0, -8.0, 0.0, 1.0),
-    "F2": (-30.0, 45.0, -2.5, 1.008),
-    "F3": (None, 6.0, None, None),  # NULLs read as "no change"
-}
-# product_id -> base (zoom, rotation_deg, center_row, center_col), register (drow, dcol)
-LEGACY_FRAMES = {
-    "F0": ((1.5, 3.0, 500.0, 500.0), (0.0, 0.0)),
-    "F1": ((2.0, -4.0, 480.0, 520.0), (7.5, -3.25)),
-    "F2": ((3.0, 10.0, 455.5, 505.0), (-11.0, 4.0)),
-    "F3": ((0.8, 0.0, 500.0, 500.0), (None, None)),
-}
-
-
-def _legacy_db(conn, images_dir):
-    """A database with the pre-turn-35 delta-form `register_override`."""
-    _schema(conn)
-    for i, (pid, ((zoom, rot, crow, ccol), (drow, dcol))) in enumerate(LEGACY_FRAMES.items()):
-        _frame(
-            conn,
-            images_dir,
-            pid,
-            i,
-            zoom=zoom,
-            rotation_deg=rot,
-            center_row=crow,
-            center_col=ccol,
-            status="seeded" if i == 0 else "chained",
-        )
-        conn.execute(
-            "UPDATE register SET drow = ?, dcol = ? WHERE product_id = ?", (drow, dcol, pid)
-        )
-    conn.execute(annotate.LEGACY_SCHEMA)
-    for pid, (cdr, cdc, rot, scale) in LEGACY_OVERRIDES.items():
-        conn.execute(
-            f"INSERT INTO register_override ({annotate.LEGACY_COLUMNS}) "
-            "VALUES (?, ?, ?, ?, ?, 1, 12.5, 3.5, 'anchor', ?)",
-            (pid, cdr, cdc, rot, scale, f"2026-10-2{pid[-1]}T00:00:00+00:00"),
-        )
-    conn.commit()
-
-
-def _legacy_final(pid):
-    """The pre-migration film geometry, by the old arithmetic, independently:
-    centre = base + drow + canvas_d / zoom; rotation and zoom deltas on the base."""
-    (zoom, rot, crow, ccol), (drow, dcol) = LEGACY_FRAMES[pid]
-    cdr, cdc, drot, scale = LEGACY_OVERRIDES[pid]
-    return placement.Transform(
-        zoom * (1.0 if scale is None else scale),
-        rot + (drot or 0.0),
-        crow + (drow or 0.0) + (cdr or 0.0) / zoom,
-        ccol + (dcol or 0.0) + (cdc or 0.0) / zoom,
-    )
-
-
-def _rows(conn):
-    return [dict(r) for r in conn.execute("SELECT * FROM register_override ORDER BY product_id")]
-
-
-def _assert_close(got, want, tol=1e-9):
-    for field in placement.Transform._fields:
-        assert getattr(got, field) == pytest.approx(getattr(want, field), abs=tol), field
-
-
-def test_migration_of_a_ki45_database_pins_what_the_film_rendered(conn, images_dir):
-    """A delta-form database may still hold `KI-45` rows, whose `canvas_*` were
-    scaled at an old zoom. Its film was built from `drow/dcol`, so that is what
-    the pins must reproduce, and an unpinned frame with such a row (F0 here) must
-    not make the migration refuse."""
-    _legacy_db(conn, images_dir)
-    assert "F0" not in LEGACY_OVERRIDES
-    conn.execute("UPDATE register SET canvas_drow = 999.0, canvas_dcol = -999.0")
-    conn.commit()
-
-    assert annotate.migrate_overrides_to_pins(conn)["status"] == "migrated"
-
-    for pid in LEGACY_OVERRIDES:
-        want = _legacy_final(pid)
-        row = annotate.get_override(conn, pid)
-        assert row["pin_center_row"] == pytest.approx(want.center_row, abs=1e-9)
-        assert row["pin_center_col"] == pytest.approx(want.center_col, abs=1e-9)
-
-
-def test_migration_pins_equal_the_pre_migration_final(conn, images_dir):
-    _legacy_db(conn, images_dir)
-    legacy_rows = _rows(conn)
-
-    report = annotate.migrate_overrides_to_pins(conn)
-    assert report["status"] == "migrated" and report["rows"] == 3
-    assert report["film_frames_checked"] == 4 and report["overrides_in_film"] == 3
-    assert report["max_film_change"] <= annotate.MIGRATION_TOL
-    assert placement.override_shape(conn) == "pin"
-    assert not conn.in_transaction
-
-    seq = placement.FrameSequence.load(conn)
-    for old in legacy_rows:
-        pid = old["product_id"]
-        want = _legacy_final(pid)
-        row = annotate.get_override(conn, pid)
-        assert row["pin_center_row"] == pytest.approx(want.center_row, abs=1e-9)
-        assert row["pin_center_col"] == pytest.approx(want.center_col, abs=1e-9)
-        cdr, cdc, drot, scale = LEGACY_OVERRIDES[pid]
-        assert row["rotation_delta_deg"] == (drot or 0.0)
-        assert row["scale_factor"] == (1.0 if scale is None else scale)
-        _assert_close(seq.transform(pid), want)
-        # stamps: the frame's base and register as they were
-        (zoom, rot, crow, ccol), (drow, dcol) = LEGACY_FRAMES[pid]
-        assert (
-            row["authored_base_zoom"],
-            row["authored_base_rotation_deg"],
-            row["authored_base_center_row"],
-            row["authored_base_center_col"],
-            row["authored_register_drow"],
-            row["authored_register_dcol"],
-        ) == (zoom, rot, crow, ccol, drow, dcol)
-        # carried over untouched, authoring time included
-        for k in (
-            "auto_refined",
-            "e_at_flag",
-            "delta_e_at_flag",
-            "attribution_at_flag",
-            "updated_at",
-        ):
-            assert row[k] == old[k], k
-    # an unpinned frame is untouched
-    _assert_close(seq.transform("F0"), placement.Transform(1.5, 3.0, 500.0, 500.0))
-
-
-def test_migration_is_idempotent(conn, images_dir):
-    _legacy_db(conn, images_dir)
-    assert annotate.migrate_overrides_to_pins(conn)["status"] == "migrated"
-    after_first = _rows(conn)
-    assert annotate.migrate_overrides_to_pins(conn) == {"status": "already", "rows": 3}
-    assert _rows(conn) == after_first
-
-
-def test_migration_with_no_table_is_a_no_op(conn, images_dir):
-    _schema(conn)
-    _frame(conn, images_dir, "F0", 0, status="seeded")
-    conn.commit()
-    assert annotate.migrate_overrides_to_pins(conn) == {"status": "absent", "rows": 0}
-    assert placement.override_shape(conn) is None
-
-
-def _assert_legacy_intact(conn, legacy_rows):
-    assert placement.override_shape(conn) == "legacy"
-    assert _rows(conn) == legacy_rows
-    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    assert "register_override_new" not in tables
-    assert not conn.in_transaction
-
-
-def test_migration_rolls_back_when_verification_fails(conn, images_dir, monkeypatch):
-    """A pin written 1e-6 px off is caught before anything is dropped."""
-    _legacy_db(conn, images_dir)
-    legacy_rows = _rows(conn)
-    real = annotate._migrated_row
-
-    def off_by_a_hair(old, pin, stamps):
-        if old["product_id"] == "F2":
-            pin = pin._replace(center_row=pin.center_row + 1e-6)
-        return real(old, pin, stamps)
-
-    monkeypatch.setattr(annotate, "_migrated_row", off_by_a_hair)
-    with pytest.raises(annotate.MigrationCheckFailed, match="F2"):
-        annotate.migrate_overrides_to_pins(conn)
-    _assert_legacy_intact(conn, legacy_rows)
-
-
-def test_migration_rolls_back_a_failure_after_the_drop(conn, images_dir, monkeypatch):
-    """DDL is transactional here: a failure after DROP/RENAME restores the old table."""
-    _legacy_db(conn, images_dir)
-    legacy_rows = _rows(conn)
-
-    def boom(*args, **kwargs):
-        raise RuntimeError("planted failure after the swap")
-
-    monkeypatch.setattr(annotate.db, "assert_schema", boom)
-    with pytest.raises(RuntimeError, match="planted failure"):
-        annotate.migrate_overrides_to_pins(conn)
-    monkeypatch.undo()
-    _assert_legacy_intact(conn, legacy_rows)
-    assert annotate.migrate_overrides_to_pins(conn)["status"] == "migrated"  # and can still run
-
-
-def test_migration_refuses_an_override_on_a_frame_with_no_base(conn, images_dir):
-    _legacy_db(conn, images_dir)
-    conn.execute("DELETE FROM saturn_centered_scaled WHERE product_id = 'F3'")
-    conn.commit()
-    legacy_rows = _rows(conn)
-    with pytest.raises(RuntimeError, match="no base geometry"):
-        annotate.migrate_overrides_to_pins(conn)
-    _assert_legacy_intact(conn, legacy_rows)
-
-
-# --------------------------------------------------------------------------
-# checked-in backup: format 2, and format-1 import
+# checked-in backup: format 2
 # --------------------------------------------------------------------------
 
 
@@ -889,7 +650,7 @@ def test_export_import_overrides_round_trip_v2(conn, images_dir, tmp_path):
     import json
 
     _schema(conn)
-    _frame(conn, images_dir, "F0", 0, status="seeded")
+    _frame(conn, images_dir, "F0", 0)
     _frame(conn, images_dir, "F1", 1, zoom=2.0)
     conn.commit()
     _save_delta(conn, "F1", -12.5, 7.0, rot=1.5, scale=0.98, auto_refined=True)
@@ -913,80 +674,12 @@ def test_export_import_overrides_round_trip_v2(conn, images_dir, tmp_path):
     assert dict(annotate.get_override(conn, "F1")) == before
 
 
-def _v1_doc(conn) -> dict:
-    """A format-1 file as the pre-turn-35 `export_overrides` wrote it: the
-    delta-form row plus its `context` (`_CONTEXT_SQL`, plus the `register`
-    offsets that query also read until turn 42)."""
-    entries = []
-    for r in conn.execute("SELECT * FROM register_override ORDER BY product_id"):
-        ctx = conn.execute(annotate._CONTEXT_SQL, (r["product_id"],)).fetchone()
-        context = {k: ctx[k] for k in ctx.keys()}
-        context["image_time"] = str(context["image_time"])
-        reg = conn.execute(
-            "SELECT drow, dcol FROM register WHERE product_id = ?", (r["product_id"],)
-        ).fetchone()
-        context["register_drow"], context["register_dcol"] = reg["drow"], reg["dcol"]
-        entries.append({**dict(r), "context": context})
-    return {"format": 1, "count": len(entries), "overrides": entries}
-
-
-def test_v1_import_gives_the_same_pins_as_the_migration(conn, images_dir, tmp_path):
-    import json
-
-    _legacy_db(conn, images_dir)
-    v1 = tmp_path / "v1.json"
-    v1.write_text(json.dumps(_v1_doc(conn)))
-    annotate.migrate_overrides_to_pins(conn)
-    migrated = _rows(conn)
-
-    conn.execute("DELETE FROM register_override")
-    conn.commit()
-    assert annotate.import_overrides(conn, v1) == 3
-    imported = _rows(conn)
-    assert [r["product_id"] for r in imported] == [r["product_id"] for r in migrated]
-    for a, b in zip(imported, migrated, strict=True):
-        # a format-1 file predates the ORB stamps: it cannot carry them
-        assert all(a[k] is None for k in annotate.ALIGN_STAMP_COLUMNS)
-        for k in annotate.COLUMN_NAMES:
-            if k in annotate.ALIGN_STAMP_COLUMNS:
-                continue
-            if isinstance(b[k], float):
-                assert a[k] == pytest.approx(b[k], abs=1e-9), (b["product_id"], k)
-            else:
-                assert a[k] == b[k], (b["product_id"], k)
-
-
-def test_v1_import_needs_the_base_context(conn, tmp_path):
-    import json
-
-    entry = {
-        "product_id": "P0",
-        "canvas_drow": 1.0,
-        "canvas_dcol": 2.0,
-        "rotation_delta_deg": 0.0,
-        "scale_factor": 1.0,
-        "auto_refined": 0,
-        "e_at_flag": None,
-        "delta_e_at_flag": None,
-        "attribution_at_flag": None,
-        "updated_at": "",
-        "context": {"base_zoom": None},
-    }
-    path = tmp_path / "v1.json"
-    path.write_text(json.dumps({"format": 1, "overrides": [entry]}))
-    with pytest.raises(ValueError, match="P0"):
-        annotate.import_overrides(conn, path)
-    assert (
-        conn.execute("SELECT name FROM sqlite_master WHERE name = 'register_override'").fetchone()
-        is None
-    )  # refused before anything was written
-
-
-def test_import_rejects_an_unknown_format(conn, tmp_path):
+@pytest.mark.parametrize("fmt", [1, 99])  # 1: the pre-turn-35 delta form, no longer read
+def test_import_rejects_an_unknown_format(conn, tmp_path, fmt):
     import json
 
     path = tmp_path / "x.json"
-    path.write_text(json.dumps({"format": 99, "overrides": []}))
+    path.write_text(json.dumps({"format": fmt, "overrides": []}))
     with pytest.raises(ValueError, match="unknown format"):
         annotate.import_overrides(conn, path)
 
@@ -1016,7 +709,7 @@ def test_marked_bad_file_round_trips_and_refuses_another_format(tmp_path):
 
 def _three_frames(conn, images_dir):
     _schema(conn)
-    _frame(conn, images_dir, "F0", 0, status="seeded")
+    _frame(conn, images_dir, "F0", 0)
     _frame(conn, images_dir, "F1", 1)
     _frame(conn, images_dir, "F2", 2)
     conn.commit()
@@ -1108,7 +801,7 @@ def test_pins_without_a_record_go_by_save_time_and_the_orb_stamp(conn, images_di
 
 def test_review_group_lists_stale_pins_live_and_ahead_of_the_solves_kind(conn, images_dir):
     _schema(conn)
-    _frame(conn, images_dir, "F0", 0, status="seeded")
+    _frame(conn, images_dir, "F0", 0)
     _frame(conn, images_dir, "F1", 1)
     _frame(conn, images_dir, "F2", 2, review_kind="pin_conflict")
     _frame(conn, images_dir, "F3", 3, review_kind="few_links")

@@ -7,7 +7,6 @@ stage; the operator dirties explicitly (e.g. `inv mark-dirty normalize` after
 editing NORMALIZE_PERCENTILES).
 """
 
-import math
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -216,7 +215,6 @@ EXPORT_EXCLUDED_FILTERS = ("SODIUM", "CH4_U", "CH4_JS")
 SCALE_Z_NA_CUT = 0.66
 SCALE_REGIME_B_START = CAMERA_SWITCH_START  # cut 1: narrow -> wide
 SCALE_REGIME_B_END = CLOSEST_APPROACH  # zoom reaches wide-angle native
-SCALE_REGIME_C_START = CLOSEST_APPROACH
 SCALE_REGIME_C_END = CAMERA_SWITCH_END  # cut 2: wide -> narrow
 SCALE_RESAMPLE_FILTER = "LANCZOS"  # or "BICUBIC" if limb ringing is objectionable
 SCALE_LANCZOS_SUPPORT = 3  # filter support, in source px; sets the crop margin
@@ -303,139 +301,45 @@ ANNOTATE_FONT_SIZE = 14
 # overlay meant to be read while scrubbing a 2000px-canvas video, not just when
 # paused -- ANNOTATE_FONT_SIZE=14 disappears at that scale. Frame number is the
 # thing to jot down while watching; product_id and time are there so the frame
-# resolves without a second lookup once you go inspect it (`frames.csv`, or the
-# `notebook-centering` frame selector, ties back to the same product_id).
+# resolves without a second lookup once you go inspect it (`frames.csv` ties back
+# to the same product_id).
 TRIAGE_ANNOTATE_FONT_SIZE = 40
 TRIAGE_ANNOTATE_BG_COLOR = (0, 0, 0)
 TRIAGE_ANNOTATE_BG_PADDING = 10
 TRIAGE_FLAG_COLOR = (255, 80, 80)  # fallback / clipped -- known, self-explaining problems
 
-# Frame-to-frame registration (item 4; KI-5) -- turn 18
+# Auto-register in the annotation tool (`register.py`)
 #
-# Each frame is aligned to the one before it, so consecutive frames match by
-# construction; drift is bled off by pulling Saturn's brightness centre of
-# gravity back toward the centre of frame. SPICE seeds the chain and no more.
-#
-# It cannot do more: measured over 120 consecutive narrow-angle pairs, SPICE's
-# own frame-to-frame disagreement is median 9.6 px but p90 40.6 and max 80.9 --
-# one pair in five off by over 20 px. KI-5's "~11 px" is the median only.
-#
-# Correlation happens at OUTPUT scale: one working pixel is a fixed number of
-# canvas pixels, so the measurement is in the units that matter visually and the
-# 7.5x camera change stops being a discontinuity.
-#
-# Turn 19 went to 1:1. At 4 canvas px the measurement quantum was larger than the
-# residual being chased; measured on good pairs, 1:1 costs nothing in quality
-# (agreement 0.778 at 4:1 against 0.770 at 1:1) and a great deal in time -- a
-# sweep goes from ~10 min to ~90 min.
+# The phase correlator of the retired frame-to-frame `register` stage (turns
+# 18-36, `HISTORY.md`), kept for the tool's auto-register button. Correlation
+# happens at OUTPUT scale: one working pixel is a fixed number of canvas pixels,
+# so the answer is in canvas px and the two cameras are comparable. Turn 19 went
+# to 1:1: at 4 canvas px the measurement quantum was larger than the residual
+# being chased.
 REGISTER_CANVAS_PER_WORK_PX = 1.0
-# At 1:1 the array size IS the field of view. 1024 already contains a whole
-# 1000 px source frame at zoom <= 1 (70% of rendered frames) and costs a quarter
-# of the larger array: 0.28 s/frame against 1.31. Above zoom 1 the array covers
-# the whole 2000 px canvas. Chosen per PAIR, from the larger of its two zooms,
-# because both frames must share a shape for the FFT.
+# At 1:1 the array size IS the field of view. 1024 contains a whole 1000 px
+# source frame at zoom <= 1; above zoom 1 the array covers the whole 2000 px
+# canvas. Chosen per PAIR, from the larger of its two zooms, because both frames
+# must share a shape for the FFT.
 REGISTER_WORK_PX_LOW = 1024
 REGISTER_WORK_PX_HIGH = 2048
 REGISTER_MIN_VALID_FRACTION = 0.03  # below this the patch is mostly nothing
-# The bounded search is gone (turn 19). It was measurably truncating real motion
-# of 230-260 canvas px, but unbounded, the global maximum of the surface is often
-# an artifact -- on 4 of 14 good pairs it scored 0.09, 0.00, 0.60 and 0.21 where
-# the bounded answer scored 0.91, 0.58, 0.87 and 0.53. So the surface is searched
-# whole, the strongest separated peaks are kept, and agreement picks between
-# them. Measured: improves 4 of 14 good pairs, unchanged on 9, worse on 1, and
-# rescues 7 of 10 pairs that previously matched nothing.
-REGISTER_CANDIDATE_PEAKS = 12
-# Separation only has to stop one peak being counted twice through its own
-# shoulders, and a phase-correlation peak is 1-3 px wide. It must stay SMALL:
-# the true shift is usually close to the spurious one it competes with -- turn
-# 17's measured zero-lock had the true peak 41 px away -- so a wide separation
-# blanks the answer along with the artifact. 48 did exactly that.
-REGISTER_PEAK_SEPARATION_PX = 8
-REGISTER_AGREEMENT_DOWNSAMPLE = 4  # candidates are scored downsampled; the winner is not
-# Agreement is the correlation coefficient at the claimed shift. Peak strength is
-# not usable (3.88 peak-to-next on a zero-lock that missed 137 px) and neither is
-# bidirectional consistency, which is satisfied identically.
-#
-# This is no longer a gate that refuses a measurement -- agreement now *chooses*
-# one. It is a last resort only: a pair where even the best candidate scores
-# below this has no measurable relationship at any shift, and applying its answer
-# would put a several-hundred-pixel lurch in the film. At 0.25 it fired on 7.5%
-# of frames; near zero it fires on ~2%.
+# Agreement is the correlation coefficient at the shift found (peak strength is
+# not usable: 3.88 peak-to-next on a zero-lock that missed 137 px). Below this
+# the result is reported as not ok, "no shift matches".
 REGISTER_MIN_AGREEMENT = 0.10
 # Missing-data regions are rejected in *normalised* units, so a frame-wide DC
 # pedestal cannot disqualify a whole frame. A dropout sits far below the local
 # sky however the frame is scaled.
 REGISTER_DROPOUT_SIGMA = 8.0
-# Drift control. Half-life in seconds of finished video, so it is a statement
-# about what the eye sees rather than about frame counts.
-REGISTER_DRAG_HALFLIFE_S = 1.0
-
-# Hard ceiling on the chain's cumulative offset from SPICE, in canvas px
-# (turn 21, KI-32/KI-35). A legitimate correction should never approach this --
-# SPICE's own error is tens of px (KI-5), the largest confirmed-real per-step
-# motion measured is 230-260px (turn 19) -- so anything reaching it is a
-# correlator/anchor failure, not a real correction. Radial clamp (on
-# magnitude, not per-axis), applied after the chain step and the drag both
-# run, so it also backstops a bad CoG jump, not just a bad correlation. Safety
-# net only: it does not fix a loss of lock, only bounds how far off-canvas one
-# can push Saturn.
-REGISTER_MAX_OFFSET_PX = 1000.0
-
-# CoG-proximity prior for candidate selection (turn 21, KI-35): a soft nudge
-# toward whichever peak lands closer to the CoG-based drag target, added to
-# (not replacing) the real-pixel agreement score used to RANK candidates only
-# -- the *reported* agreement (the KI-32/`REGISTER_MIN_AGREEMENT` column) stays
-# the pure, unbiased real-pixel correlation, never mixed with this term.
-#
-#   candidate_score = agreement + REGISTER_ANCHOR_PRIOR_WEIGHT
-#                                  * exp(-(distance_to_anchor / REGISTER_ANCHOR_PRIOR_SIGMA) ** 2)
-#
-# SIGMA solves exp(-(1000/sigma)**2) = 0.1 exactly: gentle at ordinary
-# distances (0.977x bonus retained at 100px away) and fades hard past a few
-# hundred px (0.10x at 1,000px, ~0x at the canvas span) -- discourages a candidate
-# that flings Saturn far from its own brightness without disqualifying anything
-# outright, the same "soft, not hard" lesson turn 19 learned about a bounded
-# search. WEIGHT is 0.25x the correlation coefficient's true range ([-1, 1] ->
-# range 2). Both are a first, deliberately mild try specified by the user, not
-# re-derived from a validation set -- see KI-35. weight=0.0 recovers
-# pre-turn-21 behaviour exactly.
-REGISTER_ANCHOR_PRIOR_SIGMA = 1000.0 / math.sqrt(math.log(10))  # ~= 659.01
-REGISTER_ANCHOR_PRIOR_WEIGHT = 0.5
-
 # Spectral whitening exponent for `register.correlation_surface` (KI-34).
 # R_gamma = R * |R|^(gamma - 1): 0.0 is full whitening -- classic phase
-# correlation / PHAT, every frequency counted equally regardless of how much
-# real signal it carried -- and 1.0 is ordinary, unwhitened cross-correlation.
-#
-# 0.25 adopted as the default in turn 21, on a full-archive register
-# comparison (not just the one pair that found the idea) plus a full rendered
-# video, both reviewed by the user: it recovers the motivating pair (0.00 ->
-# 0.92 agreement) and the archive-wide median/agreement are essentially
-# unchanged. It is NOT a strict improvement -- the tail is worse, not better:
-# unmatched frames rose 59 -> 144 (0.6% -> 1.6%) and the worst applied offset
-# rose from 2,023 to 2,941 canvas px. In particular it makes the "closing WA"
-# segment's already-known tail problem (KI-32) measurably worse, confirmed by
-# name in turn 21's frames-05143-05419 investigation. Accepted anyway as
-# a net improvement for now; KI-34 carries the full trade-off writeup. Still
-# not wired to any CLI flag or stage parameter -- changing it at all means
-# editing this constant or setting it at runtime before calling the stage
-# directly.
+# correlation, every frequency counted equally regardless of how much real signal
+# it carried -- and 1.0 is ordinary, unwhitened cross-correlation. 0.25 was
+# adopted for the retired stage in turn 21, and was not a strict improvement
+# there: better on the pair that prompted it, worse on the closing wide-angle
+# tail (KI-34).
 REGISTER_WHITENING_GAMMA = 0.25
-# The blind-frame counter, the reseed and the cadence-gap rule are gone (turn
-# 19). A frame is never refused a measurement for being far from its predecessor
-# in time; if the two frames match, the gap did not matter, and if they do not,
-# agreement says so without a clock being consulted.
-#
-# The chain breaks in exactly two places, neither of them about the camera:
-# the dwell window, where the video is cut anyway, and a change of `centering`,
-# where the schedule switches between placing a frame on SPICE's prediction and
-# placing it on the frame centre. Frames either side of that are positioned by
-# different rules, so their content does not correspond by construction. Ten
-# such pairs measured in turn 19, one of which was the October camera cut --
-# true when CAMERA_SWITCH_START did nothing and the degraded-pointing window
-# alone set that boundary. Moving CAMERA_SWITCH_START earlier (see its own
-# comment) separated the two, so this count is unverified until `register` is
-# re-run over the new frame list.
 
 # --------------------------------------------------------------------------
 # Jump-correction annotation tool (turn 31) -- `inv annotate-jumps`
@@ -445,10 +349,6 @@ REGISTER_WHITENING_GAMMA = 0.25
 # frame roughly right by eye, so this is sub-pixel refinement, not a second
 # opinion about where Saturn is -- deliberately small (turns/31/brief.md §F).
 REGISTER_ANNOTATE_SEARCH_RADIUS_PX = 8.0
-
-# Default working-group bounds on first load, matching turn 30's worst_10pct.
-REGISTER_ANNOTATE_DEFAULT_LOWER_PCT = 0.0
-REGISTER_ANNOTATE_DEFAULT_UPPER_PCT = 10.0
 
 REGISTER_ANNOTATE_PORT = 5057
 

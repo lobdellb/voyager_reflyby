@@ -1,44 +1,31 @@
-"""Measuring how far one frame's content sits from the previous frame's.
+"""Phase correlation at output scale, for the annotation tool's auto-register.
 
-Pure numpy and PIL: no DB, no SPICE, so it unit-tests without fixtures -- same
-shape as `spice_geom`, `scale_schedule`, `stretch` and `pointing_check`.
+`annotate.auto_register` cuts a patch of the frame and of the frame before it,
+both at film scale, around where the user has placed the frame, and
+`constrained_shift` searches a small window about that placement for the
+sub-pixel shift that lines them up. Pure numpy and PIL: no DB, no SPICE.
 
-Each frame is aligned to its predecessor, so consecutive frames match by
-construction; the stage chains those steps and bleeds off the accumulated drift
-with a slow pull toward the brightness centre of gravity. SPICE seeds the chain
-and no more, because its own frame-to-frame disagreement runs to a p90 of 40 px
-and a max of 81 on a 205 px Saturn (`KI-5`'s "~11 px" is the median only).
+This was the measurement of the frame-to-frame `register` stage, which placed the
+film until the ORB stages replaced it (turn 40) and was retired (turn 42). The
+chain-only functions (`measure_chain_step`, `select_shift`, `candidate_peaks`,
+`drag_target`, `drag_alpha`) were removed on 2026-12-25; they are in tag
+`retired-code-20261225`, and `HISTORY.md` records what was learnt. Three things
+the stage found still shape this module:
 
-Four things make the measurement work, and each answers a measured failure:
+1. **Correlate at output scale.** A frame is resampled so one working pixel is
+   `REGISTER_CANVAS_PER_WORK_PX` canvas pixels, whatever its camera or zoom, so
+   the answer is in canvas pixels and the two cameras are comparable.
 
-1. **Correlate at output scale.** Every frame is resampled so one working pixel
-   is `REGISTER_CANVAS_PER_WORK_PX` canvas pixels, whatever its camera or zoom.
-   The answer therefore comes out in canvas pixels -- the unit the eye sees --
-   and the 7.5x narrow/wide plate-scale gap stops being a discontinuity, because
-   the scale schedule already resamples both cameras to a common output scale.
+2. **Taper by the validity mask.** GEOMA pads each frame with exact zeros in a
+   barrel shape: a 100%-contrast boundary at the same place in every frame, which
+   a correlator locks onto to report no motion. Tapering along the real data
+   boundary fixes it; cropping does not; a global Hann window would also suppress
+   the frame edges (`turns/19/brief.md` §4.6).
 
-2. **Taper by the validity mask.** The dominant trap is GEOMA's barrel-shaped
-   zero padding: a 100%-contrast boundary at identical coordinates in every
-   frame, which the correlator locks onto to report no motion at all. Windowing
-   fixes it; cropping does not. A *global* Hann window would also work, and is
-   what this module used through turn 18 -- but it suppresses the frame edges,
-   which is exactly where a Saturn that can appear anywhere would be, so the
-   taper now follows the real data boundary instead (`turns/19/brief.md` §4.6).
-
-3. **Search globally; let agreement choose.** The peak search used to be bounded
-   to a radius about the previous frame's position, which measurably truncated
-   real motion of 230-260 canvas px. Unbounded, the global maximum of the
-   correlation surface is frequently an artifact -- on 4 of 14 good pairs it
-   scored 0.09, 0.00, 0.60 and 0.21 where the bounded answer scored 0.91, 0.58,
-   0.87 and 0.53. So the surface is searched whole, several separated peaks are
-   kept, and the ordinary correlation coefficient picks between them.
-
-4. **Agreement, not peak height, is the confidence.** Peak strength lies: a
-   zero-lock scored 3.88 peak-to-next while missing 137 px of real motion.
-   Bidirectional consistency is worse than useless -- the reversed phase
-   correlation surface is the exact point reflection of the forward one, so the
-   peaks always negate; two pure-noise frames passed it with a disagreement of
-   exactly 0.0.
+3. **Agreement, not peak height, is the confidence.** Peak strength lies: a
+   zero-lock scored 3.88 peak-to-next while missing 137 px of real motion. The
+   ordinary correlation coefficient at the chosen shift (`agreement`) is what the
+   result reports.
 """
 
 import math
@@ -111,12 +98,11 @@ def working_patch(
     """
     span = work * config.REGISTER_CANVAS_PER_WORK_PX / max(zoom, 1e-6)
 
-    # Sub-pixel positioning. The centre arrives as a float -- it is the chain's
-    # offset divided by zoom -- and rounding it to a whole source pixel injects
-    # up to 0.5 * zoom canvas px of noise per frame, which is 2.8 px at zoom 5.6
-    # against a sub-pixel fit that resolves ~0.4. The chain accumulates that as a
-    # random walk. So crop on the integer grid with a margin and let PIL's float
-    # `box` place the window exactly.
+    # Sub-pixel positioning. The centre arrives as a float -- a canvas offset
+    # divided by zoom -- and rounding it to a whole source pixel injects up to
+    # 0.5 * zoom canvas px of error, which is 2.8 px at zoom 5.6 against a
+    # sub-pixel fit that resolves ~0.4. So crop on the integer grid with a margin
+    # and let PIL's float `box` place the window exactly.
     r_lo, c_lo = row - span / 2.0, col - span / 2.0
     r0, c0 = int(math.floor(r_lo)), int(math.floor(c_lo))
     fr, fc = r_lo - r0, c_lo - c0
@@ -192,8 +178,7 @@ def prepare_working(patch: np.ndarray, valid: np.ndarray) -> np.ndarray:
     The apodisation follows the **validity mask**, which tapers both the frame's
     own boundary and the array edge (`working_patch` marks the latter invalid).
     There is deliberately no global Hann window: it would suppress the frame
-    edges, and with a full-canvas array those edges are exactly where a Saturn
-    the search is meant to find can be.
+    edges, where Saturn can be.
     """
     inside = valid > 0.5
     min_valid = config.REGISTER_MIN_VALID_FRACTION * patch.size
@@ -239,10 +224,9 @@ def correlation_surface(a: np.ndarray, b: np.ndarray, gamma: float | None = None
     full (0.0 -- classic phase correlation, every frequency weighted equally
     regardless of its real strength) and none (1.0, ordinary cross-correlation,
     dominated by the strongest/lowest frequencies): `R_gamma = R * |R|^(gamma -
-    1)`. Read from `config.REGISTER_WHITENING_GAMMA` (0.25, adopted this
-    session -- not a strict improvement, see KI-34) when not given explicitly,
-    so the pipeline's default is set in one place. Not exposed as a stage
-    parameter or CLI flag -- see KI-34 for why.
+    1)`. Read from `config.REGISTER_WHITENING_GAMMA` (0.25 -- not a strict
+    improvement, see KI-34) when not given explicitly, so the default is set in
+    one place.
     """
     if gamma is None:
         gamma = config.REGISTER_WHITENING_GAMMA
@@ -254,47 +238,19 @@ def correlation_surface(a: np.ndarray, b: np.ndarray, gamma: float | None = None
     return np.fft.fftshift(np.fft.irfft2(R, s=a.shape))
 
 
-def candidate_peaks(surface: np.ndarray, count: int, separation: int) -> list[tuple[float, float]]:
-    """The `count` strongest separated peaks of a correlation surface, sub-pixel refined.
-
-    Each accepted peak blanks a `separation`-wide box about itself, so the
-    candidates are distinct peaks rather than the shoulders of one. This is the
-    replacement for the bounded search: the surface is searched whole and the
-    shortlist is handed to `agreement` to choose between.
-    """
-    remaining = surface.astype(np.float64, copy=True)
-    n0, n1 = surface.shape
-    cr, cc = n0 // 2, n1 // 2
-    out: list[tuple[float, float]] = []
-    for _ in range(count):
-        r, c = np.unravel_index(int(np.argmax(remaining)), remaining.shape)
-        if not np.isfinite(remaining[r, c]) or remaining[r, c] <= 0:
-            break
-        dr, dc = _subpixel(surface, int(r), int(c))
-        out.append((float(r - cr + dr), float(c - cc + dc)))
-        remaining[
-            max(0, r - separation) : r + separation + 1,
-            max(0, c - separation) : c + separation + 1,
-        ] = -np.inf
-    return out
-
-
 def agreement(a: np.ndarray, b: np.ndarray, drow: float, dcol: float) -> float:
     """Correlation coefficient between the patches once b is shifted onto a.
 
-    This is the confidence, and now also the selector. Phase-correlation peak
-    height is neither: it scored 3.88 peak-to-next on a zero-lock that missed
-    137 px of real motion. Actual similarity at the claimed alignment is the
-    thing that distinguishes a real match from an accidental peak.
+    This is the confidence. Phase-correlation peak height is not: it scored
+    3.88 peak-to-next on a zero-lock that missed 137 px of real motion. Actual
+    similarity at the claimed alignment is the thing that distinguishes a real
+    match from an accidental peak.
 
-    **The roll is by `+drow`, not `-drow`.** `correlate` returns the negative of
-    b's content shift, so undoing that shift means rolling b *by* the returned
-    value. Through turn 18 this rolled the other way and so scored every pair at
-    twice the wrong offset: measured on a pure 9 px shift, 0.0023 at the true
-    peak against 0.9972 at its negation. It went unnoticed because the chain's
-    steps are small and a small shift correlates nearly as well at +d as at -d;
-    what it did instead was silently reject the pairs with genuinely large
-    motion, which is exactly the population that was being held.
+    **The roll is by `+drow`, not `-drow`.** The correlation surface gives the
+    negative of b's content shift, so undoing that shift means rolling b *by* the
+    returned value. Through turn 18 this rolled the other way and scored every
+    pair at twice the wrong offset (`KI-31`): on a pure 9 px shift, 0.0023 at the
+    true peak against 0.9972 at its negation.
     """
     r, c = int(round(drow)), int(round(dcol))
     shifted = np.roll(np.roll(b, r, axis=0), c, axis=1)
@@ -310,78 +266,17 @@ def agreement(a: np.ndarray, b: np.ndarray, drow: float, dcol: float) -> float:
     return float(np.corrcoef(x, y)[0, 1])
 
 
-def _downsample(a: np.ndarray, k: int) -> np.ndarray:
-    if k < 2:
-        return a
-    n = (a.shape[0] // k) * k
-    return a[:n, :n].reshape(n // k, k, n // k, k).mean(axis=(1, 3))
-
-
-def select_shift(
-    a: np.ndarray, b: np.ndarray, anchor: tuple[float, float] | None = None
-) -> PairShift:
-    """Search the whole surface, then let agreement choose among the peaks.
-
-    Candidates are scored on a downsampled copy -- a correlation coefficient over
-    four million pixels costs ~50 ms and there are ten of them per pair -- and
-    the winner is then re-scored at full resolution for the record.
-
-    `anchor` (turn 21, KI-35) is an optional `(drow, dcol)` in this function's
-    own coordinates (work px, same as `peaks`) -- the candidate shift that
-    would land exactly on the CoG-based drag target. When given, it adds a
-    soft, continuous bonus to a candidate's *ranking* score, favouring peaks
-    closer to it, per `config.REGISTER_ANCHOR_PRIOR_WEIGHT`/`_SIGMA`. It never
-    touches the *reported* agreement below -- that stays the pure real-pixel
-    correlation at the winning shift, unbiased by position, because it is also
-    `REGISTER_MIN_AGREEMENT`'s confidence measure and must mean what it says.
-    """
-    if not a.any() or not b.any():
-        return PairShift(0.0, 0.0, 0.0, False, "no usable pixels", 0)
-
-    peaks = candidate_peaks(
-        correlation_surface(a, b),
-        config.REGISTER_CANDIDATE_PEAKS,
-        config.REGISTER_PEAK_SEPARATION_PX,
-    )
-    if not peaks:
-        return PairShift(0.0, 0.0, 0.0, False, "no peak", 0)
-
-    k = config.REGISTER_AGREEMENT_DOWNSAMPLE
-    ad, bd = _downsample(a, k), _downsample(b, k)
-    rank, best = 0, -2.0
-    for i, (dr, dc) in enumerate(peaks):
-        score = agreement(ad, bd, dr / k, dc / k)
-        if anchor is not None:
-            d = math.hypot(dr - anchor[0], dc - anchor[1])
-            score += config.REGISTER_ANCHOR_PRIOR_WEIGHT * math.exp(
-                -((d / config.REGISTER_ANCHOR_PRIOR_SIGMA) ** 2)
-            )
-        if score > best:
-            best, rank = score, i
-
-    drow, dcol = peaks[rank]
-    score = agreement(a, b, drow, dcol)
-    ok = score >= config.REGISTER_MIN_AGREEMENT
-    return PairShift(drow, dcol, score, ok, "" if ok else "no shift matches", rank)
-
-
 def constrained_shift(
     a: np.ndarray, b: np.ndarray, seed_drow: float, seed_dcol: float, radius: float
 ) -> PairShift:
     """Search only a small window about a human-placed seed, for the annotation tool.
 
-    Unlike `select_shift` -- which searches the whole surface and lets
-    `agreement` choose among several separated peaks, because the correlator's
-    own best guess is frequently wrong before the chain has even started --
-    this is for a human who has *already* placed the frame roughly right by
-    eye and wants sub-pixel refinement, not a second opinion about where
-    Saturn actually is. One window, one peak: `agreement`'s multi-candidate
-    shortlist has no clear meaning when the search space is this small, and a
-    window this size has one basin in practice.
+    The human has *already* placed the frame roughly right by eye and wants
+    sub-pixel refinement, not a second opinion about where Saturn is. So there is
+    one window and one peak: a window this size has one basin in practice.
 
-    `seed_drow`/`seed_dcol`/`radius` are in this function's own coordinates
-    (work px, same as `select_shift`'s `anchor`) -- the caller converts from
-    canvas px at the boundary, same discipline as `measure_chain_step`.
+    `seed_drow`/`seed_dcol`/`radius` are in work px; the caller converts from
+    canvas px at the boundary.
     """
     if not a.any() or not b.any():
         return PairShift(0.0, 0.0, 0.0, False, "no usable pixels", 0)
@@ -406,72 +301,3 @@ def constrained_shift(
     score = agreement(a, b, drow, dcol)
     ok = score >= config.REGISTER_MIN_AGREEMENT
     return PairShift(drow, dcol, score, ok, "" if ok else "no shift matches", 0)
-
-
-def measure_chain_step(
-    prev_image: np.ndarray,
-    image: np.ndarray,
-    prev_zoom: float,
-    zoom: float,
-    prev_center: tuple[float, float],
-    center: tuple[float, float],
-    anchor: tuple[float, float] | None = None,
-) -> PairShift:
-    """How far this frame's content sits from the previous frame's, in canvas px.
-
-    Both patches are cut at output scale, so the answer does not depend on which
-    camera took them. `prev_center` is the previous frame's *corrected* centre,
-    not its prediction: with SPICE off by 40 px at the p90 and 80 px at worst,
-    cutting the patch around the prediction would let the error this is meant to
-    measure push Saturn away from the patch centre.
-
-    `anchor` (turn 21, KI-35), if given, is in *canvas* px like everything else
-    here -- converted to work px once, at this boundary, since `select_shift`
-    itself stays purely in the array's own coordinates.
-    """
-    work = work_size(prev_zoom, zoom)
-    a = prepare_working(*working_patch(prev_image, prev_zoom, *prev_center, work))
-    b = prepare_working(*working_patch(image, zoom, *center, work))
-    per = config.REGISTER_CANVAS_PER_WORK_PX
-    anchor_work = (anchor[0] / per, anchor[1] / per) if anchor is not None else None
-    res = select_shift(a, b, anchor=anchor_work)
-    return res._replace(drow=res.drow * per, dcol=res.dcol * per)
-
-
-def drag_target(
-    cog_row: float | None,
-    cog_col: float | None,
-    center_row: float,
-    center_col: float,
-    zoom: float,
-) -> np.ndarray | None:
-    """The CoG drag target, in canvas px relative to the frame's predicted centre.
-
-    `(cog - centre) * zoom` -- how far the brightness centre of gravity sits
-    from the frame's predicted centre, scaled to canvas pixels. Used both as
-    the drag's pull target and the correlator's anchor (`stages/register.py`),
-    and as `register_jump`'s measure of how far off-centre a frame ends up;
-    extracted here so both callers compute the identical quantity rather than
-    two copies of the same formula that can quietly drift apart (`KI-33`).
-
-    `None` when there is no CoG for this frame (`cog_row is None`) -- nothing
-    to drag toward, and nothing to measure against.
-    """
-    if cog_row is None:
-        return None
-    centre = np.array([center_row, center_col], dtype=float)
-    return (np.array([cog_row, cog_col], dtype=float) - centre) * zoom
-
-
-def drag_alpha(halflife_seconds: float, framerate: float) -> float:
-    """Per-frame pull toward the centre-of-gravity, from a half-life in seconds.
-
-    The drag is the whole of drift control: the chain accumulates error, and
-    this bleeds it off. `KI-6` says the centre-of-gravity is a poor estimator of
-    Saturn's *centre* -- pulled by the rings and by the lit limb at high phase --
-    and the slowness is exactly what makes it usable anyway. A consistent bias
-    just places Saturn slightly off centre, which is invisible; a fast drag would
-    turn that same bias into visible motion.
-    """
-    n = max(halflife_seconds * framerate, 1e-6)
-    return float(1.0 - 2.0 ** (-1.0 / n))

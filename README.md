@@ -147,7 +147,9 @@ tasks.py           invoke tasks
   kept as a record.
 - **`studies/`**: one-off investigations, kept as a record; the pipeline never
   imports them.
-- **`retired/`**: code and notes from approaches that were replaced.
+- **`HISTORY.md`**: what was tried, what was dropped, and why. The code of
+  replaced approaches is in git tag `retired-code-20261225`.
+- **`BRANCHES_AND_TAGS.md`**: what each git branch and tag is.
 
 ## Tests
 

@@ -1,17 +1,17 @@
 """Six-pane, time-aligned filter-brightness comparison video (turn 24).
 
 Not a pipeline stage: no new table, no `pipeline.py` wiring, nothing feeding
-back into `register`/`export`/`normalize`. It reads what those stages have
-already written and produces a diagnostic video, so the analysis-by-synthesis
-renderer's photometric design can be informed by how BLUE/VIOLET/GREEN/
-CLEAR/ORANGE/UV actually differ, rather than guessed at.
+back into `export`/`normalize`. It reads what those stages have already written
+and produces a diagnostic video of how BLUE/VIOLET/GREEN/CLEAR/ORANGE/UV
+actually differ. (It was built to inform the analysis-by-synthesis renderer,
+parked after turn 29: `HISTORY.md`.)
 
 For each of a coarse spread of instants across the whole mission, the
 nearest-in-time `is_used` frame of each of the six export filters is placed
-and stretched exactly as `saturn_stabilized` renders it today (own
-`saturn_centered_scaled`/`register` placement, own `histogram_norm` percentile
-stretch -- brief.md turn 24, Q4: consistency with every other render in this
-project, deliberately not a new normalization scheme). There is no staleness
+and stretched with its own `saturn_centered_scaled` base placement and its own
+`histogram_norm` percentile stretch -- brief.md turn 24, Q4: deliberately not a
+new normalization scheme. The base is all it reads: not the rotation fix, the
+ORB position or hand pins (`KI-57`). There is no staleness
 cutoff (Q3): the nearest frame of a filter is used no matter how far away in
 time, because this tool compares how filters render, not what Saturn looked
 like at one precise moment.
@@ -58,8 +58,8 @@ def candidate_frames(conn: sqlite3.Connection, filter_name: str) -> list[sqlite3
     """Every `is_used` frame of one filter with enough to place and stretch it.
 
     Ordered by `image_time` -- the order `nearest()` assumes. Mirrors
-    `export.select_frames`'s column set and its register-correction join,
-    minus every selection rule (camera, dwell window, date range, excluded
+    `export.select_frames`'s column set, base placement only (`KI-57`), minus
+    every selection rule (camera, dwell window, date range, excluded
     filters): this tool wants the nearest frame of a given filter regardless
     of which camera the real film would have picked at that instant.
 
@@ -71,22 +71,13 @@ def candidate_frames(conn: sqlite3.Connection, filter_name: str) -> list[sqlite3
     (see `_placement`) because a handful of `is_used` frames can legitimately
     lack it (no trusted pointing at all).
     """
-    tables = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    centre = "s.center_row, s.center_col"
-    joins = ""
-    if "register" in tables:
-        joins = " LEFT JOIN register r USING (product_id)"
-        centre = (
-            "s.center_row + COALESCE(r.drow, 0.0) AS center_row, "
-            "s.center_col + COALESCE(r.dcol, 0.0) AS center_col"
-        )
     return conn.execute(
-        f"""
+        """
         SELECT m.product_id, m.image_time, m.filter_name, h.p01, h.p99,
-               s.zoom, s.rotation_deg, s.centering, {centre}
+               s.zoom, s.rotation_deg, s.centering, s.center_row, s.center_col
         FROM image_metadata m
         JOIN histogram_norm h USING (product_id)
-        LEFT JOIN saturn_centered_scaled s USING (product_id){joins}
+        LEFT JOIN saturn_centered_scaled s USING (product_id)
         WHERE m.is_used = 1 AND m.filter_name = ?
         ORDER BY m.image_time ASC
         """,

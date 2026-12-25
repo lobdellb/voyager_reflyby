@@ -134,10 +134,10 @@ Guiding principles:
 
 The film is placed by the six ORB stages (*ORB alignment*). `repair_mask` serves
 only the colour film (*Colour film*). The frame-to-frame `register` stage and the
-`register_jump` ranking built on it were replaced by the ORB stages and retired;
-their code is in `retired/turn42/`, and their tables are left in the database,
-unread except by the one-off override migration (*Jump-correction annotation
-tool*) and `inv filter-compare`.
+`register_jump` ranking built on it were replaced by the ORB stages and retired
+(`HISTORY.md`; the code is in git tag `retired-code-20261225`). Their tables
+(`register`, `register_jump`, and `image_limb` from the limb fit) are left in the
+database and nothing reads them.
 
 Every per-image table is keyed by `product_id` (from PVL `PRODUCT_ID`, e.g.
 `C1636936_GEOMED`). `product_id` is the join key across the whole database.
@@ -373,8 +373,7 @@ film's frame list once (`placement.select_rows`; the selection rules are under
 - position — `orb_solve.canvas_drow/dcol`, the canvas px the solve works in (a
   NULL is no position). An `orb_features` row whose base stamps differ from the
   current base is stale, and `inv export` refuses it;
-- override — a direct read of `register_override`'s pin columns (a table still in
-  the old delta form raises, naming `inv migrate-overrides`).
+- override — a direct read of `register_override`'s pin columns.
 
 Iterating it yields product ids in film order. `rows` holds per-frame metadata
 with **base** geometry; `transform(pid, upto)` returns the composed `Transform`
@@ -409,8 +408,9 @@ check behind `inv geometry-snapshot` / `inv geometry-diff` (*Invoke tasks*).
   them **at the end**, where `ALTER` appends them, so `db.assert_schema` stays an
   exact match. A stage calls it from its own `run`, so until the stage next runs
   the column is absent, and its rows read as having no stamp (stale). The one
-  non-derived table, `register_override`, changed shape once through a verified
-  one-off migration (`inv migrate-overrides`), not a drop.
+  non-derived table, `register_override`, changed shape once (turn 35, deltas to
+  pins) through a verified one-off migration rather than a drop; that code has
+  since been removed (`HISTORY.md`).
 - `stage_config` holds each stage's recorded config fingerprint (*Stale
   inputs*). `data/cache/golden/geometry_<tag>.json` holds geometry snapshots.
 - Timestamps: SQLite `TIMESTAMP` column affinity + `detect_types=sqlite3.PARSE_DECLTYPES`
@@ -545,14 +545,13 @@ src/voyager_flyby/
 │                       #   (numpy/scipy/OpenCV, no DB)
 ├── register.py         # phase correlation at output scale (numpy + PIL);
 │                       #   kept for the annotation tool's auto-register
-├── REGISTER_METHODS.md # notes on register.py's methods and dependencies
 ├── export.py           # untracked export recipes and rendering
 ├── colour.py           # turn 42: the colour film's pixel work -- groups,
 │                       #   channels, refill, tone, CLEAR fill
 ├── export_colour.py    # turn 42: the colour film's run, sequence and encode
 ├── saturn_mask.py      # Saturn + rings from the pixels alone
 ├── annotate.py         # annotation tool logic: register_override (pins),
-│                       #   migration, backup (Flask-free)
+│                       #   backup (Flask-free)
 ├── annotate_server.py  # the tool's Flask app
 ├── annotate_static/    # its page: index.html, app.js, style.css
 ├── geometry.py         # pure geometric helpers (the projected limb ellipse),
@@ -584,15 +583,14 @@ diagnostics, each listed in `studies/README.md` with where its findings are
 written up. The pipeline never imports it, it has no tests, and its data stays
 in gitignored `scratch/` and `output/`.
 
-`retired/` holds code that has been replaced and is no longer read, built,
-tested, linted (`extend-exclude` in `pyproject.toml`) or kept working. Turn 42 moved there (under `retired/turn42/`, at the
-original paths): the frame-to-frame `register` stage and the `register_jump`
-ranking, `jump_triage`, the turn 37-39 keypoint trials (`orb_trial`,
-`frame_checks`), the turn 25-29 synthetic-Saturn experiments, the centring
-notebook, and the turn 41 colour prototype the colour film was ported from.
-At its top level are four write-ups of approaches from an earlier build that
-this one does not use: analysis by synthesis, coarse centring, spring
-stabilization and temporal registration.
+Replaced code is not kept in the tree. `HISTORY.md` (repo root) records each
+approach that was tried and dropped, and why. Git tag `retired-code-20261225`
+holds the code removed on 2026-12-25: the former `retired/` folder (the
+frame-to-frame `register` stage and the `register_jump` ranking, `jump_triage`,
+the turn 37-39 keypoint trials `orb_trial` and `frame_checks`, the turn 25-29
+synthetic-Saturn experiments, the centring notebook, the turn 41 colour
+prototype, and four write-ups from an earlier build), plus the register chain
+functions, the turn-35 override migration and format-1 import.
 
 
 ## Stages
@@ -1272,7 +1270,7 @@ neighbouring frames, a correction to the scheduled rotation, one shift per pair,
 and one least-squares fit over every frame with the hand pins inside it. They
 replaced the retired frame-to-frame `register` stage as the film's position
 (*Geometry model*). Every setting is the one the turn 37-39 trials were judged on
-(`turns/37`-`turns/39`; the trials' code is in `retired/turn42/`), with the blurred preparation of
+(`turns/37`-`turns/39`; the trials' code is in git tag `retired-code-20261225`), with the blurred preparation of
 `KI-63`. The maths is in `orb.py` and `align.py` (no DB); the stages are in
 `stages/orb_*.py` and `stages/rotation_fix.py`. All of it is stored in the
 pipeline database; arrays are **binary columns**: an array's raw little-endian
@@ -1599,7 +1597,7 @@ A different, separate tool exists for a different purpose: `inv filter-compare`
 pipeline stage) renders a six-pane grid video — BLUE/VIOLET/GREEN/CLEAR/
 ORANGE/UV fixed to the same position every frame — at a coarse, whole-mission
 spread of instants, each pane the nearest `is_used` frame of that filter, no
-staleness cutoff. It exists to look at cross-filter brightness behaviour (in
+staleness cutoff, placed by its `saturn_centered_scaled` base alone (`KI-57`). It exists to look at cross-filter brightness behaviour (in
 support of future-work item 6, "Reconcile the spectral filters", and the
 analysis-by-synthesis renderer discussed there and in *Not built* below), not
 to watch motion, so it doesn't inherit turn 10's problem. See `KI-37` for a
@@ -1610,7 +1608,8 @@ to reveal.
 
 The analysis-by-synthesis tools of turns 25-29 (a synthetic Saturn renderer,
 a pose sweep, and a translation-recovery test of `register`'s matching core) are
-retired (`retired/turn42/`; their findings are `KI-38` to `KI-41`).
+retired (`HISTORY.md`, code in git tag `retired-code-20261225`; their findings are
+`KI-38` to `KI-41`).
 
 The current frame list is **8,774 sources** which, with the dwell section's 720
 held frames spliced in (18 stills of 4 s at 10 fps), becomes **9,494 output
@@ -2194,10 +2193,10 @@ since a session re-requests the same handful of frames' pixels repeatedly.
 `POST /api/frame/<id>/auto-register`, which refines it against the
 predecessor's content within `REGISTER_ANNOTATE_SEARCH_RADIUS_PX` (8 canvas
 px) of that seed — `register.constrained_shift`, a single-peak,
-radius-bounded search using the same primitives (`correlation_surface`,
-`agreement`, `_subpixel`) as `select_shift`, but with no multi-candidate
-shortlist, since a window this small has one basin and the human has
-already placed it roughly right. Rotation/scale are not auto-refined.
+radius-bounded search over the phase-correlation surface
+(`correlation_surface`, `_subpixel`, with `agreement` as the confidence): a
+window this small has one basin, and the human has already placed it roughly
+right. Rotation/scale are not auto-refined.
 
 **Mark bad.** "mark bad & next" (key `b`) records the frame in
 `data/inputs/marked_bad.json` (`MARKED_BAD_JSON`; `POST /api/frame/<id>/bad` with
@@ -2281,22 +2280,10 @@ review: it is absolute. The pin still applies either way — this is a list for 
 human, not a refusal. It is written to every export's `override_review.txt` and
 counted by `inv status`.
 
-**The old delta-form table is refused everywhere.** Before pins, the table stored
-`canvas_drow/dcol` on top of base + `register`. `placement.override_shape` tells
-the two forms apart by their defining column, and every reader
-(`FrameSequence.load`, `annotate.ensure_schema` and so every tool path,
-`export-overrides`) raises with a message naming `inv migrate-overrides` rather
-than read a delta as a pin. `annotate.migrate_overrides_to_pins` is that one-off
-conversion: in one `BEGIN IMMEDIATE` transaction it computes each pin as the
-frame's composed final centre from the legacy adapter (`base.center + register +
-canvas_d / base.zoom`, reading the retired stage's table, which is left in the
-database for this), takes the stamps from the frame's current base and
-`register` rows, writes `register_override_new`, verifies — same row count,
-every pin and delta to 1e-9, every film frame's final transform unchanged —
-**before** dropping the old table, renames, checks the exact schema, re-verifies
-the film through the real reader, and commits; any failure rolls back. It refuses
-outright if any override sits on a frame with no base, and is idempotent (a table
-already in pin form, or absent, is reported and left alone).
+Before pins (turn 35) the table stored `canvas_drow/dcol` on top of base +
+`register`; a one-off, verified migration converted it, and its code has been
+removed (`HISTORY.md`). `annotate.ensure_schema`, which every write and the
+tool's reads go through, checks the exact pin-form schema.
 
 `register_override` is **not** derived/recomputable and is deliberately
 absent from `reset-derived`'s table list — dropping it would destroy hand
@@ -2304,9 +2291,8 @@ correction effort. Its checked-in backup is `data/inputs/register_overrides.json
 (`KI-44`): `inv export-overrides` writes **format 2** — each row's pin,
 rotation/scale deltas and authored-against stamps, plus the `units`, the pipeline
 config, the git head and, per frame, a read-only `context` snapshot (base
-geometry, SPICE, CoG, frame number and predecessor) that is not read back. `inv import-overrides` upserts all or nothing: format 2
-directly, and **format 1** (the old delta form) by converting each delta to a pin
-with that file's own `context`, by the same steps the migration takes.
+geometry, SPICE, CoG, frame number and predecessor) that is not read back. `inv import-overrides` upserts all or nothing,
+format 2 only; any other format (format 1 was the old delta form) is refused.
 
 The frontend is a single static page (`annotate_static/index.html` +
 `app.js`, vanilla JS, no build step, no framework) talking to a local Flask
@@ -2502,12 +2488,10 @@ record.
   each `upto` level; a pin replaces the centre whatever the position layer says;
   `compose` agrees with the pre-refactor formula over a random grid;
   `FrameSequence` matches the old query's frame list and metadata; the
-  `orb_solve` adapter reads the canvas columns; the legacy override table is refused; `placement` and no stage
+  `orb_solve` adapter reads the canvas columns; `placement` and no stage
   import `export`; `diff` reports planted changes, one-sided frames and
-  reordering. `tests/test_annotate.py` covers the migration (pins equal the
-  pre-migration composed final, a second run is a no-op, a planted failure rolls
-  back), the save path, `override_review`,
-  and the format-2 and format-1 backup round trips; `tests/test_annotate_server.py`
+  reordering. `tests/test_annotate.py` covers the save path, `override_review`,
+  the format-2 backup round trip and the refusal of any other format; `tests/test_annotate_server.py`
   covers the edit state inverting the save and the save's 404 outside the film.
 - **Triage.** `tests/test_triage.py`. The stretches, the statistics and the
   classifier are pure numpy and unit-test against synthetic frames with known answers — a subject below 1%
@@ -2628,7 +2612,7 @@ expensive gate. The exceptions are the tasks that only read or repair the
 database without running a stage: `status`, `geometry-snapshot`,
 `geometry-diff`, `export` and `export-colour` (which refuse rather than run),
 `mark-dirty`, `reset-derived`, `export-overrides`, `import-overrides`,
-`migrate-overrides`, `lint`, `test`, and the notebook launchers.
+`lint`, `test`, and the notebook launchers.
 
 - `inv ingest`, `inv qc`, `inv opus`, `inv horizons`, `inv normalize`, `inv cog`,
   `inv spice`, `inv saturn-centered-scaled`, `inv orb-features`,
@@ -2688,9 +2672,6 @@ database without running a stage: `status`, `geometry-snapshot`,
   (default 1e-6) with the ten largest changes. `--expect-none` exits 1 on any
   difference, reordering included. Together with `geometry-snapshot` this is the
   turn-step check of a plan's stated expected geometry diff.
-- `inv migrate-overrides [--db PATH]` — the one-off, verified conversion of
-  `register_override` from the old delta form to pins (§ Jump-correction
-  annotation tool). Idempotent; runs no stage.
 - `inv bad-image-triage [--out DIR]` — render the hand-flagged frames for review.
 - `inv annotate-jumps [--port N] [--allow-stale]` — serve the browser-based
   pin annotation tool at `http://127.0.0.1:5057/`, over the ORB solve's pinning
@@ -2699,8 +2680,7 @@ database without running a stage: `status`, `geometry-snapshot`,
   `--allow-stale` skips bringing `orb_solve` up to date. No `--db` (`KI-53`).
 - `inv export-overrides [--path P] [--db PATH]` / `inv import-overrides [--path P]
   [--db PATH]` — dump `register_override` to / restore it from
-  `data/inputs/register_overrides.json` (format 2; import also accepts format 1)
-  (`KI-44`).
+  `data/inputs/register_overrides.json` (format 2) (`KI-44`).
 - `inv tune-dwell [--port N]` — serve the grey dwell still tuning page at
   `http://127.0.0.1:5058/`: set each menu still's black/white points and curve,
   and select it for the dwell section (§ Grey dwell still tuning). Runs `ingest`.
@@ -2727,21 +2707,11 @@ registration, both now shipped; see *Scope reversals* at the end of *Future work
 for the terms they were reversed on.
 
 - Hough circle detection for Saturn's disc.
-- Direct limb/ellipse fitting for Saturn's centre — predict the disc+ring
-  ellipse from `spice_geometry`, detect edge points in an annulus around it,
-  and robustly fit for centre (turn 22). Tried twice, on two separate
-  occasions, and rejected both times: on real frames the candidate edge
-  points are dominated by rings, the terminator, and noise rather than the
-  disc limb, especially on the truncated near-closest-approach frames the
-  fit was meant to help most — median fit residual around 22 px on those
-  frames, against a limb that should be sharp to ~1 px. The implementation
-  (`stages/limb_fit.py` and friends) never merged to this branch; it lives on
-  the `build2_claude_dumb_limb_idea` branch only.
-  `KNOWN_ISSUES.md` (`KI-7`, `KI-36`) still narrates it as a pending
-  direction for pointing/rotation recovery in degraded windows — read that
-  as historical, not a live plan. The direction judged more promising
-  instead was analysis-by-synthesis (turns 25-29), itself parked and since
-  retired; the ORB stages replaced both directions.
+- Direct limb/ellipse fitting for Saturn's centre (turn 22, and once before):
+  rejected, because on real frames the edge points are dominated by rings, the
+  terminator and noise (`HISTORY.md`, *Limb fitting*). `KNOWN_ISSUES.md`
+  (`KI-7`, `KI-36`) still narrates it as a pending direction — read that as
+  historical, not a live plan.
 - Per-filter renders. One video per filter was built, judged not much use, and
   removed (turn 10).
 - A derived `cog_confidence` scalar (raw diagnostics only).
@@ -2761,9 +2731,9 @@ for the terms they were reversed on.
 - Ad-hoc export flags (`--through-stage` etc.); each named recipe is a fixed
   pipeline.
 - Schema migrations. When schemas need to change we drop tables and re-run. The
-  two exceptions are appending a nullable stamp column in place
-  (`db.ensure_columns`) and the one-off, verified conversion of the
-  non-derived `register_override` to pins (`inv migrate-overrides`).
+  exception is appending a nullable stamp column in place (`db.ensure_columns`).
+  The non-derived `register_override` was converted to pins once, by a one-off
+  migration that has since been removed (`HISTORY.md`).
 - Any handling of non-ISS instruments — filtered at ingest Pass 1.
 
 
@@ -2972,7 +2942,7 @@ property of the archive rather than of this pipeline (`KI-18`).
 Turns 17-19 built a frame-to-frame `register` stage (each frame aligned to its
 predecessor by phase correlation, with a slow pull toward the centre of
 brightness). Turn 40 replaced it with the ORB stages (*ORB alignment*), and turn
-42 retired it (`retired/turn42/`); only its correlator survives, in
+42 retired it (`HISTORY.md`; code in git tag `retired-code-20261225`); only its correlator survives, in
 `register.py`, for the annotation tool's auto-register. The ~38 px **absolute**
 SEDR error (`KI-5`) is still not corrected: where the film sits overall is set by
 the ORB solve's weak pull toward the centre of brightness, a biased estimator.

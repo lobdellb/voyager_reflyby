@@ -2,7 +2,8 @@
 
 One-off investigations, kept as a record. The pipeline never imports anything
 here, and nothing here has tests. A script may stop running as the pipeline
-changes; that is accepted, as for `retired/`.
+changes; that is accepted. Approaches that were replaced are written up in
+`HISTORY.md`, with their code in git tag `retired-code-20261225`.
 
 Code only. Each study's inputs and outputs stay where it put them: gitignored
 `scratch/` (for example, the RAW extracts in `scratch/flicker/raw/`) and

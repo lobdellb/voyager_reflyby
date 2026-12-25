@@ -256,73 +256,13 @@ def load_orb_solve(
     }
 
 
-def load_legacy_register(
-    conn: sqlite3.Connection, base: dict[str, Transform]
-) -> dict[str, tuple[float, float]]:
-    """`register` as the pre-turn-35 film read it: `drow/dcol * base.zoom`, for
-    `annotate.migrate_overrides_to_pins` only.
-
-    A database still in the delta form may also still hold `KI-45` rows, whose
-    `canvas_*` were scaled at a zoom that is no longer the base zoom. The film
-    those overrides were authored against was built from the source-px columns,
-    so that is what their pins must reproduce; reading `canvas_*` would pin them
-    somewhere else, and the migration's own checks would not notice.
-    """
-    if "register" not in _tables(conn):
+def load_override_rows(conn: sqlite3.Connection) -> dict[str, dict]:
+    """The raw pin-form `register_override` rows, `{product_id: row dict}`. A
+    missing table means no overrides. The shape is checked by
+    `annotate.ensure_schema`, which every write goes through."""
+    if "register_override" not in _tables(conn):
         return {}
-    out = {}
-    for r in conn.execute("SELECT product_id, drow, dcol FROM register"):
-        b = base.get(r["product_id"])
-        if b is not None:
-            out[r["product_id"]] = ((r["drow"] or 0.0) * b.zoom, (r["dcol"] or 0.0) * b.zoom)
-    return out
-
-
-def override_shape(conn: sqlite3.Connection, table: str = "register_override") -> str | None:
-    """`"pin"`, `"legacy"` (the pre-turn-35 delta form), or None if absent.
-
-    Decided by the defining column, not by a full schema match: the exact-shape
-    check is `annotate.ensure_schema`'s job; this only tells the two stored
-    forms apart so neither is ever read as the other.
-    """
-    if table not in _tables(conn):
-        return None
-    cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
-    if "pin_center_row" in cols:
-        return "pin"
-    if "canvas_drow" in cols:
-        return "legacy"
-    raise RuntimeError(f"{table} has an unrecognised shape: {sorted(cols)}")
-
-
-class LegacyOverrideTable(RuntimeError):
-    """`register_override` is still in the pre-turn-35 delta form."""
-
-
-LEGACY_MESSAGE = (
-    "register_override is still in the pre-turn-35 delta form (canvas_drow/dcol "
-    "on top of base + register). Run `inv migrate-overrides` to convert it to pins "
-    "before anything reads it; it is never read in the old form, because reading "
-    "a delta as a pin (or a pin as a delta) would silently misplace every "
-    "hand-corrected frame."
-)
-
-
-def load_override_rows(
-    conn: sqlite3.Connection, table: str = "register_override"
-) -> dict[str, dict]:
-    """The raw pin-form override rows, `{product_id: row dict}`.
-
-    A missing table means no overrides. A table still in the legacy delta form
-    raises `LegacyOverrideTable` naming `inv migrate-overrides` -- it is never
-    mis-read as pins.
-    """
-    shape = override_shape(conn, table)
-    if shape is None:
-        return {}
-    if shape == "legacy":
-        raise LegacyOverrideTable(LEGACY_MESSAGE)
-    return {r["product_id"]: dict(r) for r in conn.execute(f"SELECT * FROM {table}")}
+    return {r["product_id"]: dict(r) for r in conn.execute("SELECT * FROM register_override")}
 
 
 def pins_from_rows(rows: dict[str, dict], base: dict[str, Transform]) -> dict[str, Pin]:
@@ -335,45 +275,9 @@ def pins_from_rows(rows: dict[str, dict], base: dict[str, Transform]) -> dict[st
 def load_pins(conn: sqlite3.Connection, base: dict[str, Transform]) -> dict[str, Pin]:
     """`register_override` -> `Pin`: a direct read of the pin columns (brief
     §2.3). The pin is absolute, so -- unlike the delta form it replaced -- it
-    needs neither the base centre nor `register` to interpret; `base` only
-    decides which frames can be placed at all."""
+    needs neither the base centre nor the position layer to interpret; `base`
+    only decides which frames can be placed at all."""
     return pins_from_rows(load_override_rows(conn), base)
-
-
-def load_legacy_delta_pins(
-    conn: sqlite3.Connection,
-    base: dict[str, Transform],
-    register: dict[str, tuple[float, float]],
-) -> dict[str, Pin]:
-    """The pre-turn-35 delta-form `register_override` -> `Pin` (turn 35
-    phase 1's adapter, kept for `annotate.migrate_overrides_to_pins` only).
-
-    That table stored deltas -- `canvas_drow/dcol` in px at base zoom on top
-    of the base + `register` centre, plus rotation and scale deltas -- so each
-    row is converted with that frame's own base and `register` values:
-    `pin = base.center + register + canvas_d / base.zoom`. Exactly what the
-    film rendered before the migration.
-
-    Raises unless the table is in the legacy form. An override on a frame
-    with no base is left out (the migration refuses such a row rather than
-    drop it).
-    """
-    if override_shape(conn) != "legacy":
-        raise RuntimeError("register_override is not in the legacy delta form")
-    out = {}
-    for r in conn.execute(
-        "SELECT product_id, canvas_drow, canvas_dcol, rotation_delta_deg, scale_factor "
-        "FROM register_override"
-    ):
-        pid = r["product_id"]
-        b = base.get(pid)
-        if b is None:
-            continue
-        at = compose(b, register.get(pid), None, upto="position")
-        out[pid] = pin_from_delta(
-            at, r["canvas_drow"], r["canvas_dcol"], r["rotation_delta_deg"], r["scale_factor"]
-        )
-    return out
 
 
 # --------------------------------------------------------------------------
@@ -689,11 +593,11 @@ def _geometry(d: dict) -> dict:
 def snapshot(conn: sqlite3.Connection) -> list[dict]:
     """Every film frame's geometry after each layer.
 
-    Record shape matches `scratch/geometry_snapshot.py` (which wrote the golden
-    file this is diffed against): `frame, product_id, image_time, centering,
-    base, after_position, override, final`, the film's layers. `override` is
-    the frame's `Pin` (or null) -- the golden file holds the delta-form row
-    there, and `diff` does not compare that field. Snapshots from before turn 40
+    Record shape: `frame, product_id, image_time, centering, base,
+    after_position, override, final`, the film's layers -- the shape of the
+    first golden file (`geometry_pre_refactor.json`, turn 35). `override` is the
+    frame's `Pin` (or null); that file holds the delta-form row there, and
+    `diff` does not compare that field. Snapshots from before turn 40
     call `after_position` `after_register` (base + `register`), and until turn
     42 they also held the raw `register` row, which `diff` never compared.
     """

@@ -1,9 +1,10 @@
 """The colour film's pixel work (turn 42): groups, channels, spot repair, tone, CLEAR fill.
 
-Ported from the turn 41 prototype (`retired/turn42/scratch/flicker/color/`) with
-the same order of operations, so it reproduces those frames. `export_colour`
-drives it; nothing here touches the database or the disk except `placed`,
-which reads a frame's pickle.
+Ported from the turn 41 prototype (`scratch/flicker/color/`, kept in tag
+`retired-code-20261225` under `retired/turn42/`) with the same order of
+operations, so it reproduces those frames. `export_colour` drives it; nothing
+here touches the database or the disk except `placed`, which reads a frame's
+pickle.
 
 A colour frame is a **group**: the GREEN frame (or ORANGE, where there is no
 GREEN nearby) and the nearest ORANGE, GREEN, BLUE and VIOLET frames of the same

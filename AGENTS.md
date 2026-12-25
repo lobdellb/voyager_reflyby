@@ -60,23 +60,24 @@ Environment traps that have already cost time:
 ```
 ├── source_files/           # Raw PDS archive volumes (read-only input)
 ├── data/
-│   ├── inputs/             # Small hand-curated inputs, checked in (e.g. saturn_bad_images.json)
+│   ├── inputs/             # Small hand-curated inputs, checked in (e.g. image_quality_labels.json)
 │   ├── cache/              # Large derived artifacts and resumable state (gitignored)
 │   │   ├── voyager_cache.sqlite   # Central state DB; one table per pipeline stage
 │   │   └── images/                # Pickled NumPy arrays, one per ingested image
-│   └── external/           # Pulled data (OPUS, JPL Horizons) (gitignored)
+│   └── external/           # Pulled data (OPUS, JPL Horizons, SPICE kernels) (gitignored)
 ├── output/                 # Export runs (gitignored)
-│   └── export_{name}_{yyyyMMdd}/{images,video}/
+│   └── export_{name}_{yyyyMMdd_hhmmss}/   # images/, video.mp4, frames.csv, …
 ├── src/
 │   ├── voyager_flyby/      # Core pipeline package
 │   └── analysis/           # Marimo diagnostic notebooks
 ├── tests/                  # pytest suite
 ├── scratch/                # AI scratchpad (gitignored)
 ├── studies/                # Investigations kept as a record; never imported by the pipeline
-├── retired/                # Do not read unless explicitly instructed
 ├── turns/                  # brief.md / plan.md per iteration (see below)
 ├── SPEC.md                 # Living description of how the system works now
 ├── KNOWN_ISSUES.md         # Living catalog of defects/compromises/limitations (KI-N)
+├── HISTORY.md              # What was tried, what was dropped, and why
+├── BRANCHES_AND_TAGS.md    # What each git branch and tag is
 ├── tasks.py                # Invoke task runner
 └── pyproject.toml
 ```
@@ -84,12 +85,14 @@ Environment traps that have already cost time:
 Rules of thumb:
 - Heavy caches live under `data/cache/`. Each distinct kind of file gets its own subdirectory.
 - Scratch/AI experimentation files go in `scratch/`.
-- Do not read anything in `./retired/` unless told to.
+- Replaced code is deleted, not kept in the tree. `HISTORY.md` says what it
+  was and why it went; git tag `retired-code-20261225` holds the code removed
+  on 2026-12-25 (the old `retired/` folder included).
 
 
 # How we record what we're doing
 
-Two kinds of document, with two different jobs:
+Three kinds of document, with three different jobs:
 
 - **`SPEC.md`** (repo root) — a *living* description of how the system works
   **now**. Present tense, descriptive, no history and no "this turn". This is
@@ -103,9 +106,15 @@ Two kinds of document, with two different jobs:
   compromises, and external limitations, each with a stable `KI-N` id. Briefs
   cite these ids when a turn fixes one. Also not frozen per-turn: it is carried
   forward, and closed entries stay in place with their status updated.
+- **`HISTORY.md`** (repo root) — what was tried and what became of it: each
+  approach that was adopted, dropped, declined or parked, with the evidence and
+  where its code went. **Read it before proposing an approach to a problem it
+  covers**, so a dropped idea is not suggested again without new evidence.
+  Entries are added, not rewritten.
 
-Earlier turns used a `build.md` that was copied forward and grown; `turns/1`
-and `turns/2` are preserved in that older form.
+Earlier turns used a `build.md` that was copied forward and grown; `turns/1`,
+`turns/2` and `turns/starting_state` are preserved in that older form. Turns 5,
+7, 8 and 40–42 also have a `build.md`.
 
 Workflow:
 
@@ -129,3 +138,6 @@ Workflow:
      new entries** for compromises made or limitations discovered along the way.
      Record them rather than quietly papering over them — a compromise nobody
      wrote down is indistinguishable from a bug six months later.
+   - `HISTORY.md`: when an approach is dropped, declined or replaced, add an
+     entry — what it was, what was measured or decided, and where its code
+     went (a tag or the last commit that had it).

@@ -206,7 +206,7 @@ def vacuum_db(c, yes=False):
 
 @task(name="run-all")
 def run_all(c, yes=False, db=None):
-    """Run every stage in dependency order (ingest through orb_solve).
+    """Run every stage in dependency order (ingest through repair_mask).
 
     Each stage runs exactly ONCE. Calling run_with_deps per stage instead would
     re-run every upstream stage for each downstream one -- ingest seven times over
@@ -484,8 +484,7 @@ def export_overrides(c, path=None, db=None):
     (absolute source-px centre), rotation/scale deltas and authored-against
     stamps, plus a read-only `context` block. Commit the file; restore with
     `inv import-overrides`. --path writes elsewhere; --db PATH reads another
-    database (e.g. a scratch copy). Refuses a table still in the
-    pre-turn-35 delta form: run `inv migrate-overrides` first.
+    database (e.g. a scratch copy).
     """
     from pathlib import Path
 
@@ -501,9 +500,7 @@ def export_overrides(c, path=None, db=None):
 def import_overrides(c, path=None, db=None):
     """Upsert hand corrections from data/inputs/register_overrides.json into the DB.
 
-    Accepts format 2 (pins) directly, and format 1 (the pre-turn-35 delta
-    form) by converting each delta to a pin with that file's own `context`.
-    All or nothing. --path reads another file; --db PATH writes another
+    Format 2 (pins) only. All or nothing. --path reads another file; --db PATH writes another
     database (e.g. a scratch copy).
     """
     from pathlib import Path
@@ -514,42 +511,6 @@ def import_overrides(c, path=None, db=None):
     conn = _connect(db)
     n = annotate.import_overrides(conn, path)
     print(f"[import-overrides] {n} override(s) <- {path}")
-
-
-@task(name="migrate-overrides")
-def migrate_overrides(c, db=None):
-    """One-off (turn 35): convert `register_override` from deltas to pins.
-
-    Each override's pin is the frame's composed final centre computed before
-    the migration, its stamps the frame's current base and `register` values.
-    One transaction: the new table is verified against the pre-migration
-    geometry (row count, every pin, every film frame's final transform, to
-    1e-9) before the old one is dropped, and re-verified through the real
-    reader after the swap; any failure rolls back and leaves the old table
-    untouched. Idempotent: a table already in pin form is reported and left
-    alone. Runs no stage. --db PATH migrates another database (try a scratch
-    copy first). Take `inv export-overrides` before, and again after (v2).
-    """
-    from voyager_flyby import annotate, config
-
-    path = db or config.DB_PATH
-    conn = _connect(path)
-    report = annotate.migrate_overrides_to_pins(conn)
-    if report["status"] == "already":
-        print(
-            f"[migrate-overrides] {path}: already in pin form "
-            f"({report['rows']} rows); nothing to do"
-        )
-    elif report["status"] == "absent":
-        print(f"[migrate-overrides] {path}: no register_override table; nothing to do")
-    else:
-        print(
-            f"[migrate-overrides] {path}: {report['rows']} override(s) migrated to pins "
-            f"({report['overrides_in_film']} in the film); verified "
-            f"{report['film_frames_checked']} film frames: max pin change "
-            f"{report['max_pin_change']:.3g}, max final-transform change "
-            f"{report['max_film_change']:.3g}"
-        )
 
 
 def _connect_readonly(path):
@@ -797,16 +758,14 @@ def filter_compare(c, out=None, step_hours=None, pane_px=None, limit=None):
 
     One grid frame per mission instant (coarse, whole-mission spread by
     default), each pane the nearest is_used frame of that filter, placed and
-    stretched exactly as saturn_stabilized renders today. Diagnostic only --
+    stretched with its own base placement and stretch. Diagnostic only --
     writes output/filter_compare/{images,video.mp4}, no DB writes, no
     pipeline integration. --limit renders only the first N instants, for a
     quick look before committing to a full run.
 
     Depends on normalize (histogram_norm) and saturn_centered_scaled
-    (placement); both are forced to run. register is used opportunistically
-    if its table already exists, but is not forced -- most candidate frames
-    for this tool fall outside export.select_frames's set, which is the only
-    set register covers (DRIFT.md finding 2).
+    (placement); both are forced to run. Base placement only: no rotation fix,
+    ORB position or pins (KI-57) -- most of its frames are not in the film.
     """
     from pathlib import Path
 

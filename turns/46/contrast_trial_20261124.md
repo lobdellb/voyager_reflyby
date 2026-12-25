@@ -1,5 +1,9 @@
 # Single-filter dwell options to enhance
 
+*Moved here from the repo root on 2026-12-25, as the trial turn 46 follows from.
+The script it cites, `scratch/single_filter_enhance.py`, lived in gitignored
+`scratch/` and is not in the repo.*
+
 Hand-picked by Bryce (2026-11-24) from `output/dwell-options/`: single-filter frames
 whose contrast is worth trying to recover. Listed as given.
 

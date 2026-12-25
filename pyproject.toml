@@ -25,7 +25,8 @@ dependencies = [
 dev = [
     "pytest>=8.2",
     "pytest-cov>=5.0",
-    "ruff>=0.5",
+    # Exact, and equal to the ruff-pre-commit rev in .pre-commit-config.yaml (KI-75)
+    "ruff==0.15.21",
 ]
 
 [build-system]
@@ -48,10 +49,6 @@ source = ["src/voyager_flyby"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
-# retired/ is a record, not kept working (SPEC.md, Sub-package layout); force-exclude
-# makes the pre-commit hook, which passes file names explicitly, honour it too
-extend-exclude = ["retired"]
-force-exclude = true
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "W", "UP", "B"]
