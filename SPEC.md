@@ -2579,8 +2579,8 @@ record.
   the six stages end to end: they recover known shifts with one pin, redo
   matches only for frames whose keypoints changed, carry links over unless
   something they used changed, share one pin-rotation rule with the film, and
-  recompute nothing on a second run. `tests/orb_fresh.py` (a helper, not a
-  test) runs the six stages on a test database, for any test that renders.
+  recompute nothing on a second run. `run_alignment` in `tests/conftest.py`
+  runs the six stages on a test database, for any test that renders.
 - **Dwell section.** `tests/test_dwell.py`: the play list loads in file order
   with its defaults, disabled entries are left out, holds convert to whole
   frames, `validate` catches typos, duplicates, bad holds and the colour rules,
@@ -2626,7 +2626,7 @@ database without running a stage: `status`, `geometry-snapshot`,
 - `inv orb-review [--kind K] [--out P] [--db PATH]` — the pinning review from the
   last `inv orb-solve`: a count per kind, and the list in film order (frame,
   product id, time, good links, kind, pinned, note) written to
-  `scratch/orb_review.txt` by default. Read-only.
+  `output/orb_review.txt` by default. Read-only.
 - `inv vacuum-db [--yes]` — SQLite `VACUUM`: gives the file back the space dropped
   tables leave (dropping `orb_features` frees about 1.6 GB inside the file, not on
   disk). Needs as much free disk again while it runs; prints sizes only without
@@ -2727,7 +2727,8 @@ for the terms they were reversed on.
   high-pass detail gain, background flattening and local tone mapping were
   tried on the picks (Nov 24) and dropped: one global curve is more faithful and more convincing, and the
   archive's own reseau repair is kept as it is, since refilling it made blobs.
-- Cross-stage or intra-stage parallelism.
+- Cross-stage parallelism. (Within a stage, `orb_features` and `orb_matches` each
+  run a pool of `ORB_WORKERS` processes; no other stage is parallel.)
 - Ad-hoc export flags (`--through-stage` etc.); each named recipe is a fixed
   pipeline.
 - Schema migrations. When schemas need to change we drop tables and re-run. The

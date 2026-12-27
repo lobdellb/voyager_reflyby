@@ -41,7 +41,7 @@ The current pipeline: the build2 spec built turn by turn with Claude (turns 2–
 `main` ("Pulling main onto this branch"). The only file that merge added is
 `branches.md`.
 
-### `main` (on origin; the local copy is one commit behind)
+### `main` (on origin)
 **Build1's code as of 2026-07-05**, plus two commits of its own:
 - `1ce6fde` (2026-07-05), "Saving state before we fix another batch of bugs": the
   last build1 commit `main` shares. It has all of build1's experiments in working
@@ -51,8 +51,7 @@ The current pipeline: the build2 spec built turn by turn with Claude (turns 2–
 - `60a71c7` (2026-07-23), "Saving branches.md": the branch note.
 - `4117713` (2026-08-13), "Cleaning up before goign to github": deletes three
   output logs and edits `parse_opus.py`, `ingest_bad_image_list.py` and
-  `synthesis_walkthrough.md`. Only `origin/main` has this one;
-  `git pull` on `main` brings it in.
+  `synthesis_walkthrough.md`.
 
 So `main` is not the current pipeline. It is an old build1 snapshot. That includes
 the clutter at its root: `test_db*.py`, `tmp_run*.py` and similar.
@@ -76,14 +75,13 @@ The same commit as tag `before_restart_20260706` (`4474287`, 2026-07-05): build1
 just before the restart, with nothing of its own. It duplicates the tag, and
 either one alone would do.
 
-### `build2_claude_dumb_limb_idea` (local only, never pushed)
+### `build2_claude_dumb_limb_idea` (on origin)
 One commit, `df03aaf` (2026-09-14): turn 22's limb-fit stage, which estimates
 Saturn's centre from edge points near the SPICE-predicted limb. It branches off
 `build2_claude` at `c2ad3f6` (2026-09-12). It was rejected and never merged;
-`HISTORY.md` (*Limb fitting*) says why. It exists only on this machine, so push
-it if you want to keep it.
+`HISTORY.md` (*Limb fitting*) says why.
 
-### `blah` (local only)
+### `blah` (on origin)
 Points at `15d5322` (2026-09-22, turn 27): "Made a family of images so I could see
 that teh render is working". That commit is on `build2_claude`'s own line, so this
 branch holds nothing `build2_claude` lacks. `git branch -d blah` deletes it
@@ -125,4 +123,3 @@ All tags are lightweight except `retired-code-20261225`, which is annotated.
   `git push --tags` pushes every tag, which is harmless for any origin already has.
 - `git push --follow-tags` pushes only annotated tags, which here means only
   `retired-code-20261225`, and only together with a branch push.
-- To keep the limb-fit branch: `git push origin build2_claude_dumb_limb_idea`.

@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import numpy as np
 import pytest
-from orb_fresh import run_alignment
+from conftest import run_alignment
 from PIL import Image
 
 from voyager_flyby import config, db

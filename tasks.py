@@ -20,6 +20,29 @@ def _connect(db_path=None):
     return db.connect(db_path)
 
 
+def _connect_readonly(path):
+    """A read-only connection (SQLite `mode=ro`), typed like `db.connect`'s.
+
+    For tools that must never write: unlike `db.connect` it does not create the
+    file, its directory or `pipeline_state`.
+    """
+    import sqlite3
+    from pathlib import Path
+
+    from voyager_flyby import db  # noqa: F401 -- importing it registers the TIMESTAMP converter
+
+    path = Path(path).resolve()
+    if not path.exists():
+        raise SystemExit(f"no database at {path}")
+    conn = sqlite3.connect(
+        f"file:{path}?mode=ro",
+        uri=True,
+        detect_types=sqlite3.PARSE_DECLTYPES | sqlite3.PARSE_COLNAMES,
+    )
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
 def _gated(fn) -> None:
     """Run `fn()`, turning the pipeline's expensive-stage gate into a clean
     non-zero exit (no traceback) that says why and how to proceed."""
@@ -147,10 +170,12 @@ def repair_mask(c, yes=False, db=None):
 def orb_review(c, kind="all", out=None, db=None):
     """List the frames worth a hand pin, from the last `inv orb-solve`.
 
-    Kinds: pin_conflict (a pin its links disagree with), no_links, loose_group
-    (one suggested frame per group not joined to the rest), few_links. Prints a
+    Kinds: stale_pin (a pin whose frame before has moved since it was placed;
+    computed now, not by the solve), pin_conflict (a pin its links disagree
+    with), no_links, loose_group (one suggested frame per group not joined to
+    the rest), few_links. Prints a
     count per kind and writes the list (film order) to --out, default
-    scratch/orb_review.txt. Read-only.
+    output/orb_review.txt. Read-only.
     """
     from pathlib import Path
 
@@ -161,7 +186,7 @@ def orb_review(c, kind="all", out=None, db=None):
     if not rows:
         print("[orb-review] nothing listed (has `inv orb-solve` run?)")
         return
-    path = Path(out) if out else config.REPO_ROOT / "scratch" / "orb_review.txt"
+    path = Path(out) if out else config.REPO_ROOT / "output" / "orb_review.txt"
     path.parent.mkdir(parents=True, exist_ok=True)
     times = dict(conn.execute("SELECT product_id, image_time FROM image_metadata"))
     with path.open("w") as f:
@@ -309,10 +334,9 @@ def export(
     version of the same caption, meant to be read while scrubbing, plus a
     FALLBACK/CLIPPED flag whenever this loop's own placement fallback or
     edge-clipping fired for that frame -- built for: watch the video, note a
-    problem frame's number and product_id, then look that product_id up
-    (`frames.csv` in the run directory, or the `notebook-centering` frame
-    selector) to see what happened. --triage implies annotation is on even with
-    --no-annotate.
+    problem frame's number and product_id, then look that product_id up in
+    `frames.csv` in the run directory to see what happened. --triage implies
+    annotation is on even with --no-annotate.
 
     --resume DIR re-enters an existing run directory and renders only the frames
     whose PNGs are missing, then encodes. For an interrupted render: a full one
@@ -511,29 +535,6 @@ def import_overrides(c, path=None, db=None):
     conn = _connect(db)
     n = annotate.import_overrides(conn, path)
     print(f"[import-overrides] {n} override(s) <- {path}")
-
-
-def _connect_readonly(path):
-    """A read-only connection (SQLite `mode=ro`), typed like `db.connect`'s.
-
-    For tools that must never write: unlike `db.connect` it does not create the
-    file, its directory or `pipeline_state`.
-    """
-    import sqlite3
-    from pathlib import Path
-
-    from voyager_flyby import db  # noqa: F401 -- importing it registers the TIMESTAMP converter
-
-    path = Path(path).resolve()
-    if not path.exists():
-        raise SystemExit(f"no database at {path}")
-    conn = sqlite3.connect(
-        f"file:{path}?mode=ro",
-        uri=True,
-        detect_types=sqlite3.PARSE_DECLTYPES | sqlite3.PARSE_COLNAMES,
-    )
-    conn.row_factory = sqlite3.Row
-    return conn
 
 
 def _snapshot_path(tag_or_path: str):
@@ -789,14 +790,19 @@ def lint(c, fix=False):
     """Check formatting and lint (ruff). --fix applies safe fixes and formats.
 
     pre-commit runs the same checks on every commit; this is for running them
-    on demand, e.g. before a long build.
+    on demand, e.g. before a long build. Both checks always run, over the whole
+    repo (ruff skips what .gitignore does); the task exits non-zero if either
+    fails, with --fix included when problems remain that it cannot fix.
     """
+    from invoke import Exit
+
     if fix:
-        c.run("uv run ruff check --fix src tests tasks.py", pty=True, warn=True)
-        c.run("uv run ruff format src tests tasks.py", pty=True)
+        checks = ["uv run ruff check --fix .", "uv run ruff format ."]
     else:
-        c.run("uv run ruff check src tests tasks.py", pty=True, warn=True)
-        c.run("uv run ruff format --check src tests tasks.py", pty=True, warn=True)
+        checks = ["uv run ruff check .", "uv run ruff format --check ."]
+    failed = [cmd for cmd in checks if c.run(cmd, pty=True, warn=True).failed]
+    if failed:
+        raise Exit(f"[lint] failed: {'; '.join(failed)}", code=1)
 
 
 @task

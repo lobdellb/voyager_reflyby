@@ -19,7 +19,9 @@ beauty wins, and `SPEC.md` records each of those choices.
 - **`inv export-colour`**: the colour film. Colour composites built from the
   ORANGE, GREEN, BLUE and VIOLET frames taken close together, grey frames where no
   colour was taken, and held stills where the timelapse pauses. 10 fps.
-- **`inv export`**: the single-channel (grey) stabilized film.
+- **`inv export --name saturn_stabilized`**: the single-channel (grey) stabilized
+  film. Without `--name`, `inv export` renders the `basic` recipe, which only
+  centres each source frame on the canvas; `SPEC.md` lists the recipes.
 
 Each run writes a new folder under `output/`, holding the PNG frames and `video.mp4`.
 
@@ -33,7 +35,8 @@ at the repo root, which you create. Git ignores that folder.
 Put the `.tar.gz` files there as downloaded. Don't unpack them: the pipeline
 streams what it needs straight out of each archive. `source_files/` can be a plain
 directory or a symlink to wherever you keep the archives. If it is missing or
-empty, `inv ingest` stops with an error naming the folder.
+empty, `inv ingest` stops with an error naming the folder. To use archives kept
+elsewhere: `ln -s /path/to/archives source_files`.
 
 | Volumes | Contents | Size | Needed |
 |---|---|---|---|
@@ -63,7 +66,9 @@ processing painted over the cameras' reseau marks.
 
 ### Data fetched automatically
 
-These go to `data/external/` (gitignored) and are downloaded only once:
+These go to `data/external/`, which is gitignored, so a fresh clone downloads
+them again on its first run. Copying `data/external/` over from another checkout
+skips that. Each is downloaded only once:
 
 - **OPUS metadata** (`https://opus.pds-rings.seti.org/opus/api/`): one request
   per image, about 17,000 in all, so this is slow (about 430 MB).
@@ -92,9 +97,8 @@ First download the archives into `source_files/` (see *Source data* above). Then
 
 ```bash
 uv sync
-uv run inv run-all --yes      # every stage, ingest through repair-mask
 uv run inv import-overrides   # load the hand-placed alignment pins from data/inputs/
-uv run inv orb-solve          # re-solve the frame positions with those pins
+uv run inv run-all --yes      # every stage, ingest through repair-mask
 uv run inv status             # per-stage progress; should report nothing stale
 uv run inv export-colour      # render the colour film into output/
 ```
@@ -105,8 +109,9 @@ Every stage skips work it has already done, so an interrupted run picks up where
 it stopped. `uv run inv --list` shows every task.
 
 The hand-placed pins are kept in the database, which is not checked in, so a
-fresh database needs `import-overrides`. After placing new pins with
-`inv annotate-jumps`, run `inv export-overrides` to save them back to
+fresh database needs `import-overrides`. Run it first: `rotation-fix`,
+`orb-links` and `orb-solve` all read the pins as they run. After placing new
+pins with `inv annotate-jumps`, run `inv export-overrides` to save them back to
 `data/inputs/register_overrides.json`.
 
 ## Hand-curated inputs: `data/inputs/`
@@ -134,6 +139,8 @@ output/            renders (gitignored)
 src/voyager_flyby/ the pipeline: stages/, io/ (VICAR and PVL readers), export, tools
 src/analysis/      marimo diagnostic notebooks (inv notebook-*)
 tests/             pytest suite and small fixtures
+studies/           one-off investigations, kept as a record
+turns/             the brief and plan for each development iteration
 tasks.py           invoke tasks
 ```
 

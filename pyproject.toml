@@ -39,7 +39,7 @@ packages = ["src/voyager_flyby"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [
-    "integration: hits the network; excluded from the default (and pre-commit) run",
+    "integration: needs the network or a populated cache DB; excluded from the default (and pre-commit) run",
 ]
 addopts = "-m 'not integration'"
 

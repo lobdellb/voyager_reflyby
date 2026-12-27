@@ -6,7 +6,7 @@ import pickle
 
 import numpy as np
 import pytest
-from orb_fresh import run_alignment
+from conftest import run_alignment
 
 from voyager_flyby import align, config, db, export, orb, placement
 from voyager_flyby.placement import Pin, Transform

@@ -7,14 +7,15 @@ data/external/
 output/
 /scratch/
 vm_outputs/
-# Byte-compiled / optimized / DLL files
 
-
+# Renders: no images or video in git
 *.png
 # Figures that checked-in docs show or cite are the exception
 !/turns/46/curve_shapes.png
 !/turns/50/seam_example_888_896.png
 *.mp4
+
+# Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
 *$py.class
