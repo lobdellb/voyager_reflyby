@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Jump correction</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="bar">
+  <label>review
+    <select id="kind">
+      <option value="all">all</option>
+      <option value="stale_pin">stale pins (re-check front to back)</option>
+      <option value="no_links">no links</option>
+      <option value="few_links">few links</option>
+      <option value="loose_group">loose groups</option>
+      <option value="pin_conflict">pins that fight their links</option>
+    </select>
+  </label>
+  <label><input id="hide-annotated" type="checkbox"> hide annotated</label>
+  <button id="reload-group" title="re-read the list, e.g. after inv orb-solve">reload</button>
+  <span id="group-readout">-</span>
+  <button id="prev">&larr; prev</button>
+  <button id="next">next &rarr;</button>
+  <span id="frame-readout">-</span>
+</header>
+
+<main>
+  <section>
+    <h2>prior / current overlay</h2>
+    <canvas id="overlay" width="2000" height="2000"></canvas>
+  </section>
+  <section>
+    <h2>current frame + predicted limb</h2>
+    <canvas id="ellipse-view" width="2000" height="2000"></canvas>
+  </section>
+</main>
+
+<footer id="controls">
+  <p>
+    arrows: translate &middot; shift+left/right: rotate &middot;
+    shift+up/down: scale &middot; - / =: halve/double step size &middot;
+    drag: pan &middot; r: reset edit &middot; b: mark bad
+  </p>
+  <p id="state-readout">-</p>
+  <button id="auto-register">auto-register</button>
+  <button id="save">save &amp; next</button>
+  <button id="mark-bad">mark bad &amp; next</button>
+  <span id="status"></span>
+</footer>
+
+<script src="app.js"></script>
+</body>
+</html>

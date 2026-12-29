@@ -1,311 +1,933 @@
-import os
+"""Invoke task runner (replaces Makefiles).
+
+Stage tasks declare and run their dependencies via the pipeline dependency
+graph (pipeline.run_with_deps): running `inv normalize` first runs ingest and
+qc, each a cheap no-op when already complete. Since turn 35 that path also
+auto-dirties on a config change or a stale consumed-input stamp, and will not
+start an expensive stage with pending work without --yes (`pipeline.run_stages`);
+there is no other way to run a stage. Notebook tasks only launch the
+notebook; they do not force a (possibly hours-long) pipeline run first — run
+the stage task yourself if its data is missing.
+"""
+
 from invoke import task
 
-@task
-def test(c):
-    """Run pytest."""
-    c.run("uv run pytest tests/")
 
-@task
-def clean(c):
-    """Clean cache and pycache."""
-    c.run("rm -rf data/cache/*")
-    c.run("find . -type d -name '__pycache__' -exec rm -rf {} +")
-    print("Cleaned cache.")
+def _connect(db_path=None):
+    """The cache DB, or another database file (`--db PATH`) where a task offers it."""
+    from voyager_flyby import db
 
-@task
-def init_db(c):
-    """Initialize the cache database."""
-    from voyager_flyby import cache
-    cache.init_cache()
-    print("Database and cache directories initialized.")
-
-@task(pre=[init_db])
-def ingest(c, source="source_files"):
-    """Ingest metadata and extract raw imagery from tar.gz archives (Pass 1 & 2)."""
-    from voyager_flyby import pipeline
-    if not pipeline.should_skip_ingest(source):
-        archives = pipeline.find_archives(source)
-        print(f"Found {len(archives)} tar.gz archives. Beginning exactly 2-pass streaming pipeline.")
-        for arch in archives:
-            pipeline.process_archive(arch)
-
-@task(name="flag-bad-images", pre=[ingest])
-def flag_bad_images(c):
-    """Flags manually identified bad images in the database based on JSON file."""
-    from voyager_flyby import pipeline
-    pipeline.flag_bad_images()
-
-@task(name="analyze-centering", pre=[flag_bad_images])
-def analyze_centering(c):
-    """Run Hough Circle Transform to find Saturn center and radius."""
-    from voyager_flyby import pipeline
-    pipeline.analyze_target_images_centering()
-
-@task(name="cog-centering", pre=[flag_bad_images])
-def cog_centering(c):
-    """Compute intensity-weighted centroid (COG) and export COG-centered images."""
-    from voyager_flyby import pipeline
-    pipeline.compute_image_center_of_gravity()
-    pipeline.export_cog_centered_images()
-
-@task(name="temporal-registration", pre=[cog_centering, analyze_centering])
-def temporal_registration(c):
-    """Run temporal registration over consecutive frame pairs using 5 objective functions."""
-    from voyager_flyby import pipeline
-    pipeline.estimate_temporal_registration()
+    return db.connect(db_path)
 
 
-@task(name="export", pre=[flag_bad_images])
-def export(c, format="numeric"):
-    """Export processed images for display/video. Runs after any analysis step."""
-    from voyager_flyby import pipeline
-    pipeline.export_centered_normalized_images_for_display(filename_format=format)
+def _connect_readonly(path):
+    """A read-only connection (SQLite `mode=ro`), typed like `db.connect`'s.
 
-@task(name="run-pipeline", pre=[export])
-def run_pipeline(c, source="source_files"):
-    """Run the entire pipeline: ingest, flag bad images, and export."""
-    print("\nPipeline complete!")
-
-@task(name="mark-dirty", pre=[init_db], help={"stage": "Stage to mark dirty", "image": "Specific image to mark dirty, or omit for all"})
-def mark_dirty(c, stage, image=None):
-    """Explicitly mark an image (or all images) as dirty for a given stage."""
-    from voyager_flyby import cache
-    try:
-        cache.mark_stage_dirty(stage, image)
-        if image:
-            print(f"Marked {image} as dirty for {stage}.")
-        else:
-            print(f"Marked all images as dirty for {stage}.")
-    except ValueError as e:
-        print(f"Error: {e}")
-
-@task(name="make-video")
-def make_video(c, fps=25):
-    """Creates an mp4 from exported images."""
-    import datetime
-    image_dir = "data/cache/display_images_centered_normalized"
-    if not os.path.isdir(image_dir):
-        print(f"Error: Directory {image_dir} does not exist. Run 'inv export' first.")
-        return
-    timestamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    output_filename = f"saturn_flyby_{timestamp}.mp4"
-    print(f"Rendering video from {image_dir} at {fps} FPS to {output_filename}...")
-    c.run(
-        f"ffmpeg -y -framerate {fps} "
-        f"-i {image_dir}/frame_%05d.jpg "
-        f"-c:v libx264 -crf 17 -pix_fmt yuv420p "
-        f"{output_filename}"
-    )
-    print(f"\nVideo successfully rendered to {output_filename}")
-
-@task(name="make-video-cog")
-def make_video_cog(c, fps=25):
-    """Creates an mp4 from COG-centered images."""
-    import datetime
-    image_dir = "data/cache/cog_centered_images"
-    if not os.path.isdir(image_dir):
-        print(f"Error: Directory {image_dir} does not exist. Run 'inv cog-centering' first.")
-        return
-    timestamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    output_filename = f"saturn_flyby_cog_{timestamp}.mp4"
-    print(f"Rendering video from {image_dir} at {fps} FPS to {output_filename}...")
-    c.run(
-        f"ffmpeg -y -framerate {fps} "
-        f"-i {image_dir}/frame_%05d.jpg "
-        f"-c:v libx264 -crf 17 -pix_fmt yuv420p "
-        f"{output_filename}"
-    )
-    print(f"\nVideo successfully rendered to {output_filename}")
-
-
-@task(name="export-temporal", pre=[temporal_registration])
-def export_temporal(c, objective=None):
-    """Export temporally stabilized images for a specific objective, or all objectives if None."""
-    from voyager_flyby import pipeline
-    objectives = [
-        "zscore_intensity",
-        "gradient_magnitude",
-        "signed_gradient",
-        "soft_threshold_mask",
-        "softmax_objectness",
-        "stacked_fusion",
-        "stacked_fusion_v2"
-    ]
-    if objective:
-        if objective not in objectives:
-            print(f"Error: Objective '{objective}' not recognized. Must be one of {objectives}")
-            return
-        pipeline.export_temporal_stabilized_images(objective)
-    else:
-        for obj in objectives:
-            pipeline.export_temporal_stabilized_images(obj)
-
-
-@task(name="make-video-temporal")
-def make_video_temporal(c, objective="signed_gradient", fps=25):
-    """Creates an mp4 from temporally stabilized images for a specific objective."""
-    import datetime
-    image_dir = f"data/cache/temporal_stabilized_images_{objective}"
-    if not os.path.isdir(image_dir):
-        print(f"Error: Directory {image_dir} does not exist. Run 'inv export-temporal --objective {objective}' first.")
-        return
-    timestamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    output_filename = f"saturn_flyby_temporal_{objective}_{timestamp}.mp4"
-    print(f"Rendering video from {image_dir} at {fps} FPS to {output_filename}...")
-    c.run(
-        f"ffmpeg -y -framerate {fps} "
-        f"-i {image_dir}/frame_%05d.jpg "
-        f"-c:v libx264 -crf 17 -pix_fmt yuv420p "
-        f"{output_filename}",
-        in_stream=False
-    )
-    print(f"\nVideo successfully rendered to {output_filename}")
-
-
-@task(name="diagnose-failures", help={"recompute": "Recompute 2-step registration cache"})
-def diagnose_failures(c, recompute=False):
-    """Run registration failure detection and output diagnostics."""
-    recompute_flag = " --recompute" if recompute else ""
-    c.run(f"uv run python src/tools/diagnose_failures.py{recompute_flag}", in_stream=False)
-
-
-@task(name="spring-stabilization", pre=[temporal_registration])
-def spring_stabilization_task(c, recompute=False):
-    """Compute spring-stabilized center coordinates for all images."""
-    from voyager_flyby import pipeline
-    pipeline.compute_spring_stabilization(recompute=recompute)
-
-
-@task(name="export-spring", pre=[spring_stabilization_task])
-def export_spring_task(c):
-    """Export spring-stabilized images (annotated by default)."""
-    from voyager_flyby import pipeline
-    pipeline.export_spring_stabilized_images()
-
-
-@task(name="make-video-spring")
-def make_video_spring_task(c, fps=25):
-    """Creates an mp4 from spring-stabilized images."""
-    import datetime
-    image_dir = "data/cache/spring_stabilized_images"
-    if not os.path.isdir(image_dir):
-        print(f"Error: Directory {image_dir} does not exist. Run 'inv export-spring' first.")
-        return
-    timestamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    output_filename = f"saturn_flyby_spring_stabilized_{timestamp}.mp4"
-    print(f"Rendering video from {image_dir} at {fps} FPS to {output_filename}...")
-    c.run(
-        f"ffmpeg -y -framerate {fps} "
-        f"-i {image_dir}/frame_%05d.jpg "
-        f"-c:v libx264 -crf 17 -pix_fmt yuv420p "
-        f"{output_filename}",
-        in_stream=False
-    )
-    print(f"\nVideo successfully rendered to {output_filename}")
-
-
-@task(name="analyze-by-synthesis", pre=[spring_stabilization_task])
-def analyze_by_synthesis_task(c, recompute=False, step=1, pass1_only=False):
-    """Runs Analysis by Synthesis to refine Saturn center coordinates, radius, and orientation."""
-    from voyager_flyby import pipeline
-    pipeline.analyze_by_synthesis(recompute=recompute, step=int(step), pass1_only=pass1_only)
-
-
-@task(name="analyze-by-3d-synthesis", pre=[spring_stabilization_task])
-def analyze_by_3d_synthesis_task(c, recompute=False, step=100):
-    """Runs Decoupled 3D Analysis by Synthesis utilizing geometry priors."""
-    from voyager_flyby import pipeline
-    pipeline.analyze_by_3d_synthesis(recompute=recompute, step=int(step))
-
-
-@task(name="export-synthesis", pre=[analyze_by_synthesis_task])
-def export_synthesis_task(c):
-    """Export synthesis-aligned images with Saturn body and ring overlays."""
-    from voyager_flyby import pipeline
-    pipeline.export_synthesis_images()
-
-
-@task(name="generate-synthesis-examples")
-def generate_synthesis_examples(c):
-    """Generates a large batch of diverse test renders demonstrating synthesis model parameters."""
-    from voyager_flyby.synthesis import render_saturn_model
-    from voyager_flyby import config
-    from PIL import Image
-    import numpy as np
+    For tools that must never write: unlike `db.connect` it does not create the
+    file, its directory or `pipeline_state`.
+    """
+    import sqlite3
     from pathlib import Path
-    import shutil
-    
-    out_dir = Path("data/synthesis_examples")
-    if out_dir.exists():
-        shutil.rmtree(out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    print(f"Generating ~840 synthesis examples under {out_dir}...")
-    
-    w, h = 400, 400
-    R = 80.0
-    xc, yc = 200.0, 200.0
-    
-    # Grid search sweep parameters: inclination 0 is face-on, near 90 is edge-on
-    inclinations = [0.0, 15.0, 30.0, 45.0, 60.0, 75.0, 85.0]
-    rolls = [0.0, 60.0, 120.0, 180.0, 240.0, 300.0]
-    azimuths = [-135.0, -45.0, 45.0, 135.0, 180.0]
-    phases = [10.0, 30.0, 50.0, 80.0]
-    
-    index = 0
-    for inc in inclinations:
-        for roll in rolls:
-            for az in azimuths:
-                for ph in phases:
-                    # Apply random truncation bounds to 1 in 5 images
-                    if index % 5 == 0:
-                        tl = float(np.random.randint(0, 120))
-                        tr = float(np.random.randint(280, 400))
-                        tt = float(np.random.randint(0, 120))
-                        tb = float(np.random.randint(280, 400))
-                    else:
-                        tl, tr, tt, tb = 0.0, 400.0, 0.0, 400.0
-                        
-                    params = [
-                        xc, yc, R,
-                        np.radians(inc), np.radians(roll),
-                        np.radians(az), np.radians(ph),
-                        tl, tr, tt, tb
-                    ]
-                    img_arr = render_saturn_model(params, w, h, config=config)
-                    img_8bit = (np.clip(img_arr, 0.0, 1.0) * 255.0).astype(np.uint8)
-                    img = Image.fromarray(img_8bit).convert("RGB")
-                    
-                    trunc_str = "_trunc" if (index % 5 == 0) else ""
-                    filename = f"ex_{index:03d}_inc{int(inc)}_roll{int(roll)}_az{int(az)}_ph{int(ph)}{trunc_str}.jpg"
-                    img.save(out_dir / filename, format="JPEG")
-                    index += 1
-                    
-                    if index % 100 == 0:
-                        print(f"  - Generated {index} / 840 images...")
-                        
-    print(f"Successfully generated {index} example renderings.")
 
+    from voyager_flyby import db  # noqa: F401 -- importing it registers the TIMESTAMP converter
 
-@task(name="make-video-synthesis")
-def make_video_synthesis_task(c, fps=25):
-    """Creates an mp4 from synthesis-aligned images."""
-    import datetime
-    image_dir = "data/cache/synthesis_images"
-    if not os.path.isdir(image_dir):
-        print(f"Error: Directory {image_dir} does not exist. Run 'inv export-synthesis' first.")
-        return
-    timestamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    output_filename = f"saturn_flyby_synthesis_{timestamp}.mp4"
-    print(f"Rendering video from {image_dir} at {fps} FPS to {output_filename}...")
-    c.run(
-        f"ffmpeg -y -framerate {fps} "
-        f"-i {image_dir}/frame_%05d.jpg "
-        f"-c:v libx264 -crf 17 -pix_fmt yuv420p "
-        f"{output_filename}",
-        in_stream=False
+    path = Path(path).resolve()
+    if not path.exists():
+        raise SystemExit(f"no database at {path}")
+    conn = sqlite3.connect(
+        f"file:{path}?mode=ro",
+        uri=True,
+        detect_types=sqlite3.PARSE_DECLTYPES | sqlite3.PARSE_COLNAMES,
     )
-    print(f"\nVideo successfully rendered to {output_filename}")
+    conn.row_factory = sqlite3.Row
+    return conn
 
 
+def _gated(fn) -> None:
+    """Run `fn()`, turning the pipeline's expensive-stage gate into a clean
+    non-zero exit (no traceback) that says why and how to proceed."""
+    from invoke import Exit
 
+    from voyager_flyby import pipeline
+
+    try:
+        fn()
+    except pipeline.NeedsConfirmation as e:
+        raise Exit(f"[pipeline] not started:\n{e}", code=1) from None
+
+
+def _run_stage(name: str, yes: bool = False, db_path=None) -> None:
+    """`pipeline.run_with_deps` for one stage: config auto-dirty, stamp
+    dirtying, then the expensive gate (`--yes` to pass it)."""
+    from voyager_flyby import pipeline
+
+    conn = _connect(db_path)
+    _gated(lambda: pipeline.run_with_deps(conn, name, yes=yes))
+
+
+# Every stage task takes --yes (start an expensive stage that has pending
+# work; without it the task explains what is pending and exits non-zero) and
+# --db PATH (run against another database, e.g. a scratch copy). Before any
+# stage runs, a config change since a stage last recorded its fingerprint
+# dirties it (with cascade), and rows whose consumed-input stamps no longer
+# match their upstream are dirtied (turn 35).
+
+
+@task
+def ingest(c, yes=False, db=None):
+    """Run the ingest stage (PDS archives -> image_metadata + pickles). Expensive."""
+    _run_stage("ingest", yes, db)
+
+
+@task
+def qc(c, yes=False, db=None):
+    """Run QC (sets is_hand_flagged_bad / is_saturn_target / is_used)."""
+    _run_stage("qc", yes, db)
+
+
+@task
+def opus(c, yes=False, db=None):
+    """Run OPUS geometry fetch + parse-and-load. Expensive (network)."""
+    _run_stage("opus", yes, db)
+
+
+@task
+def horizons(c, yes=False, db=None):
+    """Run Horizons state fetch + parse-and-load. Expensive (network)."""
+    _run_stage("horizons", yes, db)
+
+
+@task
+def normalize(c, yes=False, db=None):
+    """Run the low-fi histogram normalizer. Expensive."""
+    _run_stage("normalize", yes, db)
+
+
+@task
+def cog(c, yes=False, db=None):
+    """Run the center-of-gravity stage. Expensive."""
+    _run_stage("cog", yes, db)
+
+
+@task
+def spice(c, yes=False, db=None):
+    """Run the SPICE geometry stage (kernel capture + per-image geometry)."""
+    _run_stage("spice", yes, db)
+
+
+@task(name="saturn-centered-scaled")
+def saturn_centered_scaled(c, yes=False, db=None):
+    """Run the scale-continuity stage (per-frame zoom + paste offset). Expensive."""
+    _run_stage("saturn_centered_scaled", yes, db)
+
+
+@task(name="orb-features")
+def orb_features(c, yes=False, db=None):
+    """ORB keypoints for every film frame, blurred view (turn 40). Expensive (~10 min)."""
+    _run_stage("orb_features", yes, db)
+
+
+@task(name="orb-blemishes")
+def orb_blemishes(c, yes=False, db=None):
+    """The per-camera blemish map and each frame's surviving keypoints (seconds)."""
+    _run_stage("orb_blemishes", yes, db)
+
+
+@task(name="orb-matches")
+def orb_matches(c, yes=False, db=None):
+    """Every film frame matched against the 1-8, 10, 13 and 16 later. Expensive (~80 min)."""
+    _run_stage("orb_matches", yes, db)
+
+
+@task(name="rotation-fix")
+def rotation_fix(c, yes=False, db=None):
+    """Measure and correct episodes of wrong scheduled rotation, gated on the ring axis."""
+    _run_stage("rotation_fix", yes, db)
+
+
+@task(name="orb-links")
+def orb_links(c, yes=False, db=None):
+    """One shift per pair 1, 2, 3, 5 and 8 apart, under the corrected rotation (minutes)."""
+    _run_stage("orb_links", yes, db)
+
+
+@task(name="orb-solve")
+def orb_solve(c, yes=False, db=None):
+    """The film's positions from the ORB links and the hand pins (seconds), plus the
+    pinning review. Re-run after saving pins: `inv export` refuses until it has."""
+    _run_stage("orb_solve", yes, db)
+
+
+@task(name="repair-mask")
+def repair_mask(c, yes=False, db=None):
+    """Where the archive painted over each camera's reseau marks and fixed blemishes
+    (KI-18), for the colour film: data/cache/repair_masks/{WAC,NAC}.npy and the
+    `repair_mask` table. Streams the four archives named by REPAIR_MASK_PRODUCTS."""
+    _run_stage("repair_mask", yes, db)
+
+
+@task(name="orb-review")
+def orb_review(c, kind="all", out=None, db=None):
+    """List the frames worth a hand pin, from the last `inv orb-solve`.
+
+    Kinds: stale_pin (a pin whose frame before has moved since it was placed;
+    computed now, not by the solve), pin_conflict (a pin its links disagree
+    with), no_links, loose_group (one suggested frame per group not joined to
+    the rest), few_links. Prints a
+    count per kind and writes the list (film order) to --out, default
+    output/orb_review.txt. Read-only.
+    """
+    from pathlib import Path
+
+    from voyager_flyby import annotate, config
+
+    conn = _connect_readonly(db or config.DB_PATH)
+    rows = annotate.review_group(conn, kind)
+    if not rows:
+        print("[orb-review] nothing listed (has `inv orb-solve` run?)")
+        return
+    path = Path(out) if out else config.REPO_ROOT / "output" / "orb_review.txt"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    times = dict(conn.execute("SELECT product_id, image_time FROM image_metadata"))
+    with path.open("w") as f:
+        f.write("frame\tproduct_id\timage_time\tgood_links\tkind\tpinned\tnote\n")
+        for r in rows:
+            f.write(
+                f"{r['frame_number']}\t{r['product_id']}\t{times.get(r['product_id'])}\t"
+                f"{r['good_links']}\t{r['review_kind']}\t{int(r['has_override'])}\t"
+                f"{r['review_note']}\n"
+            )
+    counts: dict[str, int] = {}
+    for r in rows:
+        counts[r["review_kind"]] = counts.get(r["review_kind"], 0) + 1
+    for k, v in counts.items():
+        print(f"[orb-review] {k}: {v}")
+    print(f"[orb-review] {len(rows)} frame(s) -> {path}")
+
+
+@task(name="vacuum-db")
+def vacuum_db(c, yes=False):
+    """Give the database file back the space dropped tables left (SQLite VACUUM).
+
+    Needs as much free disk again as the database while it runs. Prints the
+    sizes; does nothing without --yes.
+    """
+    import sqlite3
+
+    from voyager_flyby import config
+
+    size = config.DB_PATH.stat().st_size
+    conn = sqlite3.connect(config.DB_PATH)
+    free = conn.execute("PRAGMA freelist_count").fetchone()[0]
+    page = conn.execute("PRAGMA page_size").fetchone()[0]
+    print(f"[vacuum-db] {size / 1e9:.2f} GB, of which {free * page / 1e9:.2f} GB is free pages")
+    if not yes:
+        print("[vacuum-db] nothing done; re-run with --yes")
+        return
+    conn.execute("VACUUM")
+    conn.close()
+    print(f"[vacuum-db] now {config.DB_PATH.stat().st_size / 1e9:.2f} GB")
+
+
+@task(name="run-all")
+def run_all(c, yes=False, db=None):
+    """Run every stage in dependency order (ingest through repair_mask).
+
+    Each stage runs exactly ONCE. Calling run_with_deps per stage instead would
+    re-run every upstream stage for each downstream one -- ingest seven times over
+    -- and a completed stage is only *nearly* free: ingest still re-verifies every
+    archive against the database, which is minutes of work to conclude there is
+    nothing to do.
+
+    Goes through the same config auto-dirty, stamp dirtying and expensive gate
+    as every stage task (`pipeline.run_all`): without --yes it starts nothing
+    while any expensive stage has pending work, and names them all.
+    """
+    from voyager_flyby import pipeline
+
+    conn = _connect(db)
+    _gated(lambda: pipeline.run_all(conn, yes=yes))
+
+
+# Stages whose output depends on qc's verdicts, and the tables they own. Dropping
+# these is how a rebuild starts from nothing: mark-dirty alone leaves rows for
+# products that are no longer is_used, and those orphans are what make
+# "rows == is_used" assertions fail.
+DERIVED = {
+    "qc": None,  # mutates image_metadata in place; no table of its own
+    "normalize": "histogram_norm",
+    "cog": "image_cog",
+    "spice": "spice_geometry",
+    "saturn_centered_scaled": "saturn_centered_scaled",
+    "orb_features": "orb_features",
+    "orb_blemishes": "orb_blemishes",
+    "orb_matches": "orb_matches",
+    "rotation_fix": "rotation_fix",
+    "orb_links": "orb_links",
+    "orb_solve": "orb_solve",
+}
+
+
+@task(name="reset-derived")
+def reset_derived(c, yes=False):
+    """Drop every table derived from qc's verdicts, so the next run rebuilds them.
+
+    Deliberately does NOT touch ingest (image_metadata and the pickles are
+    expensive and independent of the labels), opus_geometry, horizons_state or
+    spice_kernels (functions of cached external responses, not of is_used).
+
+    Destructive: prints what it would do unless --yes is given.
+    """
+    from voyager_flyby import db
+
+    conn = _connect()
+    tables = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    plan = [(stage, table) for stage, table in DERIVED.items()]
+    for stage, table in plan:
+        state = len(db.done_ids(conn, stage))
+        rows = (
+            conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+            if table and table in tables
+            else 0
+        )
+        what = f"drop {table} ({rows} rows)" if table and table in tables else "no table"
+        print(f"  {stage:<24} {what}, clear {state} pipeline_state row(s)")
+    if not yes:
+        print("\nnothing done. re-run with --yes to actually drop them.")
+        return
+    for stage, table in plan:
+        if table and table in tables:
+            conn.execute(f"DROP TABLE {table}")
+        db.clear_state(conn, stage)
+    conn.commit()
+    print("\ndropped. run `inv run-all` to rebuild.")
+
+
+@task
+def export(
+    c,
+    name="basic",
+    annotate=True,
+    triage=False,
+    compare=False,
+    limit=None,
+    since=None,
+    until=None,
+    resume=None,
+    allow_stale=False,
+    db=None,
+    overlay=True,
+):
+    """Run the untracked export: PNG frames + video.
+
+    Recipes: basic (source-centered), saturn_centered (Saturn pinned to the
+    canvas centre), saturn_centered_scaled (also rescaled so apparent size is
+    continuous across the camera transitions), saturn_stabilized (also rotated
+    to hold Saturn's tilt constant). --compare renders two recipes over one
+    identical frame list; --limit N, --since and --until (YYYY-MM-DD) narrow the
+    frame list for a quick look.
+
+    Annotation (frame/time/product_id, small caption, meant to be read paused)
+    is ON BY DEFAULT as of turn 21 -- every frame the user reviews needs to
+    be identifiable without a second lookup. Pass --no-annotate for a clean
+    render with nothing burned in. --triage draws a bigger, background-boxed
+    version of the same caption, meant to be read while scrubbing, plus a
+    FALLBACK/CLIPPED flag whenever this loop's own placement fallback or
+    edge-clipping fired for that frame -- built for: watch the video, note a
+    problem frame's number and product_id, then look that product_id up in
+    `frames.csv` in the run directory to see what happened. --triage implies
+    annotation is on even with --no-annotate.
+
+    --resume DIR re-enters an existing run directory and renders only the frames
+    whose PNGs are missing, then encodes. For an interrupted render: a full one
+    is ~35 minutes and restarting from zero never finishes on a machine that
+    cannot hold the process that long.
+
+    Frames whose filter is in config.EXPORT_EXCLUDED_FILTERS never appear.
+
+    Also writes overlay/overlay_NNNNN.jpg for every film frame after the first,
+    numbered like its image_NNNNN.png: the frame before in red and this one in
+    green, placed as in the video, for leafing through to find a failed
+    registration (yellow where they agree). --no-overlay skips them (~4 GB).
+
+    Refuses stale or incomplete inputs (turn 35): a config change since a
+    consumed stage was computed, stale consumed-input stamps, pending work, or
+    a frame missing a base or ORB row -- it prints the list and exits
+    non-zero before writing anything. --allow-stale renders anyway, writing
+    the list to stale.txt in the run directory and burning
+    "STALE INPUTS: see stale.txt" into every frame (annotation forced on).
+    Every run writes override_review.txt (hand overrides whose rotation/scale
+    delta now sits on a changed base; empty when none). Runs no stage and
+    dirties nothing. --db PATH reads another database (e.g. a scratch copy).
+    """
+    from invoke import Exit
+
+    from voyager_flyby.export import StaleInputs, run_export
+
+    try:
+        run_export(
+            name,
+            annotate=annotate,
+            triage_annotate=triage,
+            compare=compare,
+            limit=int(limit) if limit is not None else None,
+            since=since,
+            until=until,
+            resume=resume,
+            conn=_connect(db) if db else None,
+            allow_stale=allow_stale,
+            overlay=overlay,
+        )
+    except StaleInputs as e:
+        raise Exit(f"[export] refused: {e}", code=1) from None
+
+
+@task(name="export-colour")
+def export_colour(c, limit=None, since=None, until=None, resume=None, allow_stale=False, db=None):
+    """Render the colour film (turn 42): colour frames and CLEAR gap frames in
+    time order, with the dwell stills (colour or grey, turn 45) spliced in in the
+    sequence file's order, at EXPORT_FRAMERATE and COLOUR_CANVAS_PX.
+
+    Writes output/export_colour_<stamp>/: frames/ (one PNG per colour group,
+    CLEAR frame and still), groups.csv, clear_frames.csv and dwell.csv (what each
+    frame is made of, and what was skipped), images/image_NNNNN.png + frames.csv (the
+    numbered film) and video.mp4. --limit N, --since and --until (YYYY-MM-DD)
+    narrow the film's frame list for a quick look. --resume DIR re-enters a run
+    and renders only what is missing (a full run is ~35 min). Like `inv export`
+    it runs no stage and refuses stale inputs, including `repair_mask` (run
+    `inv repair-mask` once); --allow-stale renders anyway, with stale.txt and
+    the banner in every caption. --db PATH reads another database.
+    """
+    from invoke import Exit
+
+    from voyager_flyby.export import StaleInputs
+    from voyager_flyby.export_colour import run_colour_export
+
+    try:
+        run_colour_export(
+            conn=_connect(db) if db else None,
+            limit=int(limit) if limit is not None else None,
+            since=since,
+            until=until,
+            resume=resume,
+            allow_stale=allow_stale,
+        )
+    except StaleInputs as e:
+        raise Exit(f"[export-colour] refused: {e}", code=1) from None
+
+
+@task(name="bad-image-triage")
+def bad_image_triage(c, out=None):
+    """Render every hand-flagged (and known-bad-pointing) frame five ways for review.
+
+    Writes output/bad_image_triage/{class}/{product_id}.png plus an index.csv
+    with a blank `verdict` column to hand-label. Reads the curated lists and the
+    image cache; writes nothing back to either.
+
+    Depends on ingest only (it needs the pickles), and deliberately not on qc:
+    the whole point is to look at frames qc has already excluded.
+    """
+    from pathlib import Path
+
+    from voyager_flyby import config, triage
+
+    _run_stage("ingest")
+    out_dir = Path(out) if out else config.REPO_ROOT / "output/bad_image_triage"
+    counts = triage.run(_connect(), out_dir)
+    total = sum(counts.values())
+    print(f"\n[triage] {total} frames -> {out_dir}")
+    for cls, n in sorted(counts.items(), key=lambda kv: -kv[1]):
+        print(f"  {cls:<12} {n:>4}   {triage.CLASS_NOTES[cls]}")
+
+
+@task(name="annotate-jumps")
+def annotate_jumps(c, port=None, allow_stale=False):
+    """Launch the browser-based pin annotation tool.
+
+    Ensures `orb_solve` is current (seconds once the ORB stages have run), then
+    serves the tool at http://127.0.0.1:<port>/ until Ctrl-C. Open a browser to
+    it yourself; this task does not launch one. Its frame list is the ORB
+    solve's pinning review (turn 40). Saves land in `register_override` (not
+    derived, so `inv reset-derived` never touches it; its checked-in backup is
+    `inv export-overrides`, KI-44). After saving, `inv orb-solve` re-solves and
+    refreshes the review; the tool does not re-solve by itself. "mark bad & next"
+    (key b) records a frame in data/inputs/marked_bad.json, which qc reads:
+    `inv mark-dirty qc` then `inv orb-solve --yes` takes marked frames out of
+    the film (KI-67).
+
+    "Current" goes through the pipeline gate: while an expensive ORB stage is
+    pending, this exits until it has run with --yes. --allow-stale skips that
+    gate (no stage runs, nothing is dirtied) and serves the tool over whatever
+    orb_solve holds, with a warning.
+
+    Saves are stored as pins (absolute source-px centres) with the geometry
+    they were authored against; the tool itself still edits deltas. Always
+    serves the real cache DB: there is no --db (`KI-53`).
+    """
+    from voyager_flyby import config
+    from voyager_flyby.annotate_server import create_app
+
+    if allow_stale:
+        print(
+            "[annotate-jumps] WARNING: --allow-stale: orb_solve was NOT brought up to "
+            "date; the review and geometry shown may be computed from stale inputs "
+            "(see `inv status`)."
+        )
+    else:
+        _run_stage("orb_solve")
+    app = create_app(_connect)
+    app.run(port=port or config.REGISTER_ANNOTATE_PORT, debug=False)
+
+
+@task(name="tune-dwell")
+def tune_dwell(c, port=None):
+    """Launch the browser tool for tuning the grey dwell stills (turn 46).
+
+    Runs its dependency (`ingest`, seconds when nothing is pending), then serves
+    the tool at http://127.0.0.1:<port>/ (default 5058) until Ctrl-C; open a
+    browser to it yourself. Its menu is data/inputs/dwell_grey_tuning.json. Per
+    still it sets a black point, a white point and one global curve, rendered
+    by `tone.py`, the code both films draw grey stills with. Save writes the
+    still's settings to that file and its selection to
+    data/inputs/dwell_sequence.json (selected = listed there). The cache
+    database is only read.
+    """
+    from voyager_flyby import config
+    from voyager_flyby.tune_dwell_server import create_app
+
+    _run_stage("ingest")
+    app = create_app(lambda: _connect_readonly(config.DB_PATH))
+    app.run(host="127.0.0.1", port=int(port or config.TUNE_DWELL_PORT), debug=False)
+
+
+@task(name="export-overrides")
+def export_overrides(c, path=None, db=None):
+    """Dump `register_override` (hand corrections) to data/inputs/register_overrides.json.
+
+    The checked-in backup for KI-44, in format 2: each override's pin
+    (absolute source-px centre), rotation/scale deltas and authored-against
+    stamps, plus a read-only `context` block. Commit the file; restore with
+    `inv import-overrides`. --path writes elsewhere; --db PATH reads another
+    database (e.g. a scratch copy).
+    """
+    from pathlib import Path
+
+    from voyager_flyby import annotate, config
+
+    path = Path(path) if path else config.REPO_ROOT / "data" / "inputs" / "register_overrides.json"
+    conn = _connect(db)
+    n = annotate.export_overrides(conn, path)
+    print(f"[export-overrides] {n} override(s) -> {path}")
+
+
+@task(name="import-overrides")
+def import_overrides(c, path=None, db=None):
+    """Upsert hand corrections from data/inputs/register_overrides.json into the DB.
+
+    Format 2 (pins) only. All or nothing. --path reads another file; --db PATH writes another
+    database (e.g. a scratch copy).
+    """
+    from pathlib import Path
+
+    from voyager_flyby import annotate, config
+
+    path = Path(path) if path else config.REPO_ROOT / "data" / "inputs" / "register_overrides.json"
+    conn = _connect(db)
+    n = annotate.import_overrides(conn, path)
+    print(f"[import-overrides] {n} override(s) <- {path}")
+
+
+def _snapshot_path(tag_or_path: str):
+    """`data/cache/golden/geometry_<tag>.json`, or the argument itself if it is a path."""
+    from pathlib import Path
+
+    from voyager_flyby import config
+
+    if tag_or_path.endswith(".json") or "/" in tag_or_path:
+        return Path(tag_or_path)
+    return config.REPO_ROOT / "data" / "cache" / "golden" / f"geometry_{tag_or_path}.json"
+
+
+@task(name="geometry-snapshot")
+def geometry_snapshot(c, tag=None, db=None, force=False):
+    """Write every film frame's per-layer geometry to data/cache/golden/geometry_<tag>.json.
+
+    Layers: base (saturn_centered_scaled) -> after_position -> final (with the
+    hand override), composed by `placement.FrameSequence` -- the turn-step
+    check of brief §5.5: snapshot before and after a change, then
+    `inv geometry-diff`. --db PATH reads another database (e.g. a scratch
+    copy). Opens the database read-only and deliberately runs no stage first:
+    a snapshot records what is there, and must never start a stage.
+    Refuses to overwrite an existing snapshot unless --force, so a golden
+    file cannot be clobbered by a mistyped tag.
+    """
+    import json
+
+    from voyager_flyby import config, placement
+
+    if not tag:
+        raise SystemExit("geometry-snapshot needs --tag T")
+    out = _snapshot_path(tag)
+    if out.exists() and not force:
+        raise SystemExit(f"{out} exists; pass --force to overwrite it")
+    conn = _connect_readonly(db or config.DB_PATH)
+    records = placement.snapshot(conn)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with open(out, "w") as f:
+        json.dump(records, f)
+    print(f"[geometry-snapshot] {len(records)} frames -> {out}")
+
+
+@task(name="geometry-diff", positional=["a", "b"])
+def geometry_diff(c, a, b, tol=1e-6, expect_none=False):
+    """Compare two geometry snapshots (tags or .json paths), per layer and field.
+
+    Reports frames only in one snapshot, frames whose relative order changed,
+    and for base / after_position / final x zoom / rotation_deg / center_row /
+    center_col how many frames moved by more than --tol (default 1e-6), with
+    the largest changes. --expect-none exits non-zero on any difference: the
+    form a plan's "expected diff: none" is checked in.
+    """
+    import json
+
+    from invoke import Exit
+
+    from voyager_flyby import placement
+
+    path_a, path_b = _snapshot_path(a), _snapshot_path(b)
+    with open(path_a) as f:
+        snap_a = json.load(f)
+    with open(path_b) as f:
+        snap_b = json.load(f)
+    report = placement.diff(snap_a, snap_b, tol=float(tol))
+    print(placement.format_diff(report, a, b))
+    if expect_none and placement.has_differences(report):
+        raise Exit("[geometry-diff] differences found, and --expect-none was given", code=1)
+
+
+@task(name="dwell-options")
+def dwell_options(c, out=None):
+    """Render every dwell-flagged frame for curation, selected or not.
+
+    Writes output/dwell-options/{selected,unselected}/{product_id}.png using the
+    same five-stretch sheet as the triage, so a frame can be judged the same way
+    wherever it turns up. Selection comes from data/inputs/dwell_sequence.json.
+    """
+    from pathlib import Path
+
+    from voyager_flyby import config, dwell, triage
+
+    _run_stage("ingest")
+    out_dir = Path(out) if out else config.REPO_ROOT / "output/dwell-options"
+    chosen = {pid for e in dwell.load_sequence() for pid in e.frames}
+    pids = triage.dwell_ids()
+    counts = triage.run(
+        _connect(),
+        out_dir,
+        product_ids=pids,
+        grouper=lambda pid, _s: "selected" if pid in chosen else "unselected",
+    )
+    print(f"\n[dwell-options] {sum(counts.values())} frames -> {out_dir}")
+    for k, n in sorted(counts.items()):
+        print(f"  {k:<12} {n:>4}")
+
+
+@task(name="dwell-runs")
+def dwell_runs(c, out=None):
+    """Dwell candidates grouped by run of consecutive shots, with colour stills (turn 44).
+
+    Writes output/dwell-runs/run_NN_<date>_<times>_<camera>_<n>frames/: each
+    frame as the dwell-options five-stretch sheet, named NN_HHMM_FILTER_ID.png
+    in capture order, plus colour_K_<times>_<filters>.png for every colour set
+    in the run (dwell_runs.colour_sets), composed with the colour film's channel
+    work and tone; and index.csv. Removes only the run_* directories and
+    index.csv an earlier run wrote. Review output: the film is unchanged.
+    """
+    from pathlib import Path
+
+    from voyager_flyby import config, dwell, dwell_runs, triage
+
+    _run_stage("ingest")
+    _run_stage("repair_mask")
+    out_dir = Path(out) if out else config.REPO_ROOT / "output/dwell-runs"
+    chosen = {pid for e in dwell.load_sequence() for pid in e.frames}
+    counts = dwell_runs.write(_connect(), out_dir, triage.dwell_ids(), chosen)
+    print(
+        f"\n[dwell-runs] {counts['runs']} runs, {counts['frames']} frames, "
+        f"{counts['stills']} colour stills ({counts['sets_skipped']} sets skipped) -> {out_dir}"
+    )
+
+
+@task(name="band-review", iterable=["product"])
+def band_review(c, out=None, product=None, no_band_limit=600, all_frames=False):
+    """Classify every used frame for horizontal dropout bands and render both classes.
+
+    Writes output/horizontal_band/{has_band,no_band}/. Filenames lead with the
+    measured height and depth so the directory sorts worst-first, and the
+    detected rows are outlined on the frame, so a misclassification reads as a
+    misclassification rather than as a frame that merely looks odd.
+
+    The negative class is capped at --no-band-limit (default 600) because it is
+    most of the dataset; the cap keeps every near-miss first and fills the rest
+    with a random sample of clean frames. --all-frames renders all of them.
+
+    Depends on ingest only: the bands are in the source pixels, and nothing
+    downstream of ingest changes them.
+    """
+    from pathlib import Path
+
+    from voyager_flyby import bands, config
+
+    _run_stage("ingest")
+    out_dir = Path(out) if out else config.REPO_ROOT / "output/horizontal_band"
+    conn = _connect()
+    if product:
+        pids = list(product)
+    else:
+        pids = [
+            r[0]
+            for r in conn.execute(
+                "SELECT product_id FROM image_metadata WHERE is_used = 1 ORDER BY product_id"
+            )
+        ]
+    meta = {
+        r["product_id"]: dict(r)
+        for r in conn.execute(
+            "SELECT product_id, image_time, filter_name, exposure_duration FROM image_metadata"
+        )
+    }
+    counts = bands.review(
+        pids,
+        out_dir,
+        meta=meta,
+        no_band_limit=None if all_frames else no_band_limit,
+    )
+    scanned = counts.pop("scanned")
+    print(f"\n[band-review] scanned {scanned} frames -> {out_dir}")
+    print(f"  has_band   {counts['has_band']:>5}   ({100 * counts['has_band'] / scanned:.1f}%)")
+    print(f"  no_band    {counts['no_band']:>5}   rendered, of {scanned - counts['has_band']}")
+    print(f"  near_miss  {counts['near_miss']:>5}   inside no_band: measured, under threshold")
+
+
+@task(name="dwell-window-review")
+def dwell_window_review(c, out=None):
+    """Render the frames the dwell section cuts out, so they can be reviewed.
+
+    These are the frames actually at closest approach. None of them has been
+    hand-reviewed -- the triage set was the bad list -- so every dwell candidate
+    so far comes from outside the window. Writes output/dwell-window-review/
+    on the same five-stretch sheet as the triage.
+    """
+    from pathlib import Path
+
+    from voyager_flyby import config, triage
+
+    _run_stage("ingest")
+    out_dir = Path(out) if out else config.REPO_ROOT / "output/dwell-window-review"
+    conn = _connect()
+    pids = triage.dwell_window_ids(conn)
+    counts = triage.run(conn, out_dir, product_ids=pids)
+    print(f"\n[dwell-window-review] {sum(counts.values())} frames -> {out_dir}")
+    for k, n in sorted(counts.items(), key=lambda kv: -kv[1]):
+        print(f"  {k:<12} {n:>4}   {triage.CLASS_NOTES[k]}")
+
+
+@task
+def excluded(c, out=None):
+    """Render every frame the hand review rejected, so the rejection can be checked.
+
+    Same five-stretch sheet as the triage, grouped by the measured class, into
+    output/excluded/. This is the audit trail for what the film leaves out on
+    quality grounds -- it does not cover frames dropped by the camera-by-date
+    rule or by EXPORT_EXCLUDED_FILTERS, which are selection, not quality.
+    """
+    from pathlib import Path
+
+    from voyager_flyby import config, triage
+
+    _run_stage("ingest")
+    out_dir = Path(out) if out else config.REPO_ROOT / "output/excluded"
+    counts = triage.run(_connect(), out_dir, product_ids=triage.excluded_ids())
+    print(f"\n[excluded] {sum(counts.values())} frames -> {out_dir}")
+    for k, n in sorted(counts.items(), key=lambda kv: -kv[1]):
+        print(f"  {k:<12} {n:>4}   {triage.CLASS_NOTES[k]}")
+
+
+@task(name="filter-compare")
+def filter_compare(c, out=None, step_hours=None, pane_px=None, limit=None):
+    """Six-pane, time-aligned video comparing filter brightness (turn 24).
+
+    One grid frame per mission instant (coarse, whole-mission spread by
+    default), each pane the nearest is_used frame of that filter, placed and
+    stretched with its own base placement and stretch. Diagnostic only --
+    writes output/filter_compare/{images,video.mp4}, no DB writes, no
+    pipeline integration. --limit renders only the first N instants, for a
+    quick look before committing to a full run.
+
+    Depends on normalize (histogram_norm) and saturn_centered_scaled
+    (placement); both are forced to run. Base placement only: no rotation fix,
+    ORB position or pins (KI-57) -- most of its frames are not in the film.
+    """
+    from pathlib import Path
+
+    from voyager_flyby import config
+    from voyager_flyby import filter_compare as fc
+
+    _run_stage("normalize")
+    _run_stage("saturn_centered_scaled")
+    out_dir = Path(out) if out else config.REPO_ROOT / "output/filter_compare"
+    fc.run(
+        _connect(),
+        out_dir,
+        step_hours=float(step_hours) if step_hours is not None else None,
+        pane_px=int(pane_px) if pane_px is not None else None,
+        limit=int(limit) if limit is not None else None,
+    )
+
+
+@task
+def lint(c, fix=False):
+    """Check formatting and lint (ruff). --fix applies safe fixes and formats.
+
+    pre-commit runs the same checks on every commit; this is for running them
+    on demand, e.g. before a long build. Both checks always run, over the whole
+    repo (ruff skips what .gitignore does); the task exits non-zero if either
+    fails, with --fix included when problems remain that it cannot fix.
+    """
+    from invoke import Exit
+
+    if fix:
+        checks = ["uv run ruff check --fix .", "uv run ruff format ."]
+    else:
+        checks = ["uv run ruff check .", "uv run ruff format --check ."]
+    failed = [cmd for cmd in checks if c.run(cmd, pty=True, warn=True).failed]
+    if failed:
+        raise Exit(f"[lint] failed: {'; '.join(failed)}", code=1)
+
+
+@task
+def test(c, integration=False, cov=False):
+    """Run the test suite. --integration includes the network/DB/kernel tests."""
+    cmd = "uv run pytest"
+    if integration:
+        cmd += ' -m ""'
+    if cov:
+        cmd += " --cov"
+    c.run(cmd, pty=True)
+
+
+@task(name="mark-dirty", positional=["stage"])
+def mark_dirty(c, stage, product=None, cascade=False):
+    """Delete pipeline_state rows so work is redone (optionally one product / cascading).
+
+    For what the automatic checks cannot see -- chiefly an edit to a data file
+    a stage reads, e.g. `inv mark-dirty qc` after editing
+    image_quality_labels.json (`KI-47`). Config edits, VERSION bumps and stale
+    stamps dirty on their own at the next stage task.
+    """
+    from voyager_flyby import pipeline
+
+    deleted = pipeline.mark_dirty(_connect(), stage, product_id=product, cascade=cascade)
+    for name, count in deleted.items():
+        print(f"marked dirty: {name} ({count} state rows deleted)")
+
+
+@task
+def status(c, db=None):
+    """Per-stage done/pending counts, SPICE coverage, and a freshness report.
+
+    Freshness (turn 35): per stage, a config change since its fingerprint was
+    recorded, stale consumed-input stamps, and pending work; plus which stages
+    have no config baseline yet, and the hand-override review count. Strictly
+    read-only: the database is opened with SQLite `mode=ro`, so this can never
+    dirty, record or create anything. --db PATH reads another database.
+    """
+    from voyager_flyby import config, pipeline
+    from voyager_flyby import db as dbmod
+
+    conn = _connect_readonly(db or config.DB_PATH)
+    stages = pipeline.registry()
+    tables = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+
+    fresh = pipeline.freshness(conn, stages=stages)
+    pending = {s.stage: set(s.product_ids) for s in fresh if s.kind == "pending"}
+    print(f"{'stage':<24} {'done':>8} {'pending':>8}  expensive")
+    for n, s in stages.items():
+        done = len(dbmod.done_ids(conn, n)) if "pipeline_state" in tables else 0
+        p = pending.get(n, set())
+        shown = "all" if p == {pipeline.STAGE_SCOPED} else str(len(p))
+        print(f"{n:<24} {done:>8} {shown:>8}  {'yes' if s.expensive else ''}")
+    print(
+        "\nnote: ingest 'pending' counts against products discovered so far; "
+        "archives not yet scanned contribute nothing until read."
+    )
+    if "spice_geometry" in tables:
+        from voyager_flyby.stages.spice import coverage_summary
+
+        print()
+        print(coverage_summary(conn))
+
+    print("\nfreshness (read-only; `inv <stage>` dirties and re-runs, `inv export` refuses):")
+    for s in fresh:
+        print(f"  {pipeline.format_stale(s)}")
+    if not [s for s in fresh if s.kind != "pending"]:
+        print("  no config or stamp mismatches")
+    no_baseline = [n for n in stages if not dbmod.recorded_config(conn, n)]
+    if no_baseline:
+        print(
+            f"  no config baseline yet (recorded the first time a stage task runs): "
+            f"{', '.join(no_baseline)}"
+        )
+    try:
+        from voyager_flyby.placement import FrameSequence
+
+        review = FrameSequence.load(conn).override_review()
+        print(f"  hand overrides listed for review: {len(review)}")
+    except Exception as e:  # a status report must not die on a half-built database
+        print(f"  hand overrides listed for review: unavailable ({e})")
+
+
+def _notebook(c, stage: str) -> None:
+    c.run(f"uv run marimo edit src/analysis/notebook_{stage}.py", pty=True)
+
+
+@task(name="notebook-ingest")
+def notebook_ingest(c):
+    """Launch the ingest diagnostics notebook."""
+    _notebook(c, "ingest")
+
+
+@task(name="notebook-qc")
+def notebook_qc(c):
+    """Launch the QC diagnostics notebook."""
+    _notebook(c, "qc")
+
+
+@task(name="notebook-opus")
+def notebook_opus(c):
+    """Launch the OPUS geometry diagnostics notebook."""
+    _notebook(c, "opus")
+
+
+@task(name="notebook-horizons")
+def notebook_horizons(c):
+    """Launch the Horizons trajectory diagnostics notebook."""
+    _notebook(c, "horizons")
+
+
+@task(name="notebook-normalize")
+def notebook_normalize(c):
+    """Launch the normalizer diagnostics notebook."""
+    _notebook(c, "normalize")
+
+
+@task(name="notebook-cog")
+def notebook_cog(c):
+    """Launch the center-of-gravity diagnostics notebook."""
+    _notebook(c, "cog")
+
+
+@task(name="notebook-spice")
+def notebook_spice(c):
+    """Launch the SPICE geometry diagnostics notebook."""
+    _notebook(c, "spice")

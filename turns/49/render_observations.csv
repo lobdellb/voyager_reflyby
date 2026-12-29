@@ -1,0 +1,24 @@
+id,status,render,issue,frame_from,frame_to,note,product_from,product_to,kind_from,kind_to,camera_from,camera_to,gap_min,pin_tool_frame_from,pin_tool_frame_to,pinned_from,pinned_to,channels
+1,open,export_colour_20261217_122544,jump,884,885,noticeable jump,C3440104,C3441243,colour,colour,NA,WA,557,4042,4045,,,
+2,open,export_colour_20261217_122544,jump,888,889,,C3442025,C3442259,colour,colour,WA,WA,123,4054,4057,yes,,
+3,open,export_colour_20261217_122544,colour_misalignment,889,,blue and yellow channels not aligned,C3442259,,colour,,WA,,,4057,,,,R=O C3442259; G=synth; B=1.45V C3442245
+4,open,export_colour_20261217_122544,jump,895,896,,C3444139,C3444331,colour,colour,WA,WA,90,4075,4078,,,
+5,open,export_colour_20261217_122544,reseau_salient,940,959,lots of frames in the 940s and 950s with really salient reseau blurs,,,,,,,,,,,,
+6,open,export_colour_20261217_122544,reseau_salient,943,,reseau marks super salient,C3458207,,colour,,WA,,,4222,,,,R=O C3458207; G=synth; B=1.45V C3458153
+7,open,export_colour_20261217_122544,jump,945,946,,C3458725,C3459236,colour,colour,WA,WA,249,4227,4230,,,
+8,open,export_colour_20261217_122544,jump,955,956,,C3461529,C3462044,colour,colour,WA,WA,250,4257,4260,,yes,
+9,open,export_colour_20261217_122544,jump,956,957,,C3462044,C3462311,colour,colour,WA,WA,119,4260,4263,yes,,
+10,open,export_colour_20261217_122544,jump,966,967,,C3464853,C3465133,colour,colour,WA,WA,128,4292,4300,,yes,
+11,open,export_colour_20261217_122544,jump,967,968,small jump,C3465133,C3465335,colour,colour,WA,WA,99,4300,4303,yes,,
+12,open,export_colour_20261217_122544,jump,1037,1038,,C3476429,C3477417,colour,colour,WA,WA,470,4530,4533,,,
+13,open,export_colour_20261217_122544,jump,1058,1059,,C3480422,C3480505,colour,colour,WA,WA,34,4591,4595,yes,,
+14,open,export_colour_20261217_122544,colour_misalignment,1104,,major colour misalignment,C3485556,,colour,,WA,,,4756,,,,R=O C3485550; G=G C3485556; B=B C3485544
+15,open,export_colour_20261217_122544,jump,1121,1122,,C3486720,C3486744,colour,colour,WA,WA,19,4847,4851,,,
+16,open,export_colour_20261217_122544,colour_misalignment,1128,,colour alignment,C3487449,,colour,,WA,,,4877,,,,R=O C3487456; G=G C3487449; B=B C3487428
+17,open,export_colour_20261217_122544,jump,1882,1883,,C3503318,C3504611,colour,clear,WA,WA,618,5070,5080,yes,,
+18,open,export_colour_20261217_122544,jump,1899,1900,,C3505547,C3505631,clear,clear,WA,WA,31,5176,5182,,yes,
+19,open,export_colour_20261217_122544,jump,1900,1901,,C3505631,C3505653,clear,colour,WA,WA,18,5182,5184,yes,,
+20,open,export_colour_20261217_122544,jump,1901,1902,,C3505653,C3507202,colour,colour,WA,WA,731,5184,5189,,,
+21,open,export_colour_20261217_122544,jump,2028,2029,,C3513549,C3513617,clear,clear,WA,WA,22,5693,5697,yes,,
+22,open,export_colour_20261217_122544,jump,2116,2117,,C3529722,C3529750,clear,clear,WA,WA,22,6003,6007,yes,,
+23,open,export_colour_20261217_122544,jump,2257,2258,,C3550934,C3551041,clear,colour,WA,NA,56,6904,6914,,,

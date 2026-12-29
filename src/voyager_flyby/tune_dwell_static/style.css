@@ -1,0 +1,120 @@
+body {
+  background: #111;
+  color: #ddd;
+  font-family: monospace;
+  font-size: 26px; /* twice the browser's 13px monospace default, as in the jump tool */
+  margin: 0;
+  padding: 8px;
+}
+
+button, select, input {
+  font: inherit;
+}
+
+input[type="checkbox"] {
+  width: 1em;
+  height: 1em;
+}
+
+input[type="number"] {
+  width: 6em;
+}
+
+#bar, #controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+#info {
+  flex-basis: 100%;
+  color: #aaa;
+}
+
+#dirty {
+  color: #f6a33b;
+}
+
+#status.error {
+  color: #ff6b6b;
+}
+
+#panes, #hists {
+  display: flex;
+  gap: 8px;
+}
+
+figure {
+  margin: 0;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+figcaption {
+  color: #aaa;
+}
+
+.pane {
+  background: #000;
+  overflow: hidden;
+}
+
+.pane img {
+  display: block;
+  width: 100%;
+  image-rendering: pixelated;
+}
+
+/* `display: block` above would otherwise override the hidden attribute, which
+   is how Space swaps the right pane between tuned and original */
+.pane img[hidden] {
+  display: none;
+}
+
+/* 1:1: both panes scroll together over the full-resolution still */
+#panes.zoom .pane {
+  overflow: auto;
+  height: 70vh;
+}
+
+#panes.zoom .pane img {
+  width: auto;
+  max-width: none;
+}
+
+#readout {
+  color: #aaa;
+  min-height: 1.2em;
+}
+
+#params label {
+  margin-right: 14px;
+}
+
+#params input[type="range"] {
+  width: 8em;
+  vertical-align: middle;
+}
+
+canvas {
+  width: 100%;
+  background: #1b1b1b;
+}
+
+.blk {
+  color: #4ea3ff;
+}
+
+.wht {
+  color: #f6a33b;
+}
+
+.crv {
+  color: #ff5d5d;
+}
+
+#keys {
+  color: #888;
+}

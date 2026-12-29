@@ -1,9 +1,21 @@
-# Byte-compiled / optimized / DLL files
+# Project layout (see docs/code-structure.md): data/inputs is checked in, caches are not
+# The PDS archive volumes (~33 GB): download them yourself (see docs/setup.md).
+# A directory or a symlink to one, so no trailing slash.
+/source_files
+data/cache/
+data/external/
+output/
+/scratch/
+vm_outputs/
 
-
-data/
+# Renders: no images or video in git
 *.png
+# Figures that checked-in docs show or cite are the exception
+!/turns/46/curve_shapes.png
+!/turns/50/seam_example_888_896.png
 *.mp4
+
+# Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
 *$py.class
@@ -200,9 +212,9 @@ cython_debug/
 .abstra/
 
 # Visual Studio Code
-#   Visual Studio Code specific template is maintained in a separate VisualStudioCode.gitignore 
+#   Visual Studio Code specific template is maintained in a separate VisualStudioCode.gitignore
 #   that can be found at https://github.com/github/gitignore/blob/main/Global/VisualStudioCode.gitignore
-#   and can be added to the global gitignore or merged into this file. However, if you prefer, 
+#   and can be added to the global gitignore or merged into this file. However, if you prefer,
 #   you could uncomment the following to ignore the entire vscode folder
 # .vscode/
 

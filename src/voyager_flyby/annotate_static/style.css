@@ -1,0 +1,106 @@
+body {
+  background: #111;
+  color: #ddd;
+  font-family: monospace;
+  font-size: 26px; /* twice the browser's 13px monospace default */
+  margin: 0;
+  padding: 8px;
+  /* the page fills the window exactly; app.js fits the two images to what is left */
+  box-sizing: border-box;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+button, select, input {
+  font: inherit;
+}
+
+input[type="checkbox"] {
+  width: 1em;
+  height: 1em;
+}
+
+#bar, #controls {
+  flex: none;
+}
+
+#controls p {
+  margin: 6px 0;
+}
+
+#bar, #controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+main {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+main section {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+main h2 {
+  font-size: 1em;
+  font-weight: normal;
+  color: #888;
+  margin: 0;
+  padding-bottom: 4px;
+}
+
+canvas {
+  background: #000;
+  box-sizing: border-box;
+  display: block;
+  border: 1px solid #333;
+  cursor: grab;
+}
+
+canvas:active {
+  cursor: grabbing;
+}
+
+button {
+  background: #222;
+  color: #ddd;
+  border: 1px solid #555;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+
+button:hover {
+  background: #333;
+}
+
+input[type="number"] {
+  width: 4em;
+  background: #000;
+  color: #ddd;
+  border: 1px solid #555;
+}
+
+#status {
+  color: #6c6;
+}
+
+#status.error {
+  color: #e66;
+}
+
+#mark-bad {
+  border-color: #a44;
+}
+
+#mark-bad.marked {
+  background: #622;
+}

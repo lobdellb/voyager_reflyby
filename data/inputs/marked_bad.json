@@ -1,0 +1,278 @@
+{
+ "format": 1,
+ "description": "Frames marked bad in the annotation tool (inv annotate-jumps). QC flags them bad after `inv mark-dirty qc`.",
+ "marks": {
+  "C3255413_GEOMED": {
+   "frame": 105,
+   "image_time": "1980-08-25 07:55:46+00:00",
+   "instrument": "IMAGING SCIENCE SUBSYSTEM - NARROW ANGLE",
+   "filter": "UV",
+   "review_kind": "no_links",
+   "marked_at": "2026-11-11T04:28:57+00:00"
+  },
+  "C3258735_GEOMED": {
+   "frame": 170,
+   "image_time": "1980-08-26 10:37:22+00:00",
+   "instrument": "IMAGING SCIENCE SUBSYSTEM - NARROW ANGLE",
+   "filter": "UV",
+   "review_kind": "no_links",
+   "marked_at": "2026-11-11T04:29:16+00:00"
+  },
+  "C3264637_GEOMED": {
+   "frame": 285,
+   "image_time": "1980-08-28 09:50:58+00:00",
+   "instrument": "IMAGING SCIENCE SUBSYSTEM - NARROW ANGLE",
+   "filter": "UV",
+   "review_kind": "no_links",
+   "marked_at": "2026-11-11T04:29:36+00:00"
+  },
+  "C3274135_GEOMED": {
+   "frame": 469,
+   "image_time": "1980-08-31 13:49:22+00:00",
+   "instrument": "IMAGING SCIENCE SUBSYSTEM - NARROW ANGLE",
+   "filter": "UV",
+   "review_kind": "few_links",
+   "marked_at": "2026-11-11T04:29:42+00:00"
+  },
+  "C3274409_GEOMED": {
+   "frame": 474,
+   "image_time": "1980-08-31 15:52:34+00:00",
+   "instrument": "IMAGING SCIENCE SUBSYSTEM - NARROW ANGLE",
+   "filter": "UV",
+   "review_kind": "few_links",
+   "marked_at": "2026-11-11T04:29:51+00:00"
+  },
+  "C3278747_GEOMED": {
+   "frame": 557,
+   "image_time": "1980-09-02 02:46:58+00:00",
+   "instrument": "IMAGING SCIENCE SUBSYSTEM - NARROW ANGLE",
+   "filter": "UV",
+   "review_kind": "few_links",
+   "marked_at": "2026-11-11T04:29:59+00:00"
+  },
+  "C3279529_GEOMED": {
+   "frame": 572,
+   "image_time": "1980-09-02 08:56:34+00:00",
+   "instrument": "IMAGING SCIENCE SUBSYSTEM - NARROW ANGLE",
+   "filter": "UV",
+   "review_kind": "no_links",
+   "marked_at": "2026-11-11T04:30:19+00:00"
+  },
+  "C3282343_GEOMED": {
+   "frame": 626,
+   "image_time": "1980-09-03 07:31:46+00:00",
+   "instrument": "IMAGING SCIENCE SUBSYSTEM - NARROW ANGLE",
+   "filter": "UV",
+   "review_kind": "few_links",
+   "marked_at": "2026-11-11T04:30:27+00:00"
+  },
+  "C3287503_GEOMED": {
+   "frame": 726,
+   "image_time": "1980-09-05 00:35:46+00:00",
+   "instrument": "IMAGING SCIENCE SUBSYSTEM - NARROW ANGLE",
+   "filter": "UV",
+   "review_kind": "no_links",
+   "marked_at": "2026-11-11T04:30:47+00:00"
+  },
+  "C3288519_GEOMED": {
+   "frame": 745,
+   "image_time": "1980-09-05 08:48:34+00:00",
+   "instrument": "IMAGING SCIENCE SUBSYSTEM - NARROW ANGLE",
+   "filter": "UV",
+   "review_kind": "few_links",
+   "marked_at": "2026-11-11T04:30:53+00:00"
+  },
+  "C3289027_GEOMED": {
+   "frame": 755,
+   "image_time": "1980-09-05 12:54:58+00:00",
+   "instrument": "IMAGING SCIENCE SUBSYSTEM - NARROW ANGLE",
+   "filter": "UV",
+   "review_kind": "no_links",
+   "marked_at": "2026-11-11T04:31:12+00:00"
+  },
+  "C3291841_GEOMED": {
+   "frame": 790,
+   "image_time": "1980-09-06 11:30:10+00:00",
+   "instrument": "IMAGING SCIENCE SUBSYSTEM - NARROW ANGLE",
+   "filter": "UV",
+   "review_kind": "no_links",
+   "marked_at": "2026-11-10T03:19:10+00:00"
+  },
+  "C3292349_GEOMED": {
+   "frame": 800,
+   "image_time": "1980-09-06 15:36:34+00:00",
+   "instrument": "IMAGING SCIENCE SUBSYSTEM - NARROW ANGLE",
+   "filter": "UV",
+   "review_kind": "no_links",
+   "marked_at": "2026-11-10T03:19:13+00:00"
+  },
+  "C3293405_GEOMED": {
+   "frame": 820,
+   "image_time": "1980-09-06 23:49:22+00:00",
+   "instrument": "IMAGING SCIENCE SUBSYSTEM - NARROW ANGLE",
+   "filter": "UV",
+   "review_kind": "few_links",
+   "marked_at": "2026-11-11T04:31:18+00:00"
+  },
+  "C3294421_GEOMED": {
+   "frame": 839,
+   "image_time": "1980-09-07 08:02:10+00:00",
+   "instrument": "IMAGING SCIENCE SUBSYSTEM - NARROW ANGLE",
+   "filter": "UV",
+   "review_kind": "few_links",
+   "marked_at": "2026-11-11T04:31:26+00:00"
+  },
+  "C3294655_GEOMED": {
+   "frame": 844,
+   "image_time": "1980-09-07 10:05:22+00:00",
+   "instrument": "IMAGING SCIENCE SUBSYSTEM - NARROW ANGLE",
+   "filter": "UV",
+   "review_kind": "few_links",
+   "marked_at": "2026-11-11T04:31:41+00:00"
+  },
+  "C3295437_GEOMED": {
+   "frame": 859,
+   "image_time": "1980-09-07 16:14:58+00:00",
+   "instrument": "IMAGING SCIENCE SUBSYSTEM - NARROW ANGLE",
+   "filter": "UV",
+   "review_kind": "few_links",
+   "marked_at": "2026-11-11T04:31:49+00:00"
+  },
+  "C3300557_GEOMED": {
+   "frame": 957,
+   "image_time": "1980-09-09 09:18:58+00:00",
+   "instrument": "IMAGING SCIENCE SUBSYSTEM - NARROW ANGLE",
+   "filter": "UV",
+   "review_kind": "no_links",
+   "marked_at": "2026-11-10T03:19:15+00:00"
+  },
+  "C3321351_GEOMED": {
+   "frame": 1754,
+   "image_time": "1980-09-16 07:38:10+00:00",
+   "instrument": "IMAGING SCIENCE SUBSYSTEM - NARROW ANGLE",
+   "filter": "UV",
+   "review_kind": "few_links",
+   "marked_at": "2026-11-11T04:32:13+00:00"
+  },
+  "C3326511_GEOMED": {
+   "frame": 1853,
+   "image_time": "1980-09-18 00:42:10+00:00",
+   "instrument": "IMAGING SCIENCE SUBSYSTEM - NARROW ANGLE",
+   "filter": "UV",
+   "review_kind": "no_links",
+   "marked_at": "2026-11-10T03:19:56+00:00"
+  },
+  "C3329325_GEOMED": {
+   "frame": 1906,
+   "image_time": "1980-09-18 23:17:22+00:00",
+   "instrument": "IMAGING SCIENCE SUBSYSTEM - NARROW ANGLE",
+   "filter": "UV",
+   "review_kind": "few_links",
+   "marked_at": "2026-11-11T04:32:20+00:00"
+  },
+  "C3338315_GEOMED": {
+   "frame": 2081,
+   "image_time": "1980-09-21 23:09:22+00:00",
+   "instrument": "IMAGING SCIENCE SUBSYSTEM - NARROW ANGLE",
+   "filter": "UV",
+   "review_kind": "no_links",
+   "marked_at": "2026-11-10T03:20:00+00:00"
+  },
+  "C3338549_GEOMED": {
+   "frame": 2086,
+   "image_time": "1980-09-22 01:12:34+00:00",
+   "instrument": "IMAGING SCIENCE SUBSYSTEM - NARROW ANGLE",
+   "filter": "UV",
+   "review_kind": "no_links",
+   "marked_at": "2026-11-10T03:20:03+00:00"
+  },
+  "C3339331_GEOMED": {
+   "frame": 2101,
+   "image_time": "1980-09-22 07:22:10+00:00",
+   "instrument": "IMAGING SCIENCE SUBSYSTEM - NARROW ANGLE",
+   "filter": "UV",
+   "review_kind": "few_links",
+   "marked_at": "2026-11-11T04:32:44+00:00"
+  },
+  "C3339605_GEOMED": {
+   "frame": 2106,
+   "image_time": "1980-09-22 09:25:22+00:00",
+   "instrument": "IMAGING SCIENCE SUBSYSTEM - NARROW ANGLE",
+   "filter": "UV",
+   "review_kind": "few_links",
+   "marked_at": "2026-11-11T04:32:51+00:00"
+  },
+  "C3342145_GEOMED": {
+   "frame": 2156,
+   "image_time": "1980-09-23 05:57:22+00:00",
+   "instrument": "IMAGING SCIENCE SUBSYSTEM - NARROW ANGLE",
+   "filter": "UV",
+   "review_kind": "few_links",
+   "marked_at": "2026-11-11T04:32:58+00:00"
+  },
+  "C3342419_GEOMED": {
+   "frame": 2161,
+   "image_time": "1980-09-23 08:00:34+00:00",
+   "instrument": "IMAGING SCIENCE SUBSYSTEM - NARROW ANGLE",
+   "filter": "UV",
+   "review_kind": "few_links",
+   "marked_at": "2026-11-11T04:33:05+00:00"
+  },
+  "C3375251_GEOMED": {
+   "frame": 2790,
+   "image_time": "1980-10-04 06:50:10+00:00",
+   "instrument": "IMAGING SCIENCE SUBSYSTEM - NARROW ANGLE",
+   "filter": "UV",
+   "review_kind": "few_links",
+   "marked_at": "2026-11-11T04:33:12+00:00"
+  },
+  "C3387329_GEOMED": {
+   "frame": 3025,
+   "image_time": "1980-10-08 07:20:34+00:00",
+   "instrument": "IMAGING SCIENCE SUBSYSTEM - NARROW ANGLE",
+   "filter": "UV",
+   "review_kind": "no_links",
+   "marked_at": "2026-11-10T03:20:35+00:00"
+  },
+  "C3492625_GEOMED": {
+   "frame": 5056,
+   "image_time": "1980-11-12 09:38:58+00:00",
+   "instrument": "IMAGING SCIENCE SUBSYSTEM - WIDE ANGLE",
+   "filter": "BLUE",
+   "review_kind": "few_links",
+   "marked_at": "2026-11-11T05:40:00+00:00"
+  },
+  "C3492632_GEOMED": {
+   "frame": 5027,
+   "image_time": "1980-11-12 09:44:34+00:00",
+   "instrument": "IMAGING SCIENCE SUBSYSTEM - WIDE ANGLE",
+   "filter": "VIOLET",
+   "review_kind": null,
+   "marked_at": "2026-11-18T02:56:11+00:00"
+  },
+  "C3492639_GEOMED": {
+   "frame": 5027,
+   "image_time": "1980-11-12 09:50:10+00:00",
+   "instrument": "IMAGING SCIENCE SUBSYSTEM - WIDE ANGLE",
+   "filter": "GREEN",
+   "review_kind": null,
+   "marked_at": "2026-12-18T10:53:30+00:00"
+  },
+  "C3532224_GEOMED": {
+   "frame": 6099,
+   "image_time": "1980-11-25 14:26:11+00:00",
+   "instrument": "IMAGING SCIENCE SUBSYSTEM - WIDE ANGLE",
+   "filter": "CLEAR",
+   "review_kind": "no_links",
+   "marked_at": "2026-11-10T04:01:54+00:00"
+  },
+  "C3578121_GEOMED": {
+   "frame": 8172,
+   "image_time": "1980-12-10 21:38:11+00:00",
+   "instrument": "IMAGING SCIENCE SUBSYSTEM - NARROW ANGLE",
+   "filter": "UV",
+   "review_kind": "no_links",
+   "marked_at": "2026-11-10T04:02:53+00:00"
+  }
+ }
+}

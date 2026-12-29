@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Dwell still tuning</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="bar">
+  <span id="count"></span>
+  <select id="still" title="the menu: ✓ tuned, ● selected for the dwell section"></select>
+  <label title="the menu and ←/→ go through the selected stills only, as saved"><input id="onlySelected" type="checkbox" autocomplete="off"> show only selected</label>
+  <label><input id="selected" type="checkbox"> selected</label>
+  <button id="save" title="Ctrl+S">save</button>
+  <span id="dirty"></span>
+  <span id="status"></span>
+  <div id="info"></div>
+</header>
+
+<section id="panes">
+  <figure>
+    <figcaption>original: linear 1%/99%</figcaption>
+    <div class="pane" id="paneL"><img id="imgL" alt="original"></div>
+  </figure>
+  <figure>
+    <figcaption id="capR">tuned</figcaption>
+    <div class="pane" id="paneR"><img id="imgR" alt="tuned"><img id="imgRalt" alt="original" hidden></div>
+  </figure>
+</section>
+<div id="readout">&nbsp;</div>
+
+<section id="controls">
+  <label>curve <select id="curve"></select></label>
+  <span id="params"></span>
+  <label>black <input id="black" type="number" step="1"></label>
+  <label>white <input id="white" type="number" step="1"></label>
+  <button id="resetPoints" title="back to the film's 1%/99% points">1%/99%</button>
+  <button id="untune" title="linear at 1%/99%, saved as untuned">untuned</button>
+  <label><input id="logCounts" type="checkbox"> log counts</label>
+</section>
+
+<section id="hists">
+  <figure>
+    <figcaption>before (DN): <span class="blk">black</span> <span class="wht">white</span> <span class="crv">curve</span></figcaption>
+    <canvas id="histBefore" width="900" height="300"></canvas>
+  </figure>
+  <figure>
+    <figcaption>after (0–255)</figcaption>
+    <canvas id="histAfter" width="900" height="300"></canvas>
+  </figure>
+</section>
+
+<p id="keys">
+  A/Z black up/down · S/X white up/down (one grey level; Shift ×10) ·
+  Space blink · 1 zoom 1:1 · L log counts · ←/→ previous/next · Ctrl+S save
+</p>
+<script src="app.js"></script>
+</body>
+</html>

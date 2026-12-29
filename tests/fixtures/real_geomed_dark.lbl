@@ -1,0 +1,76 @@
+PDS_VERSION_ID                  = PDS3
+RECORD_TYPE                     = FIXED_LENGTH
+RECORD_BYTES                    = 2000
+FILE_RECORDS                    = 1001
+^VICAR_HEADER                   = ("C2783018_GEOMED.IMG", 1)
+^IMAGE                          = ("C2783018_GEOMED.IMG", 2)
+
+DATA_SET_ID                     = "VG1/VG2-S-ISS-2/3/4/6-PROCESSED-V1.1"
+PRODUCT_ID                      = "C2783018_GEOMED.IMG"
+PRODUCT_CREATION_TIME           = 2012-05-01T16:00:00
+SOURCE_PRODUCT_ID               = ("C2783018_CALIB.IMG",
+                                   "C2783018_GEOMA.DAT")
+PRODUCT_TYPE                    = GEOMETRICALLY_CORRECTED_IMAGE
+
+/* Image Description  */
+
+INSTRUMENT_HOST_NAME            = "VOYAGER 1"
+INSTRUMENT_HOST_ID              = VG1
+INSTRUMENT_NAME                 = "IMAGING SCIENCE SUBSYSTEM - NARROW ANGLE"
+INSTRUMENT_ID                   = "ISSN"
+MISSION_PHASE_NAME              = "SATURN ENCOUNTER"
+TARGET_NAME                     = "DARK"
+IMAGE_ID                        = "0000Z1+000"
+IMAGE_NUMBER                    = "27830.18"
+IMAGE_TIME                      = "UNK"
+EARTH_RECEIVED_TIME             = 1980-03-20T21:42:23
+SCAN_MODE_ID                    = "3:1"
+SHUTTER_MODE_ID                 = "BODARK"
+GAIN_MODE_ID                    = "LOW"
+EDIT_MODE_ID                    = "1:1"
+FILTER_NAME                     = "CLEAR"
+FILTER_NUMBER                   = "0"
+EXPOSURE_DURATION               = 15.360 <SECOND>
+
+START_TIME                      = "UNK"
+STOP_TIME                       = "UNK"
+SPACECRAFT_CLOCK_START_COUNT    = "27830:17:544"
+SPACECRAFT_CLOCK_STOP_COUNT     = "27830:18:001"
+
+NOTE                            =
+"Dark current calibration."
+
+DESCRIPTION                     = "This image is the result of geometrically
+correcting the corresponding CALIB image (C2783018_CALIB.IMG). It was created
+using the VICAR software package on a Compaq Alpha running OpenVMS. Routine
+GEOMA was used to remove the instrinsic distortion of the Voyager cameras by
+resampling the image onto a 1000x1000 grid. The routine uses the tabulation of
+reseau marking locations found in the corresponding RESLOC output file
+C2783018_GEOMA.DAT.
+
+See file DOCUMENT/PROCESSING.TXT for more information about the image
+processing history."
+
+OBJECT                          = VICAR_HEADER
+  HEADER_TYPE                   = VICAR
+  BYTES                         = 2000
+  RECORDS                       = 1
+  INTERCHANGE_FORMAT            = ASCII
+  DESCRIPTION                   = "VICAR format label for the image."
+END_OBJECT                      = VICAR_HEADER
+
+OBJECT                          = IMAGE
+  LINES                         = 1000
+  LINE_SAMPLES                  = 1000
+  SAMPLE_TYPE                   = LSB_INTEGER
+  SAMPLE_BITS                   = 16
+  SAMPLE_DISPLAY_DIRECTION      = RIGHT
+  LINE_DISPLAY_DIRECTION        = DOWN
+  HORIZONTAL_PIXEL_FOV          = 4.4960E-04 <DEGREE>
+  VERTICAL_PIXEL_FOV            = 4.4960E-04 <DEGREE>
+  HORIZONTAL_FOV                = 0.4496     <DEGREE>
+  VERTICAL_FOV                  = 0.4496     <DEGREE>
+  REFLECTANCE_SCALING_FACTOR    = 3.3450E-05
+END_OBJECT                      = IMAGE
+
+END
