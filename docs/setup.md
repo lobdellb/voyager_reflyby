@@ -6,18 +6,49 @@ archives, and the data the pipeline downloads by itself. Building the film is in
 
 ## Software
 
-- **Linux.** It is the only platform the pipeline has been run on.
-- **Python 3.12** and **[uv](https://docs.astral.sh/uv/)**. From the repo root,
-  `uv sync` installs every other dependency into `.venv/`, including
-  [invoke](https://www.pyinvoke.org/), the task runner. Run everything through
-  uv: `uv run inv <task>`, `uv run pytest`.
-- **ffmpeg**, to encode the videos. The one on `PATH` is used if there is one;
-  otherwise the static build that the `imageio-ffmpeg` dependency provides. If
-  neither exists, a render still completes and keeps its PNG frames; only the
-  final encode fails.
-- **pre-commit**, only if you will change the code: `pre-commit install` once,
-  after which every commit runs the formatter, the linter and the full test
-  suite (`CONTRIBUTING.md`).
+- **Linux on x86-64.** It is the only platform the pipeline has been run on.
+  Package names below are Debian and Ubuntu's unless stated.
+- **git** to clone the repo, and **curl** to download the source archives.
+- **[uv](https://docs.astral.sh/uv/)**, which manages Python and every
+  dependency:
+
+  ```bash
+  curl -LsSf https://astral.sh/uv/install.sh | sh
+  ```
+
+  uv 0.12 is in use. An older uv may fail to read `uv.lock`; `uv self update`
+  fixes that.
+- **Python 3.12.** `.python-version` pins it, and other versions are untested.
+  Nothing to install: if the machine has no Python 3.12, uv downloads one for
+  this project. From the repo root, `uv sync` installs every other dependency
+  into `.venv/`, including [invoke](https://www.pyinvoke.org/), the task runner.
+  Run everything through uv: `uv run inv <task>`, `uv run pytest`.
+- **ffmpeg with the libx264 encoder**, to encode the videos. Usually nothing to
+  install: the `imageio-ffmpeg` dependency brings a static build that has it.
+  But an ffmpeg on `PATH` is used in preference to it, and some distributions
+  build theirs without libx264 (Fedora's `ffmpeg-free`, for one). If
+  `ffmpeg -hide_banner -encoders | grep libx264` prints nothing, remove that
+  ffmpeg from `PATH` or replace it with one that has libx264. A failed encode
+  keeps the render's PNG frames, so only the encode needs repeating.
+- **The DejaVu Sans Mono font** (`fonts-dejavu-core`; `dejavu-sans-mono-fonts`
+  on Fedora, `ttf-dejavu` on Arch). The greyscale export draws its captions and
+  overlay labels with it, and without it stops at the start with an error naming
+  `DejaVuSansMono.ttf`. The colour film does not need it.
+- **A web browser**, for the interactive tools and the diagnostic notebooks
+  (`docs/reference/tools.md`). They listen on `127.0.0.1` only: the pin tool on
+  port 5057, the dwell-still tuning tool on 5058 and the marimo notebooks on 2718.
+  On a machine you reach over SSH, forward the port:
+  `ssh -L 5057:127.0.0.1:5057 <host>`, then open `http://127.0.0.1:5057/`.
+- **Network access**, for `uv sync`, the archives, and the downloads of the first
+  run (*Data the pipeline downloads*, below).
+- **pre-commit**, only if you will change the code: `uv tool install pre-commit`,
+  then `pre-commit install` in the repo once. After that every commit runs the
+  formatter, the linter and the full test suite (`CONTRIBUTING.md`).
+
+**Memory and cores.** No minimum has been measured. Two stages, `orb_features`
+and `orb_matches`, split their work over `ORB_WORKERS` processes (2 by default,
+in `src/voyager_flyby/config.py`); raising it on a machine with more cores
+changes their speed, not their output.
 
 ## Disk space
 
@@ -107,4 +138,7 @@ uv run inv test       # the default test suite: no archives or network needed
 ```
 
 The default test suite uses only small fixtures in `tests/fixtures/`, so it
-passes before any archive has been downloaded.
+passes before any archive has been downloaded. It renders through the greyscale
+export, so a missing font shows up here as failures in `tests/test_export.py`
+naming `DejaVuSansMono.ttf`. It does not check the ffmpeg on `PATH`; use the
+`grep libx264` check above.

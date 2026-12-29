@@ -27,7 +27,8 @@ Each render writes a new folder under `output/` holding the frames and
 
 ## Quick start
 
-On Linux with Python 3.12 and [uv](https://docs.astral.sh/uv/), and the source
+On Linux, with the software in `docs/setup.md` installed (chiefly
+[uv](https://docs.astral.sh/uv/) and the DejaVu Sans Mono font) and the source
 archives downloaded into `source_files/` (`docs/setup.md` says how):
 
 ```bash
