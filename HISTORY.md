@@ -1,8 +1,8 @@
 # History: what was tried
 
 What this project tried, what came of each attempt, and where the details are.
-`SPEC.md` describes the system as it is, and `KNOWN_ISSUES.md` lists what is wrong
-with it. This file holds everything that was built or tested and then dropped,
+The manuals in `docs/` describe the system as it is, and `KNOWN_ISSUES.md` lists
+what is wrong with it. This file holds everything that was built or tested and then dropped,
 replaced or declined. It exists so that an idea is not re-proposed by accident,
 and so that one can be picked up again on purpose.
 
@@ -11,8 +11,8 @@ alignment, rotation, brightness, flicker, colour, bad frames, dwell stills or
 pacing. If an idea is already here, say so, and say what is different this time.
 
 **Keeping it current.** When a turn drops, replaces or declines an approach, the
-build adds or updates its entry here, as it does for `SPEC.md` and
-`KNOWN_ISSUES.md`. Entries are short: what was tried, what happened, why it
+build adds or updates its entry here, as it does for the docs and
+`KNOWN_ISSUES.md` (`AGENTS.md`, step 7 of the workflow). Entries are short: what was tried, what happened, why it
 stopped, and where the record is. A verdict quoted in an entry is Bryce's, from
 watching a render. A number is a measurement.
 
@@ -101,7 +101,8 @@ where Saturn should be, but its frame-to-frame disagreement runs to a p90 of 40 
 and a maximum of 81 px on a 205 px Saturn (`KI-5`), so it cannot hold Saturn
 still on its own. What works now is the base from SPICE, ORB links between
 neighbouring frames, one least-squares solve over the whole film, and hand pins
-inside that solve (`SPEC.md`, *Geometry model* and *ORB alignment*).
+inside that solve (`docs/code-structure.md`, *Geometry model*, and
+`docs/reference/stages.md`, *ORB alignment*).
 
 ### Hough circles (build1)
 - **Tried:** OpenCV's Hough circle transform on blurred, contrast-clipped 8-bit
@@ -450,3 +451,48 @@ each verdict a reason and a note.
 ### Registration notebooks (turn 20)
 A three-frame inspector and a detector for exponential-decay patterns, in
 `notebook-centering`. Retired with `register` in turn 42 (`KI-33`).
+
+### A stage that wrote only at the end, and unchecked scripted edits (turn 17)
+Moved here on 2026-12-27 from a per-turn section of `KNOWN_ISSUES.md`.
+
+The stage originally held every result in memory and wrote at the end, so it was
+not resumable — against the architecture's own rule that every stage is. Three
+runs were killed part-way and the first two lost everything, about ten minutes
+each. It is now two phases: the per-pair correlation commits as it goes, and the
+integrate-and-high-pass step re-derives from stored values.
+
+Two edits also went in by scripted string replacement **without** the
+`assert old in s` that `AGENTS.md` then required after `KI-10`. One of them silently
+did nothing — a schema block that had been reformatted since — and surfaced only
+when a test failed on a missing column. The rule exists because of turn 6 and it
+was still worth following.
+
+### A full reset, including the network downloads (2026-11-22): declined
+A plan (`full_reset.md`) to prove the film rebuilds from nothing had two tiers:
+wipe the derived cache and rebuild from the archives (tier A), or also delete
+`data/external/` and re-fetch OPUS, Horizons and SPICE from the network (tier B).
+Tier B was declined, not just deferred: the responses are static, so
+re-fetching them proves only that the OPUS API is reachable today, at the cost of
+about 17,400 sequential requests of unpredictable duration. Tier A was never run
+as written; its procedure, corrected, is now in `docs/building-the-film.md`, and
+the plan file was deleted on 2026-12-27 (it is in commit `073bcda`). Two things
+in it were wrong by then: it imported the hand pins after `run-all`, which leaves
+`orb_solve` stale, and its plain `inv export` renders the `basic` recipe rather
+than the stabilized film.
+
+### The documentation (2026-12-27): one spec split into manuals
+Until 2026-12-27 the system was described by one living `SPEC.md` (about 3,100
+lines), grown turn by turn from `turns/2/build.md`. It had come to hold goals,
+architecture, every stage, the tools, a catalogue of the test files, a task
+reference, a summary of the known issues and the future-work list, with turn
+numbers and `KI` ids throughout, and several of its facts had drifted from other
+files that repeated them. It was split into `docs/design.md`,
+`docs/how-it-works.md`, `docs/setup.md`, `docs/building-the-film.md`,
+`docs/operating.md`, `docs/code-structure.md` and `docs/reference/`, which
+together are now the spec. `AGENTS.md` keeps the turn workflow and says what the
+spec is; the rules for code and for keeping the docs apart moved to
+`CONTRIBUTING.md`, and the future work to `FUTURE_WORK.md`. The test-file catalogue and the
+per-flag task reference were dropped in favour of the tests themselves and
+`inv --help`. `full_reset.md` and `where_to_go_next.md` were deleted (merged
+into `docs/building-the-film.md` and `FUTURE_WORK.md`). Frozen turns that cite
+`SPEC.md` sections resolve in commit `073bcda`, the last that has it.

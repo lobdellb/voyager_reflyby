@@ -1,5 +1,5 @@
-# Project layout (see CLAUDE.md): data/inputs is checked in, caches are not
-# The PDS archive volumes (~33 GB): download them yourself (see README.md).
+# Project layout (see docs/code-structure.md): data/inputs is checked in, caches are not
+# The PDS archive volumes (~33 GB): download them yourself (see docs/setup.md).
 # A directory or a symlink to one, so no trailing slash.
 /source_files
 data/cache/

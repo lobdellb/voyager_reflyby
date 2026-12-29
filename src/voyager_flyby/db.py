@@ -108,7 +108,7 @@ def ensure_columns(conn: sqlite3.Connection, table: str, columns: dict[str, str]
     """Append any of `columns` ({name: SQL type}) the table lacks. Returns those added.
 
     The one exception to "a schema change means drop and re-run" (turn 35),
-    the same kind SPEC already makes for indexes: a new **nullable** column
+    the same kind the docs already make for indexes: a new **nullable** column
     changes no stored value, so it can be added in place. `ALTER TABLE ... ADD
     COLUMN` appends, so the stage's `COLUMNS` string lists such columns **at
     the end** and `assert_schema` stays exact. Used for the consumed-input

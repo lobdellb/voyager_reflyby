@@ -10,10 +10,14 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 - When a turn closes an issue, set **Status** to `Fixed in turn N` and leave the
   entry in place. The catalog is a record, not a queue — deleting closed entries
   loses the reason a thing is the way it is.
-- This is distinct from `SPEC.md`'s *Deliberately not implemented* section:
+- This is distinct from `docs/design.md`'s *Deliberately not done* section:
   that lists features we chose not to build; this lists things that are wrong,
   compromised, or constrained in what we *did* build.
 
+- Entries written before 2026-12-27 cite `SPEC.md`, which was split that day
+  into `docs/` (`HISTORY.md`, *The documentation*); the last commit holding it
+  is `073bcda`. Entries marked *Rechecked 2026-12-27* were checked against the
+  code and the database that day.
 - Paths under `retired/` (for example `retired/turn42/`) name code that was
   deleted on 2026-12-25; it is in git tag `retired-code-20261225` at those
   paths, and `HISTORY.md` says what it was.
@@ -27,23 +31,23 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-2 | `horizons_state.time` is TDB stored as UTC | Compromise | Open |
 | KI-3 | `horizons_state` is relative to Saturn barycenter, not body centre | Compromise | Open |
 | KI-4 | OPUS geometry covers only 56% of used images; December 1980 absent entirely | Limitation | Superseded in turn 3 |
-| KI-5 | Reconstructed Voyager pointing carries ~40 px of SEDR error | Limitation | Open — frame-to-frame part corrected in turns 18/19; the "~11 px" figure corrected in turn 19 |
-| KI-6 | CoG diagnostics are not comparable across the dataset | Limitation | Open — used deliberately as the drag target since turn 18 |
-| KI-7 | ~3.3% of images take pointing from a neighbouring observation | Limitation | Mitigated in turns 3, 6 |
+| KI-5 | Reconstructed Voyager pointing carries ~40 px of SEDR error | Limitation | Open — frame-to-frame part corrected by the ORB alignment since turn 40; absolute error uncorrected (rechecked 2026-12-27) |
+| KI-6 | CoG diagnostics are not comparable across the dataset | Limitation | Open — the ORB solve's weak pull target since turn 40 (rechecked 2026-12-27) |
+| KI-7 | ~3.3% of images take pointing from a neighbouring observation | Limitation | Mitigated in turns 3, 6, and by the ORB alignment and rotation fix since turn 40 (rechecked 2026-12-27) |
 | KI-8 | Position angles are not exactly perpendicular far off the optical axis | Limitation | Open (benign) |
 | KI-9 | Camera transitions pop Saturn's apparent size by 7.5x | Defect | **Fixed in turn 5** |
 | KI-10 | A silent no-op edit shipped a render that did not match its spec | Defect | **Fixed in turn 6** |
-| KI-11 | Second-moment ring-angle estimation is unreliable across most regimes | Limitation | Open (measurement tool) |
+| KI-11 | Second-moment ring-angle estimation is unreliable across most regimes | Limitation | Open (measurement tool; rechecked 2026-12-27) |
 | KI-12 | C3494104 is a valid faint ring frame that normalization destroys | Defect | Open — small-subject clipping fixed in turn 16 |
 | KI-13 | Passthrough frames interleave with placed ones; the scaled peak never renders | Compromise | **Fixed in turn 11** |
 | KI-14 | The second camera cut trades resolution for framing over 785 frames | Compromise | Open (deliberate) |
 | KI-15 | Excluding the rare filters thins the wide-angle cadence | Compromise | Open (deliberate) |
-| KI-16 | Some C-kernel records are fresh but wrong, putting Saturn thousands of px off-frame | Defect | Open — export half fixed in turn 14 |
+| KI-16 | Some C-kernel records are fresh but wrong, putting Saturn thousands of px off-frame | Defect | Open — export half fixed in turn 14; film placement by the ORB solve since turn 40 (rechecked 2026-12-27) |
 | KI-17 | `saturn_bad_images.json` records a verdict with no reason and no alternative to exclusion | Compromise | **Fixed in turn 11** |
 | KI-18 | GEOMED carries a fixed grid of reseau-removal patches, which smear on sharp edges | Limitation | Open (external) — correlator warning corrected in turn 17; repaired in the colour film (turn 42) except on CLEAR frames; parked (turn 43) |
 | KI-19 | The dwell section may play stills captured outside the window it occupies | Compromise | Open (deliberate; on screen since 2026-12-17 — the section opens with a 11-09 still, accepted for now) |
 | KI-20 | The enabled dwell stills are a seeded-random sample, not a curated cut | Compromise | Fixed in turn 45 |
-| KI-21 | The hand review covers 245 of 17,364 products; the rest is unreviewed | Limitation | Open |
+| KI-21 | The hand review covers 264 of 17,364 products; the rest is unreviewed | Limitation | Open (count corrected 2026-12-27) |
 | KI-22 | The uncovered canvas rendered as a flickering grey, not black | Defect | **Fixed in turn 12** |
 | KI-23 | `--limit` / `--since` / `--until` dropped or misplaced the dwell section | Defect | **Fixed in turn 12** |
 | KI-24 | An unnormalized frame was silently dropped from the film | Defect | **Fixed in turn 12** |
@@ -58,8 +62,8 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-33 | `notebook-centering`'s correlation-surface panel assumes its `df` ordering matches `register`'s chain, unverified per-frame | Compromise | **Retired (turn 42)** — `notebook-centering` was retired with `register` |
 | KI-34 | Registration whitening is now γ=0.25 (was full PHAT); a real improvement on one pair, a real regression on the closing-WA tail | Compromise | **Retired (turn 42)** for the film — the retired `register` stage; the annotation tool's auto-register still uses γ=0.25 |
 | KI-35 | Closing-WA loss of lock (KI-32): an offset clamp and a CoG-proximity prior, measured — unmatched 43%→2.5% on the bad segment, but not a cure | Compromise | **Retired (turn 42)** — concerned the retired `register` stage |
-| KI-36 | Rotation zeroed during untrusted pointing (turn 7) read as a visible tilt snap/wobble; now carries the last trusted value forward instead | Compromise | Fixed in turn 23 for KI-16 clusters; degraded window improved, not closed |
-| KI-37 | The filter-comparison video (`inv filter-compare`) reuses per-image `histogram_norm` normalization, which can mask the absolute brightness differences it exists to show | Compromise | Open, by design (turn 24) |
+| KI-36 | Rotation zeroed during untrusted pointing (turn 7) read as a visible tilt snap/wobble; now carries the last trusted value forward instead | Compromise | Fixed in turn 23 for KI-16 clusters; degraded window corrected by `rotation_fix` since turn 40, not re-judged by eye (rechecked 2026-12-27) |
+| KI-37 | The filter-comparison video (`inv filter-compare`) reuses per-image `histogram_norm` normalization, which can mask the absolute brightness differences it exists to show | Compromise | Open, by design (turn 24); item 6 superseded (rechecked 2026-12-27) |
 | KI-38 | CLEAR frames from 1980-08-23..11-08 (approach) are genuinely overexposed at source — ~4x the passband width of a color filter, shot at longer exposure, not shorter; median disk DN sits at the frame's own 99th percentile | Limitation | Open — measured, not fixed |
 | KI-39 | The synthetic Saturn renderer (`inv synth-compare`) has no fine ring structure beyond the Cassini division, no cloud-band texture, and uses untuned photometry — stated simplifications, not oversights | Compromise | **Retired (turn 42)** — the synthetic renderer was retired (`retired/turn42/`) |
 | KI-40 | `register.prepare_working`'s robust scale estimate is exactly 0 (reporting "no usable pixels") on a synthetic render whose background is >50% exactly-flat black — real frames never trigger this, since sensor noise means "empty" sky always has some variance | Limitation | **Retired (turn 42)** — found by the retired synthetic-Saturn experiments; `register.py` is now used only by auto-register |
@@ -73,25 +77,25 @@ the built system. Carried forward across turns; **not** frozen per-turn.
 | KI-48 | Derived config key sets are wider than necessary (`register` reaches `TILT_*` via `placement` → `scale_schedule`; `register_jump` reaches every correlator key) | Compromise | Open (turn 35) — over-dirtying, accepted |
 | KI-49 | The static config-key scan cannot see dynamic access (`getattr(config, …)`) | Limitation | Open (turn 35) — none in stage-reachable code today |
 | KI-50 | A stage's `VERSION` only changes when someone remembers to bump it | Compromise | Open (turn 35) — geometry diff is the backstop for the geometry layers |
-| KI-51 | Stale stamps are re-dirtied and re-printed on every stage-task call until the stage re-runs, and the dirt is written even when the gate then refuses | Compromise | Open (turn 35) — idempotent but noisy; nothing is stale today (turn 36) |
+| KI-51 | Stale stamps are re-dirtied and re-printed on every stage-task call until the stage re-runs, and the dirt is written even when the gate then refuses | Compromise | Open (turn 35) — idempotent but noisy; nothing stale (rechecked 2026-12-27) |
 | KI-52 | `export.select_frames` survives as a compatibility wrapper for parked code | Compromise | **Fixed in turn 42** — the wrapper was removed with its parked callers |
 | KI-53 | `annotate-jumps` has no `--db`; `register-jump-triage` and `attribution-eval` have no `--allow-stale`, so they are blocked whenever `register` is stale (not the case today) | Compromise | Open — `annotate-jumps` still has no `--db`; the two triage tasks were retired in turn 42 |
 | KI-54 | `scratch/geometry_snapshot.py` is obsolete since the override migration; `inv geometry-snapshot` replaces it | Compromise | **Fixed (2026-12-25)** — the script is deleted |
-| KI-55 | Consumed-input stamps exist only on the geometry layers (`register`, `register_jump`, overrides); a non-cascading recompute of `spice`, `normalize`, `cog` or the base is not detected downstream | Limitation | Open (turn 35) — by scope |
+| KI-55 | Consumed-input stamps exist only on the geometry layers (`register`, `register_jump`, overrides); a non-cascading recompute of `spice`, `normalize`, `cog` or the base is not detected downstream | Limitation | Open (turn 35) — by scope (rechecked 2026-12-27) |
 | KI-56 | Turn 35 brief Q4's read-only view unioning the layers, and a standard column set across layer tables, were never built; the plan dropped them without saying so | Compromise | Open (turn 36) — recorded, not scheduled |
 | KI-57 | `filter_compare.candidate_frames` places frames by its own SQL rather than the composer, so its frames ignore the rotation fix, the ORB position and hand pins | Compromise | Open (turn 36) — diagnostic tool only; base placement only since 2026-12-25 |
-| KI-58 | The film's frame-to-frame alignment is measurably off where ORB links disagree with it | Limitation | Open (turn 37) — cause not established |
-| KI-59 | Hand pins are imprecise relative to each other and are biased toward `register` | Limitation | Open (turn 37) |
+| KI-58 | The film's frame-to-frame alignment is measurably off where ORB links disagree with it | Limitation | **Retired (rechecked 2026-12-27)** — measured the film as the retired `register` placed it |
+| KI-59 | Hand pins are imprecise relative to each other and are biased toward `register` | Limitation | Open (turn 37; rechecked 2026-12-27) |
 | KI-60 | The ORB trial solves translation only and loses most links in frames 5000–6000 | Compromise | **Retired (turn 42)** — the trial was retired; its denoised ORB run became the turn 40 stages |
 | KI-61 | The feature trials' renders differ from the film, their blemish filter does almost nothing, and SIFT locks onto a pattern fixed to the camera | Compromise | **Retired (turn 42)** — the trials were retired |
 | KI-62 | The frame checks' thresholds are untuned, their indicators cannot see a linked group off-centre, and rotation drift needed a second, stronger solve to rule out | Compromise | **Retired (turn 42)** — the frame checks were retired |
 | KI-63 | The ORB trial's plain preparation lets sky noise take every keypoint on colour-filter frames, and mistakes exact-zero sky pixels for padding | Defect | Fixed in turn 40 — the blurred preparation is the pipeline's (`orb_features`) |
-| KI-64 | A pin's rotation counts as set only beyond 0.01°: a hand rotation that cancels the correction to within that, or a pin rotation under it, is treated as not set | Compromise | Open (turn 40) |
-| KI-65 | The six ORB stages have no diagnostic notebooks, re-hash their inputs on every status check, and keep `register` running though the film no longer reads it | Compromise | Open (turn 40) — `register` retired in turn 42; no notebooks, and the re-hashing remains |
-| KI-66 | 48 of the 109 pins break the new film against their own ORB links; they were placed against `register`'s neighbours | Limitation | Open (turn 40) |
+| KI-64 | A pin's rotation counts as set only beyond 0.01°: a hand rotation that cancels the correction to within that, or a pin rotation under it, is treated as not set | Compromise | Open (turn 40; rechecked 2026-12-27: no current pin sets a rotation) |
+| KI-65 | The six ORB stages have no diagnostic notebooks, re-hash their inputs on every status check, and keep `register` running though the film no longer reads it | Compromise | Open (turn 40) — `register` retired in turn 42; no notebooks, and the re-hashing remains (rechecked 2026-12-27) |
+| KI-66 | 48 of the 109 pins break the new film against their own ORB links; they were placed against `register`'s neighbours | Limitation | Open (turn 40; 40 `pin_conflict` frames on 2026-12-27) |
 | KI-67 | Frames marked bad in the annotation tool are recorded but not removed from the film | Compromise | **Fixed (turn 40)** — `qc` reads `marked_bad.json` |
 | KI-68 | A frame marked bad leaves the film only after `inv mark-dirty qc`, and once it has left, the tool can no longer open it to clear the mark | Limitation | Open (turn 40) |
-| KI-69 | Pins saved before the stale-pin record existed are checked by save times only: one whose unpinned frame-before moved in a re-solve is not flagged | Limitation | Open (turn 40) |
+| KI-69 | Pins saved before the stale-pin record existed are checked by save times only: one whose unpinned frame-before moved in a re-solve is not flagged | Limitation | Open (turn 40; 69 pins without the record on 2026-12-27) |
 | KI-70 | Saturn jumps ~75–110 px at the Dec 1 camera switch: the wide- and narrow-angle sides are separate linked groups with no ORB link between them | Defect | Open (found 2026-11-18) — not a priority (turn 43) |
 | KI-71 | In the colour film, moons show every filter's colour | Compromise | Open (turn 42) — accepted; fixes declined (turn 43) |
 | KI-72 | The colour film's white point is set per group, so its brightness can breathe | Compromise | Open (turn 42) |
@@ -278,12 +282,43 @@ check on the pointing itself.
 Consequence: geometry from kernels is a strong *prior*, not a final answer. Any
 Saturn-centred framing will need an image-based refinement step on top.
 
+**Turn 17 update: the frame-to-frame half is now corrected.** (Moved here from a per-turn section of this file on 2026-12-27; build: `turns/17/plan.md`.)
+
+The ~11 px frame-to-frame component of the SEDR error is measured per frame by
+the `register` stage and removed by the export. **10,645 of 14,468 frames
+(73.6%)** carry a correction, median 4.2 px.
+
+**The ~30 px absolute error is untouched and this issue stays open.**
+Registration deliberately leaves the slow component with SPICE — it corrects
+around the prior rather than replacing it — so the film's overall placement is
+still SEDR's. Only the shake is gone.
+
+**Turns 18 and 19 update: what is corrected, and what is not.** (Moved here likewise; builds: `turns/18/plan.md`, `turns/19/plan.md`.)
+
+Turn 17's claim in this file — 10,645 frames corrected across 1,956 runs — no
+longer describes anything. That design was replaced in turn 18 by a chain, and
+the run-based figures went with it.
+
+The frame-to-frame component is now removed by aligning each frame to its
+predecessor. **The ~38 px absolute SEDR error is untouched and this issue stays
+open**: the chain's absolute placement is set by the centre-of-gravity drag, not
+by SPICE and not by anything better-founded than SPICE.
+
+The entry's own headline number was also wrong; see the correction above.
+
+**Rechecked 2026-12-27.** `register` is retired. The frame-to-frame part of the error is now
+removed by the ORB alignment (turn 40): keypoint matches between neighbouring
+frames and one solve over all of them. That is the image-based refinement the
+*Consequence* paragraph above asks for. The absolute error is still uncorrected:
+where the film sits overall is set by `orb_solve`'s weak pull toward each frame's
+centre of brightness. Stays open for that.
+
 ---
 
 ## KI-6 — CoG diagnostics are not comparable across the dataset
 
 **Category:** Limitation **Status:** Open **Found:** turn 2
-**Where:** `SPEC.md` § Center of gravity → *Limitations*
+**Where:** `docs/reference/stages.md` § Center of gravity → *Limitations*
 
 `cog_spread_px` and `cog_edge_dist_px` cannot be interpreted without Saturn's
 predicted apparent size:
@@ -302,6 +337,33 @@ Saturn's *centre*: it is pulled by the rings, by the lit limb at high phase, and
 by background. Measured against SPICE-predicted positions its direction is
 essentially uncorrelated on far-away frames. It should not be treated as a
 Saturn-position measurement without a better estimator.
+
+**Turn 17 update: no longer blocks item 4.** (Moved here from a per-turn section of this file on 2026-12-27; build: `turns/17/plan.md`.)
+
+`SPEC.md`'s item 4 said `KI-6` "has to be resolved for the CoG half to work".
+There is no CoG half: with SPICE as an absolute anchor there is no chained
+drift for a centroid to correct, so the intensity-weighted centroid — which
+`KI-6` shows is a poor estimator of Saturn's centre — is not used at all. The
+issue remains open as a statement about the `cog` stage's diagnostics; it simply
+is not on this path.
+
+**Turns 18 and 19 update: no longer a blocker, now a load-bearing dependency.** (Moved here likewise; builds: `turns/18/plan.md`, `turns/19/plan.md`.)
+
+Turn 17's note here said the centre of gravity "is not used at all". That is no
+longer true and the reversal is deliberate. Turn 18 chains frames, which drifts,
+and the drift is bled off by pulling the centre point toward the centre of
+gravity with a ~1 s half-life.
+
+So `KI-6`'s warning — that the intensity-weighted centroid is pulled by the rings
+and by the lit limb — is **accepted rather than resolved**. What makes a biased
+estimator usable is the slowness: a consistent bias places Saturn slightly off
+centre, which is invisible, where a fast drag would turn the same bias into
+visible motion. The residual risk is that the bias is not consistent — the target
+moves as the filter changes — and that has not been measured.
+
+**Rechecked 2026-12-27.** The centre of brightness is still in use: `orb_solve` pulls every frame
+weakly toward it (weight 10⁻³), and `rotation_fix` centres frames on it for its
+ring-axis gate. The warning above stands.
 
 ---
 
@@ -379,6 +441,42 @@ investigating a related but separate defect.
 Related: `KI-5` is about pointing being inaccurate *even when fresh*; this entry
 is about not having a fresh record at all.
 
+**Turn 17 update: partially addressed, still open.** (Moved here from a per-turn section of this file on 2026-12-27; build: `turns/17/plan.md`.)
+
+`KI-7` says it "closes when an image-based refinement stage can recover pointing
+for the stale frames directly". That stage now exists, and **329 frames inside
+the degraded-pointing windows are corrected** by it: with no prediction to
+correct, the patch is cut about the frame centre and the search is widened.
+
+Not closed. It covers 329 of the 521 frames in those windows, the corrections
+there are smoothed within short runs rather than anchored to anything absolute,
+and none of it has been judged on screen yet.
+
+**Turns 18 and 19 update: the degraded-pointing window is now a deliberate break.** (Moved here likewise; builds: `turns/18/plan.md`, `turns/19/plan.md`.)
+
+Turn 17 tried to rescue the degraded window by widening the search there and
+reported 329 frames corrected. Turn 19 stops trying, on measurement: the chain
+now **breaks** wherever `centering` changes, which includes both edges of the
+window.
+
+The reason is that the schedule places frames inside the window at the *frame
+centre* and frames outside it on SPICE's prediction. Two frames either side are
+positioned by different rules, so their content does not correspond by
+construction. Measured at that boundary — which is also the October camera cut —
+the correlation scores **−0.04** and demands a 625 canvas px shift. There is
+nothing there to recover.
+
+`KI-7` therefore stays open, and the sentence in it about closing "when an
+image-based refinement stage can recover pointing for the stale frames directly"
+should be read as still outstanding.
+
+**Rechecked 2026-12-27.** The limb fit named above as the candidate fix was rejected (turn 22;
+`HISTORY.md`, *Limb fitting*). Inside the degraded window the film no longer
+depends on the borrowed records: all 91 film frames there are placed by the ORB
+solve, each with good links, and their rotation comes from an accepted
+`rotation_fix` episode covering 1980-10-29 to 10-31 (checked in the database).
+The pointing records themselves are still borrowed, so this stays mitigated
+rather than closed.
 
 ---
 
@@ -553,6 +651,10 @@ without checking the elongation and the artifact content first. A ring-ellipse
 cross-correlation would be the right tool if a numeric estimate is ever needed —
 and is roughly the same machinery that image-based refinement (`KI-5`) will want.
 
+**Rechecked 2026-12-27.** `rotation_fix`'s ring-axis gate (turn 40) does use a second-moment axis,
+with the guards this entry asks for: frames touching the pane edge, or less
+elongated than 1.5, are not used, and the gate compares scatter within an episode
+rather than trusting any one angle.
 
 ---
 
@@ -819,6 +921,12 @@ They are now uniform **0**, a true black. That is `KI-22`'s fix, not the
 pedestal floor; the floor cannot affect a frame in which no source pixel is
 ever pasted.
 
+**Rechecked 2026-12-27.** "Future-work item 4" above was delivered by the ORB alignment (turn 40).
+All 25 contradicted frames are film frames placed by the ORB solve, each with good
+links, so in the film they sit where their neighbours put them rather than at the
+frame centre (checked in the database). The pointing records themselves are still
+wrong, which keeps this open, but the film no longer shows it.
+
 ---
 
 **The export half is fixed in turn 14** (`turns/14/brief.md`, `plan.md`). The
@@ -828,7 +936,7 @@ holds a bright subject too far from the prediction to be Saturn or its rings —
 and where that holds, sets `centering = 'contradicted'`, places the frame centre
 at the canvas centre and applies no rotation. The maths is in
 `voyager_flyby.pointing_check`; the thresholds and the measured gap are in
-`SPEC.md` under *Scale continuity*.
+`docs/reference/stages.md` under *Scale continuity*.
 
 Verified: 25 rows changed and **only** those 25; all 11 frames whose Saturn is
 legitimately off-frame keep `centering = 'saturn'`, `C3494104` (`KI-12`)
@@ -971,6 +1079,43 @@ archived `RESLOC.DAT` tables, which the volumes do supply. That is a much larger
 change than the video needs, and the patches are 2% features. Recorded so the
 grid is not rediscovered as a bug, and so item 4 knows to filter it out.
 
+**Turn 17 update: the correlator warning was wrong, and is corrected.** (Moved here from a per-turn section of this file on 2026-12-27; build: `turns/17/plan.md`.)
+
+`KI-18` warns that "frame-to-frame cross-correlation (future-work item 4) has a
+stationary signal to lock onto ... a correlator that is not high-passed above
+~100 px will find it". That was written from the reseau grid's properties, not
+from a correlation, and **measurement does not support it**.
+
+The zero-shift lock is real — on one measured pair the strongest peak sat at
+exactly (0, 0) with twice the strength of the true shift — but the cause is
+**GEOMA's barrel-shaped zero padding at the frame boundary**, a 100%-contrast
+edge at identical coordinates in every frame. Tested one fix at a time:
+
+| preprocessing | reported shift |
+|---|---|
+| raw, mean removed | **(0, 0)** — wrong |
+| + crop 120 px border | **(0, 0)** — still wrong |
+| + Hann window | (+20, +36) — correct |
+| + Hann window + 9 px smoothing | (+20, +36) — no further change |
+
+Smoothing at 9 px would suppress a 2–5% grid at 100 px pitch and changes nothing,
+so the grid is not what dominates. The reseau residue may still matter for
+sub-pixel accuracy; it is not what makes a correlator report no motion.
+
+`register.prepare` windows rather than high-passes, and
+`test_a_stationary_frame_boundary_does_not_capture_the_answer` is the regression.
+
+**Turns 18 and 19 update: the reseau warning is now unconfirmed twice over.** (Moved here likewise; builds: `turns/18/plan.md`, `turns/19/plan.md`.)
+
+Turn 17 showed the correlator's zero-lock is GEOMA's padding, not the reseau
+grid, but did so at 4:1 downsampling — which would itself suppress a 100 px-pitch
+grid, so the test was not clean. Turn 19 correlates at **1:1**, where nothing
+suppresses it, and the result is the same: a 5 px box blur changed the selected
+shift on **0 of 24 real pairs**.
+
+The grid may still matter for sub-pixel accuracy. It is not what makes a
+correlator report no motion, at either scale.
+
 **Update (2026-11-19, colour composites).**
 - **In colour the patches are coloured spots.** In a colour composite each
   filter frame is pointed differently, so a patch on an edge is usually in one
@@ -992,7 +1137,7 @@ grid is not rediscovered as a bug, and so item 4 knows to filter it out.
 **Update (turn 42).** The repair is in the pipeline for the colour film: the
 `repair_mask` stage builds the two cameras' masks from the archives (identical to
 the prototype's), and `inv export-colour` rebuilds each channel under them
-(`colour.refill`; `SPEC.md` *Repair mask*, *Colour film*). Still not repaired:
+(`colour.refill`; `docs/reference/stages.md` *Repair mask*, `docs/reference/film.md` *The colour film*). Still not repaired:
 the greyscale film, and the colour film's grey CLEAR gap frames, which have only
 one channel to draw on. Where every channel's patches overlap, the archive's
 repaint is kept (uncoloured).
@@ -1005,7 +1150,6 @@ discs. So the remaining spots are the archive's reseau repaints on the
 single-channel CLEAR frames, which `colour.refill` cannot rebuild. Bryce chose
 to give up on them. A fix would need a temporal neighbour (the same patch,
 clean, in another CLEAR frame) rather than a spectral one; not designed.
-
 
 ---
 
@@ -1084,14 +1228,14 @@ Enabling or benching a frame is a one-word edit per entry; no code changes.
 
 ---
 
-## KI-21 — The hand review covers 245 of 17,364 products; the rest is unreviewed
+## KI-21 — The hand review covers 264 of 17,364 products; the rest is unreviewed
 
 **Category:** Limitation **Status:** Open **Found:** turn 11
 **Where:** `data/inputs/image_quality_labels.json`, `src/voyager_flyby/stages/qc.py`
 
 `qc` flags a frame bad iff the labels file gives it `verdict: "bad"`. A product
 absent from the file is not flagged, so **absence means "nobody has looked",
-not "it is fine"** — and that covers 98.6% of the archive.
+not "it is fine"** — and that covers 98.5% of the archive.
 
 This is the only safe rule (the alternative empties the film), but it means the
 quality of the export rests on a review set that was assembled by two biased
@@ -1106,6 +1250,9 @@ unreviewed bulk, so there is currently no way to ask "how many frames across the
 whole archive measure as blank?" without a full sweep. That sweep is cheap — the
 statistics are pure numpy over an already-cached pickle — and is the obvious
 next step if the film shows frames nobody has reviewed.
+
+**Rechecked 2026-12-27.** The title and the figure below said 245 products; the labels file has
+264 (159 good, 105 bad), so 98.5% of the archive is unreviewed. Title corrected.
 
 ---
 
@@ -1558,84 +1705,6 @@ mark-dirty qc` and the `orb_matches` re-run it forces (`KI-68`).
 
 ---
 
-## Turn 17 — what registration changed, per issue
-
-Recorded here rather than as a new `KI`, because turn 17 moved four existing
-issues rather than finding a new defect. Build: `turns/17/plan.md`.
-
-### `KI-5` — the frame-to-frame half is now corrected
-
-The ~11 px frame-to-frame component of the SEDR error is measured per frame by
-the `register` stage and removed by the export. **10,645 of 14,468 frames
-(73.6%)** carry a correction, median 4.2 px.
-
-**The ~30 px absolute error is untouched and this issue stays open.**
-Registration deliberately leaves the slow component with SPICE — it corrects
-around the prior rather than replacing it — so the film's overall placement is
-still SEDR's. Only the shake is gone.
-
-### `KI-6` — no longer blocks item 4
-
-`SPEC.md`'s item 4 said `KI-6` "has to be resolved for the CoG half to work".
-There is no CoG half: with SPICE as an absolute anchor there is no chained
-drift for a centroid to correct, so the intensity-weighted centroid — which
-`KI-6` shows is a poor estimator of Saturn's centre — is not used at all. The
-issue remains open as a statement about the `cog` stage's diagnostics; it simply
-is not on this path.
-
-### `KI-7` — partially addressed, still open
-
-`KI-7` says it "closes when an image-based refinement stage can recover pointing
-for the stale frames directly". That stage now exists, and **329 frames inside
-the degraded-pointing windows are corrected** by it: with no prediction to
-correct, the patch is cut about the frame centre and the search is widened.
-
-Not closed. It covers 329 of the 521 frames in those windows, the corrections
-there are smoothed within short runs rather than anchored to anything absolute,
-and none of it has been judged on screen yet.
-
-### `KI-18` — the correlator warning was wrong, and is corrected
-
-`KI-18` warns that "frame-to-frame cross-correlation (future-work item 4) has a
-stationary signal to lock onto ... a correlator that is not high-passed above
-~100 px will find it". That was written from the reseau grid's properties, not
-from a correlation, and **measurement does not support it**.
-
-The zero-shift lock is real — on one measured pair the strongest peak sat at
-exactly (0, 0) with twice the strength of the true shift — but the cause is
-**GEOMA's barrel-shaped zero padding at the frame boundary**, a 100%-contrast
-edge at identical coordinates in every frame. Tested one fix at a time:
-
-| preprocessing | reported shift |
-|---|---|
-| raw, mean removed | **(0, 0)** — wrong |
-| + crop 120 px border | **(0, 0)** — still wrong |
-| + Hann window | (+20, +36) — correct |
-| + Hann window + 9 px smoothing | (+20, +36) — no further change |
-
-Smoothing at 9 px would suppress a 2–5% grid at 100 px pitch and changes nothing,
-so the grid is not what dominates. The reseau residue may still matter for
-sub-pixel accuracy; it is not what makes a correlator report no motion.
-
-`register.prepare` windows rather than high-passes, and
-`test_a_stationary_frame_boundary_does_not_capture_the_answer` is the regression.
-
-### A process failure worth recording
-
-The stage originally held every result in memory and wrote at the end, so it was
-not resumable — against the architecture's own rule that every stage is. Three
-runs were killed part-way and the first two lost everything, about ten minutes
-each. It is now two phases: the per-pair correlation commits as it goes, and the
-integrate-and-high-pass step re-derives from stored values.
-
-Two edits also went in by scripted string replacement **without** the
-`assert old in s` that `AGENTS.md` requires after `KI-10`. One of them silently
-did nothing — a schema block that had been reformatted since — and surfaced only
-when a test failed on a missing column. The rule exists because of turn 6 and it
-was still worth following.
-
----
-
 ## KI-31 — Registration's confidence measure was evaluated at the negated shift
 
 **Category:** Defect **Status:** **Fixed in turn 19** **Found:** turn 19
@@ -1743,68 +1812,6 @@ correlations. See `KI-34` for the full writeup (real data gaps up to 13h were
 checked and ruled out as the sole cause).
 
 ---
-
-## Turns 18 and 19 — registration rebuilt twice more
-
-Recorded here rather than as new `KI`s, in the same form as the turn-17 section
-above. Builds: `turns/18/plan.md`, `turns/19/plan.md`.
-
-### `KI-5` — what is corrected, and what is not
-
-Turn 17's claim in this file — 10,645 frames corrected across 1,956 runs — no
-longer describes anything. That design was replaced in turn 18 by a chain, and
-the run-based figures went with it.
-
-The frame-to-frame component is now removed by aligning each frame to its
-predecessor. **The ~38 px absolute SEDR error is untouched and this issue stays
-open**: the chain's absolute placement is set by the centre-of-gravity drag, not
-by SPICE and not by anything better-founded than SPICE.
-
-The entry's own headline number was also wrong; see the correction above.
-
-### `KI-6` — no longer a blocker, now a load-bearing dependency
-
-Turn 17's note here said the centre of gravity "is not used at all". That is no
-longer true and the reversal is deliberate. Turn 18 chains frames, which drifts,
-and the drift is bled off by pulling the centre point toward the centre of
-gravity with a ~1 s half-life.
-
-So `KI-6`'s warning — that the intensity-weighted centroid is pulled by the rings
-and by the lit limb — is **accepted rather than resolved**. What makes a biased
-estimator usable is the slowness: a consistent bias places Saturn slightly off
-centre, which is invisible, where a fast drag would turn the same bias into
-visible motion. The residual risk is that the bias is not consistent — the target
-moves as the filter changes — and that has not been measured.
-
-### `KI-7` — the degraded-pointing window is now a deliberate break
-
-Turn 17 tried to rescue the degraded window by widening the search there and
-reported 329 frames corrected. Turn 19 stops trying, on measurement: the chain
-now **breaks** wherever `centering` changes, which includes both edges of the
-window.
-
-The reason is that the schedule places frames inside the window at the *frame
-centre* and frames outside it on SPICE's prediction. Two frames either side are
-positioned by different rules, so their content does not correspond by
-construction. Measured at that boundary — which is also the October camera cut —
-the correlation scores **−0.04** and demands a 625 canvas px shift. There is
-nothing there to recover.
-
-`KI-7` therefore stays open, and the sentence in it about closing "when an
-image-based refinement stage can recover pointing for the stale frames directly"
-should be read as still outstanding.
-
-### `KI-18` — the reseau warning is now unconfirmed twice over
-
-Turn 17 showed the correlator's zero-lock is GEOMA's padding, not the reseau
-grid, but did so at 4:1 downsampling — which would itself suppress a 100 px-pitch
-grid, so the test was not clean. Turn 19 correlates at **1:1**, where nothing
-suppresses it, and the result is the same: a 5 px box blur changed the selected
-shift on **0 of 24 real pairs**.
-
-The grid may still matter for sub-pixel accuracy. It is not what makes a
-correlator report no motion, at either scale.
-
 
 ## KI-33 — `notebook-centering`'s correlation-surface panel assumes its `df` ordering matches `register`'s chain, unverified per-frame
 
@@ -2528,6 +2535,15 @@ Until then, any consumer of `select_shift`'s `ok=True` output on a
 low-texture frame (large `distance_frac`, ring-edge-dominated framing)
 should not treat `ok=True` alone as sufficient confidence.
 
+**Rechecked 2026-12-27.** The residual wobble in the degraded window was parked above on the turn 22
+limb fit, which was rejected. It was addressed another way: `rotation_fix` (turn
+40) measures rotation from the matches between frames, and an accepted episode
+covers the window (film frames 4134–4223, 1980-10-29 to 10-31, peak −3.2°). Not
+re-judged by eye since.
+
+**Rechecked 2026-12-27.** Item 6 was superseded by the colour film (`FUTURE_WORK.md`), so no
+reconciliation work is planned. This remains a limitation of the diagnostic
+tool.
 
 ---
 
@@ -2699,7 +2715,7 @@ authored against the film as it rendered, i.e. with this inconsistency in place.
 Re-running `register` changes the layer under them.
 
 **Update (turn 35): prevention shipped; repair not yet done.** Every step of
-the sequence above is now caught (SPEC *Stale inputs*):
+the sequence above is now caught (`docs/code-structure.md`, *Stale inputs*):
 
 - `register` keeps `pipeline_state` rows and resumes from them, so
   `mark-dirty --cascade` reaches it; it declares `normalize` and `cog`, which it
@@ -2918,6 +2934,9 @@ now. The behaviour returns the next time a row goes stale.
 **Closes when** the message is printed once per stale state rather than once per
 call, and a refused call no longer writes.
 
+**Rechecked 2026-12-27.** Nothing is stale today (`inv status`). The behaviour is unchanged, and
+stamps now exist only on `orb_features`, so it would show as `orb_features` rows
+the next time the base changes behind the pipeline's back.
 
 ---
 
@@ -2993,13 +3012,18 @@ by config fingerprints and the `mark-dirty --cascade` graph. A non-cascading
 `inv mark-dirty spice --product X` followed by `inv spice`, or anything that
 rewrote `spice_geometry` behind the pipeline's back, would leave
 `saturn_centered_scaled` and `normalize` rows computed against the old values,
-and no check would notice. The "no side doors" rule (SPEC) is what stands in
+and no check would notice. The "no side doors" rule (`CONTRIBUTING.md`) is what stands in
 the way; for these stages the stamps cannot catch a violation after the fact.
 
 **Closes when** the base and the other `spice`-consuming stages stamp the
 `spice_geometry` columns they read (e.g. `saturn_row/col`, the radii,
 `pole_pos_angle_deg`), or a turn decides the remaining exposure is not worth it.
 
+**Rechecked 2026-12-27.** `register` and `register_jump` are retired. Stamps are now on
+`orb_features` (against `saturn_centered_scaled`) and on the hand pins; the
+whole-film stages record a digest of their inputs (`stage_inputs`) instead. The
+exposure described above for `normalize`, `cog`, `spice` and the base is
+unchanged.
 
 ---
 
@@ -3044,7 +3068,7 @@ own pointing error (`KI-5`) uncorrected. Not re-rendered since the change.
 
 ## KI-58 — The film's frame-to-frame alignment is measurably off where ORB links disagree with it
 
-**Category:** Limitation **Status:** Open (turn 37) — cause not established
+**Category:** Limitation **Status:** **Retired (rechecked 2026-12-27)** — was open (turn 37), cause not established
 **Found:** turn 37 **Where:** `register`, measured by `orb_trial.step7_report.head_to_head`
 
 Most usable ORB links agree with the film (median difference 3.5 px). Where one differs by at
@@ -3056,6 +3080,9 @@ in 75–97% of sampled pairs, depending on zoom and link length. The disagreemen
 correlation is a proxy with no independent ground truth, and only 60 pairs per group were sampled.
 
 **Closes when** the cause is known, or the film's links are replaced.
+
+**Rechecked 2026-12-27.** Retired. It measured the film as `register` placed it. The film has been
+placed by the ORB solve since turn 40, and `register` was retired in turn 42.
 
 ---
 
@@ -3075,6 +3102,10 @@ So they should not be used as ground truth for scoring a placement method. Error
 against a pin may not be errors at all, and agreement with a pin partly reflects `register`.
 
 **Closes when** there is a reference with known accuracy, or pin noise has been measured directly.
+
+**Rechecked 2026-12-27.** There are 256 pins; 254 still carry the stamps of the retired `register`
+stage they were first placed against. Whether re-checking them against the ORB
+film removed the bias has not been measured. Still open.
 
 ---
 
@@ -3283,6 +3314,20 @@ re-run it counted 432 pending, so the rest were most likely re-dirtied by `orb_b
 per-camera map is rebuilt over the new frame list and can change which keypoints every frame keeps
 (not confirmed). What remains is `KI-68`.
 
+**Rechecked 2026-12-27.** None of the 256 current pins sets a rotation (every rotation delta is
+exactly 0), so the seven hand-rotated pins described above are gone. The rule is
+unchanged.
+
+**Rechecked 2026-12-27.** `register` and `register_jump` were retired in turn 42, and
+`inv register-vs-orb-video` no longer exists. What remains: no notebooks for the
+ORB stages (`inv orb-review` and `inv export --triage` stand in), the re-hashing
+on every status check, and `orb_links`' memory use. Closes when notebooks are
+written or the stand-ins are judged enough.
+
+**Rechecked 2026-12-27.** The current solve lists 40 `pin_conflict` frames, all pinned, and nothing
+under the other review kinds. 22 pins were dropped on 2026-12-19 (turn 50,
+`HISTORY.md`).
+
 ---
 
 ## KI-68 — Marks apply only after `inv mark-dirty qc`, and a removed frame cannot be unmarked in the tool
@@ -3318,6 +3363,8 @@ pinned, and moved when a later `inv orb-solve` ran, is not flagged. In 4900–50
 every frame is pinned, the save-time rule covers it.
 
 **Closes when** every pin has been saved since the record existed (re-saving a pin records it).
+
+**Rechecked 2026-12-27.** 69 of the 256 pins have no record of the frame before them.
 
 ---
 
@@ -3472,7 +3519,7 @@ spacing where the native cadence was already uneven, and the window's
 boundaries are hand-picked from one render rather than derived from anything
 (e.g. recession rate, or a boredom measure).
 
-`SPEC.md`'s future-work item 7 ("warp the time scale to the experience of the
+`FUTURE_WORK.md` item 7 ("warp the time scale to the experience of the
 flyby") is the general version of this — an ordered list of segments, each
 with its own pacing — and was deferred in favour of this one-off. Building
 item 7 properly would subsume this constant pair and let the stretch (and
